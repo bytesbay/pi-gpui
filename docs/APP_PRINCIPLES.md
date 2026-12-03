@@ -46,10 +46,13 @@ The app has its own version (semver, currently `0.x`). pi support is a range kep
 - `MIN_PI`: the oldest supported pi. Older versions are refused.
 - The major of `MIN_PI`: a new pi major is refused until an app release supports it.
 - `TESTED_PI`: the newest pi minor the app was tested with. Newer minors of the same major run, with a note in the sidebar ("not tested yet").
+- `MIN_PI_RUST`: the oldest supported pi-rust (the Rust port of pi, versioned 0.x). It speaks the same RPC protocol and session format as upstream pi, so only the version gate differs; its provider login is not available (pi-rust has no `pi auth login`), and the app never offers an npm self-update for it.
 
 ```text
 supported(pi) = pi >= MIN_PI AND pi.major == MIN_PI.major
+             OR pi >= MIN_PI_RUST (pi-rust, major 0)
 untested(pi)  = (pi.major, pi.minor) > (TESTED_PI.major, TESTED_PI.minor)
+             OR pi > MIN_PI_RUST (pi-rust)
 ```
 
 | `MIN_PI` / `TESTED_PI` | Installed pi | Result |
@@ -58,6 +61,9 @@ untested(pi)  = (pi.major, pi.minor) > (TESTED_PI.major, TESTED_PI.minor)
 | 1.4.0 / 1.4 | 1.4.7 | Supported |
 | 1.4.0 / 1.4 | 1.6.0 | Runs, marked "not tested yet" |
 | 1.4.0 / 1.4 | 2.0.0 | Refused: check for app updates |
+| 1.4.0 / 0.12.41 (rust) | 0.12.40 | Refused: update pi-rust |
+| 1.4.0 / 0.12.41 (rust) | 0.12.41 | Supported |
+| 1.4.0 / 0.12.41 (rust) | 0.13.0 | Runs, marked "not tested yet" |
 
 This is common practice for clients of tools made by others (compare kubectl's version skew or the `engines` range of VS Code extensions): a new pi minor does not break the app, and the app version describes the app.
 

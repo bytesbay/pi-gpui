@@ -49,6 +49,14 @@ fn command(installation: &Installation) -> Command {
 /// The providers pi can log in to, with their state. Blocking: runs pi
 /// once to list them and once per provider to check it, a few at a time.
 pub fn providers(installation: &Installation) -> Result<Vec<ProviderStatus>, String> {
+    // pi-rust has no `pi auth login` or `logout` command; its sign-in lives
+    // in the interactive `/login`.
+    if pi::is_rust(installation.version) {
+        return Err(
+            "pi-rust has no `pi auth login` command. Sign in with `/login` in a terminal, or set an API key in the environment."
+                .to_string(),
+        );
+    }
     let listed = command(installation)
         .args(["auth", "login", NO_PROVIDER])
         .stdin(Stdio::null())

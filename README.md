@@ -34,7 +34,7 @@ The [script](site/install.sh) puts the app in `~/.local/pi-gpui.app`, links `~/.
 
 On both systems the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. Windows isn't supported.
 
-Needs pi 1.4 or newer within pi 1.x. The app finds pi in `PI_EXECUTABLE`, `PATH` or your login shell (so nvm installs work).
+Needs pi 1.4 or newer within pi 1.x, or pi-rust 0.12.41 or newer (the Rust port, [pi-rust](https://github.com/yannelli/pi-rust); it speaks the same RPC protocol and session format). The app finds pi in `PI_EXECUTABLE`, `PATH` or your login shell (so nvm installs work).
 
 To move a session you started in the terminal into the app, add the `/gpui` command to pi:
 

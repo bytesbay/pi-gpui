@@ -81,6 +81,20 @@ pub const MIN_PI: Version = Version {
     patch: 0,
 };
 
+/// The oldest pi-rust (the Rust port of pi, versioned 0.x) the app supports.
+/// pi-rust speaks the same RPC protocol and session format as upstream pi,
+/// so the app runs it unchanged apart from the version gate.
+pub const MIN_PI_RUST: Version = Version {
+    major: 0,
+    minor: 12,
+    patch: 41,
+};
+
+/// pi-rust versions itself 0.x, upstream pi 1.x.
+pub fn is_rust(version: Version) -> bool {
+    version.major == 0
+}
+
 /// The newest pi minor the app was tested with. Newer minors of the same
 /// major still run, with a note that they are untested.
 pub const TESTED_PI: Version = Version {
@@ -89,14 +103,23 @@ pub const TESTED_PI: Version = Version {
     patch: 0,
 };
 
-/// Whether this app supports `pi`: at least `MIN_PI`, same major.
+/// Whether this app supports `pi`: at least `MIN_PI` with major 1, or
+/// pi-rust at least `MIN_PI_RUST`.
 pub fn supports(pi: Version) -> bool {
-    pi >= MIN_PI && pi.major == MIN_PI.major
+    if is_rust(pi) {
+        pi >= MIN_PI_RUST
+    } else {
+        pi >= MIN_PI && pi.major == MIN_PI.major
+    }
 }
 
 /// Supported, but newer than anything the app was tested with.
 pub fn is_untested(pi: Version) -> bool {
-    (pi.major, pi.minor) > (TESTED_PI.major, TESTED_PI.minor)
+    if is_rust(pi) {
+        pi > MIN_PI_RUST
+    } else {
+        (pi.major, pi.minor) > (TESTED_PI.major, TESTED_PI.minor)
+    }
 }
 
 /// The app's pi support as JSON, published next to each release so the
@@ -108,6 +131,7 @@ pub fn compatibility_json() -> String {
             "min": MIN_PI.to_string(),
             "major": MIN_PI.major,
             "tested": format!("{}.{}", TESTED_PI.major, TESTED_PI.minor),
+            "rustMin": MIN_PI_RUST.to_string(),
         },
     })
     .to_string()
@@ -122,6 +146,10 @@ pub struct Installation {
 impl Installation {
     pub fn is_untested(&self) -> bool {
         is_untested(self.version)
+    }
+
+    pub fn is_rust(&self) -> bool {
+        is_rust(self.version)
     }
 }
 
@@ -152,9 +180,19 @@ impl fmt::Display for CheckError {
                 "Could not read the version of {}: {details}",
                 executable.display()
             ),
-            CheckError::Unsupported { installation } if installation.version < MIN_PI => write!(
+            CheckError::Unsupported { installation }
+                if installation.version < MIN_PI && !is_rust(installation.version) =>
+            {
+                write!(
+                    formatter,
+                    "Installed pi {} ({}) is too old: this app needs pi {MIN_PI} or newer. Update pi, then reopen the app.",
+                    installation.version,
+                    installation.executable.display(),
+                )
+            }
+            CheckError::Unsupported { installation } if is_rust(installation.version) => write!(
                 formatter,
-                "Installed pi {} ({}) is too old: this app needs pi {MIN_PI} or newer. Update pi, then reopen the app.",
+                "Installed pi-rust {} ({}) is too old: this app needs pi-rust {MIN_PI_RUST} or newer. Update pi-rust, then reopen the app.",
                 installation.version,
                 installation.executable.display(),
             ),
@@ -421,7 +459,7 @@ pub fn spawn_pi(
 ) -> std::io::Result<(JsonlProcess, mpsc::Receiver<JsonlMessage>)> {
     let mut command = Command::new(&installation.executable);
     command.args(["--mode", "rpc"]);
-    if let Some(bridge) = bridge_extension() {
+    if let Some(bridge) = bridge_extension(installation) {
         command.arg("--extension").arg(bridge);
     }
     // Tools that plugins ship for the agent, e.g. one whose calls a plugin draws.
@@ -437,12 +475,24 @@ pub fn spawn_pi(
     JsonlProcess::spawn(&mut command)
 }
 
-/// The app's own extension (session tree navigation, see
-/// `extensions/pi-gpui-bridge.ts`). It is embedded in the binary and written
-/// to the app's data directory, then loaded with `--extension` for our pi
-/// processes only. `None` if it cannot be written; tree navigation is then
+/// The app's own extension (session tree navigation and usage details, see
+/// `extensions/pi-gpui-bridge.ts` and `bridge/`). It is embedded in the
+/// binary and written to the app's data directory, then loaded with
+/// `--extension` for our pi processes only. The TypeScript pi loads the
+/// TypeScript bridge; pi-rust loads the native Rust bridge, which speaks pi
+/// Rust's native extension protocol (JSON-RPC over stdio) instead of running
+/// JavaScript. `None` if it cannot be written; tree navigation is then
 /// unavailable but everything else works.
-pub fn bridge_extension() -> Option<&'static Path> {
+pub fn bridge_extension(installation: &Installation) -> Option<&'static Path> {
+    if installation.is_rust() {
+        native_bridge()
+    } else {
+        ts_bridge()
+    }
+}
+
+/// The TypeScript bridge, for the TypeScript pi.
+fn ts_bridge() -> Option<&'static Path> {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         const SOURCE: &str = include_str!("../extensions/pi-gpui-bridge.ts");
@@ -455,6 +505,32 @@ pub fn bridge_extension() -> Option<&'static Path> {
                 std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, SOURCE));
             if let Err(error) = written {
                 eprintln!("pi-gpui: could not write the bridge extension: {error}");
+                return None;
+            }
+        }
+        Some(path)
+    })
+    .as_deref()
+}
+
+/// The native bridge, for pi-rust: the embedded `pi-gpui-bridge` binary.
+fn native_bridge() -> Option<&'static Path> {
+    static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        const BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pi-gpui-bridge"));
+        let dir = crate::sessions::app_data_directory()?.join("extensions");
+        let path = dir.join("pi-gpui-bridge");
+        if std::fs::read(&path).ok().as_deref() != Some(BINARY) {
+            let written = std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(&path, BINARY))
+                .and_then(|()| {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut permissions = std::fs::metadata(&path)?.permissions();
+                    permissions.set_mode(0o755);
+                    std::fs::set_permissions(&path, permissions)
+                });
+            if let Err(error) = written {
+                eprintln!("pi-gpui: could not write the native bridge: {error}");
                 return None;
             }
         }
@@ -529,6 +605,18 @@ mod tests {
         assert!(!is_untested(version("1.4.7")));
         assert!(!is_untested(version("1.5.2")));
         assert!(is_untested(version("1.6.0")));
+    }
+
+    #[test]
+    fn supports_pi_rust_from_the_minimum_on() {
+        let version = |text| Version::find_in(text).expect("version");
+        assert!(is_rust(version("0.12.41")));
+        assert!(!is_rust(version("1.4.0")));
+        assert!(!supports(version("0.12.40")));
+        assert!(supports(version("0.12.41")));
+        assert!(supports(version("0.13.0")));
+        assert!(!is_untested(version("0.12.41")));
+        assert!(is_untested(version("0.13.0")));
     }
 
     #[test]
