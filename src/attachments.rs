@@ -3,9 +3,10 @@
 //!
 //! - A pasted image is written to `$TMPDIR/pi-clipboard-<id>.<ext>`, exactly
 //!   where pi's terminal UI puts it.
-//! - A pasted or dropped file gets a temporary symlink,
+//! - A pasted or dropped file gets a temporary link,
 //!   `$TMPDIR/pi-gpui-attachments/<id>/<name>`, so the path in the message is
-//!   short and stable while the original stays where it is.
+//!   short and stable while the original stays where it is. Windows cannot
+//!   make symlinks without extra privileges, so there the file is copied.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,7 +43,7 @@ pub fn is_image(path: &Path) -> bool {
         })
 }
 
-/// A temporary symlink to `original`, keeping its file name.
+/// A temporary link to `original`, keeping its file name.
 pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
     let name = original
         .file_name()
@@ -52,8 +53,35 @@ pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
         .join(unique_id());
     std::fs::create_dir_all(&directory)?;
     let link = directory.join(name);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(original, &link)?;
+    #[cfg(target_os = "windows")]
+    {
+        let linked = if original.is_dir() {
+            std::os::windows::fs::symlink_dir(original, &link)
+        } else {
+            std::os::windows::fs::symlink_file(original, &link)
+        };
+        if linked.is_err() {
+            // Developer mode is off: copy instead, so the message still works.
+            copy_path(original, &link)?;
+        }
+    }
     Ok(link)
+}
+
+#[cfg(target_os = "windows")]
+fn copy_path(original: &Path, destination: &Path) -> std::io::Result<()> {
+    if original.is_dir() {
+        std::fs::create_dir_all(destination)?;
+        for entry in std::fs::read_dir(original)? {
+            let entry = entry?;
+            copy_path(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(original, destination).map(drop)
+    }
 }
 
 /// Writes a clipboard image where pi's terminal UI writes it. TIFF and BMP
@@ -71,22 +99,17 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
     let path = std::env::temp_dir().join(format!("pi-clipboard-{}.{extension}", unique_id()));
     match image.format {
         ImageFormat::Tiff | ImageFormat::Bmp => {
-            let source = path.with_extension(if image.format == ImageFormat::Tiff {
-                "tiff"
+            let format = if image.format == ImageFormat::Tiff {
+                image::ImageFormat::Tiff
             } else {
-                "bmp"
-            });
-            std::fs::write(&source, &image.bytes)?;
-            let converted = std::process::Command::new("sips")
-                .args(["-s", "format", "png"])
-                .arg(&source)
-                .arg("--out")
-                .arg(&path)
-                .output()?;
-            let _ = std::fs::remove_file(&source);
-            if !converted.status.success() {
-                return Err(std::io::Error::other("could not convert the image to PNG"));
-            }
+                image::ImageFormat::Bmp
+            };
+            let decoded = image::load_from_memory_with_format(&image.bytes, format)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let file = std::fs::File::create(&path)?;
+            decoded
+                .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
         }
         _ => std::fs::write(&path, &image.bytes)?,
     }
@@ -94,21 +117,13 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
 }
 
 /// Absolute paths of existing image files mentioned in `text`, in order.
-/// Paths may contain spaces, so every `/` that starts a word is tried
-/// against every image extension that follows it.
+/// Paths may contain spaces, so every path start (`/`, and `C:\` or `C:/` on
+/// Windows) that begins a word is tried against every image extension after it.
 pub fn image_paths_in(text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut search_from = 0;
-    while let Some(relative) = text[search_from..].find('/') {
-        let start = search_from + relative;
+    while let Some(start) = next_path_start(text, search_from) {
         search_from = start + 1;
-        let starts_word = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|character| character.is_whitespace() || "\"'(`".contains(character));
-        if !starts_word {
-            continue;
-        }
         let rest = &text[start..];
         let mut best = None;
         for (index, _) in rest.match_indices('.') {
@@ -140,6 +155,31 @@ pub fn image_paths_in(text: &str) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// The next index where an absolute path starts a word: `/…` anywhere, and
+/// `C:\…` or `C:/…` on Windows.
+fn next_path_start(text: &str, from: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    for index in from..bytes.len() {
+        let starts_word = text[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|character| character.is_whitespace() || "\"'(`".contains(character));
+        if !starts_word {
+            continue;
+        }
+        if bytes[index] == b'/' {
+            return Some(index);
+        }
+        if bytes[index].is_ascii_alphabetic()
+            && bytes.get(index + 1) == Some(&b':')
+            && matches!(bytes.get(index + 2), Some(b'\\' | b'/'))
+        {
+            return Some(index);
+        }
+    }
+    None
 }
 
 fn unique_id() -> String {

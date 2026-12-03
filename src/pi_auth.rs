@@ -5,11 +5,10 @@
 //! itself (it opens the browser and saves the credential in its auth.json);
 //! the app never sees a token, only an API key the user types for pi.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,7 +37,7 @@ pub struct ProviderStatus {
 }
 
 fn command(installation: &Installation) -> Command {
-    let mut command = Command::new(&installation.executable);
+    let mut command = pi::command(&installation.executable);
     command.env(
         "PATH",
         pi::path_with_executable_dir(&installation.executable),
@@ -164,7 +163,9 @@ pub enum LoginEvent {
 /// A running `pi auth login`.
 pub struct LoginProcess {
     input: File,
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<crate::pty::Child>>,
+    /// The pseudo-terminal; on Windows its console must stay open.
+    _pty: crate::pty::KeepAlive,
 }
 
 impl LoginProcess {
@@ -175,43 +176,30 @@ impl LoginProcess {
         provider: &str,
         api_key: bool,
     ) -> std::io::Result<(Self, mpsc::UnboundedReceiver<LoginEvent>)> {
-        let (master, slave) = open_pty()?;
-        let mut command = command(installation);
-        command.args(["auth", "login", provider]);
+        let mut args: Vec<OsString> = vec!["auth".into(), "login".into(), provider.into()];
         if api_key {
-            command.arg("--api-key");
+            args.push("--api-key".into());
         }
-        command
-            .env("TERM", "xterm-256color")
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::from(slave.try_clone()?))
-            .stdout(Stdio::from(slave.try_clone()?))
-            .stderr(Stdio::from(slave));
-        // SAFETY: only async-signal-safe calls between fork and exec.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = Arc::new(Mutex::new(command.spawn()?));
-        // The parent's copies of the slave are closed now (dropped with
-        // `command`), so reading the master ends when pi exits.
-        drop(command);
-        let master = File::from(master);
-        let input = master.try_clone()?;
+        let path = pi::path_with_executable_dir(&installation.executable);
+        let env = [
+            ("PATH", path),
+            ("TERM", OsString::from("xterm-256color")),
+            ("NO_COLOR", OsString::from("1")),
+        ];
+        let crate::pty::Pty {
+            input,
+            reader,
+            child,
+            keep_alive,
+        } = crate::pty::spawn(&installation.executable, &args, &env)?;
+        let child = Arc::new(Mutex::new(child));
         let (sender, receiver) = mpsc::unbounded();
         let waiter = child.clone();
         std::thread::spawn(move || {
-            let mut master = master;
+            let mut reader = reader;
             let mut buffer = [0u8; 4096];
             loop {
-                match master.read(&mut buffer) {
+                match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
                         if sender
@@ -225,15 +213,21 @@ impl LoginProcess {
             }
             let code = loop {
                 match waiter.lock().unwrap().try_wait() {
-                    Ok(Some(status)) => break status.code(),
-                    Ok(None) => {}
-                    Err(_) => break None,
+                    crate::pty::Status::Exited(code) => break code,
+                    crate::pty::Status::Running => {}
                 }
                 std::thread::sleep(Duration::from_millis(50));
             };
             sender.unbounded_send(LoginEvent::Exited(code)).ok();
         });
-        Ok((Self { input, child }, receiver))
+        Ok((
+            Self {
+                input,
+                child,
+                _pty: keep_alive,
+            },
+            receiver,
+        ))
     }
 
     /// Answers pi's question: the text and Enter.
@@ -254,8 +248,8 @@ impl LoginProcess {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
             let mut child = child.lock().unwrap();
-            if matches!(child.try_wait(), Ok(None)) {
-                child.kill().ok();
+            if matches!(child.try_wait(), crate::pty::Status::Running) {
+                child.kill();
             }
         });
     }
@@ -264,41 +258,10 @@ impl LoginProcess {
 impl Drop for LoginProcess {
     fn drop(&mut self) {
         let mut child = self.child.lock().unwrap();
-        if matches!(child.try_wait(), Ok(None)) {
-            child.kill().ok();
+        if matches!(child.try_wait(), crate::pty::Status::Running) {
+            child.kill();
         }
     }
-}
-
-/// A pseudo-terminal wide enough that pi's lines do not wrap.
-fn open_pty() -> std::io::Result<(OwnedFd, OwnedFd)> {
-    let mut master = -1;
-    let mut slave = -1;
-    let size = libc::winsize {
-        ws_row: 40,
-        ws_col: 200,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: openpty writes two descriptors we then own.
-    let result = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &size as *const libc::winsize as *mut libc::winsize,
-        )
-    };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: both descriptors are open and owned by nobody else.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // The master must not leak into pi.
-    // SAFETY: setting FD_CLOEXEC on a descriptor we own.
-    unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-    Ok((master, slave))
 }
 
 /// What pi printed, as lines: escape sequences removed, a carriage return

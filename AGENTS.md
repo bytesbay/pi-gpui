@@ -33,7 +33,7 @@ Types and where they end up:
 
 Scopes are optional; use the area of the app when there is a clear one:
 `chat`, `tabs`, `sidebar`, `files`, `diff`, `theme`, `settings`, `plugins`,
-`updater`, `linux`, `site`, `examples`, `dev`.
+`updater`, `linux`, `windows`, `site`, `examples`, `dev`.
 
 A change that breaks something users rely on (settings keys, plugin API,
 supported pi versions) gets a `!` after the type and a `BREAKING CHANGE:` line

@@ -1,11 +1,12 @@
 # Pi GPUI
 
-A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS and Linux.
+A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS, Linux and Windows.
 
 The app is 16 MB, its window is up in about 0.4 s, and it uses about 75 MB of memory at idle. Electron clients for pi take 0.5 to 1.1 s and 190 to 430 MB. Measured on an M1 Pro with no projects open, counting each app's own processes ([method and script](docs/BENCHMARKS.md)).
 
 [![macOS 13+, Apple silicon and Intel](https://img.shields.io/badge/macOS-13%2B%20Apple%20silicon%20%C2%B7%20Intel%20(beta)-111?logo=apple&logoColor=white)](#install)
 [![Linux x86_64 and arm64](https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20arm64%20(beta)-111?logo=linux&logoColor=white)](#install)
+[![Windows x86_64](https://img.shields.io/badge/Windows-x86__64%20(beta)-111?logo=windows&logoColor=white)](#install)
 [![MIT](https://img.shields.io/badge/license-MIT-111)](LICENSE)
 
 [Website](https://pi-gpui.dev) · [Download](https://github.com/bytesbay/pi-gpui/releases/latest) · [Plugins](docs/PLUGINS.md) · [中文](docs/README.zh-CN.md)
@@ -34,7 +35,11 @@ curl -fsSL https://pi-gpui.dev/install.sh | sh
 
 The [script](site/install.sh) puts the app in `~/.local/pi-gpui.app`, links `~/.local/bin/pi-gpui` and adds a launcher entry. It needs no root. Or unpack `pi-gpui-*-linux-*.tar.gz` from [Releases](https://github.com/bytesbay/pi-gpui/releases) yourself. It runs on X11 and Wayland and needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver. See [Linux](#linux) for what differs from the Mac app.
 
-On both systems the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. Windows isn't supported.
+**Windows** (x86_64, Windows 10 or newer, beta)
+
+Download `pi-gpui-*-windows-x86_64.zip` from [Releases](https://github.com/bytesbay/pi-gpui/releases) and unpack it anywhere you can write, then run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet, so SmartScreen asks once; "More info" → "Run anyway". See [Windows](#windows) for what differs from the Mac app.
+
+On every system the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar.
 
 Needs pi 1.4 or newer within pi 1.x. The app finds pi in `PI_EXECUTABLE`, `PATH` or your login shell (so nvm installs work).
 
@@ -44,7 +49,7 @@ To move a session you started in the terminal into the app, add the `/gpui` comm
 pi install npm:pi-gpui
 ```
 
-`/gpui` closes that pi and opens the same session in Pi GPUI. Other tools can do the same with a link: `open "pi-gpui://open?workspace=/path/to/project&session=/path/to/session.jsonl"` (the session is optional). On Linux pass the link to the app: `pi-gpui "pi-gpui://open?..."`, or just a folder: `pi-gpui /path/to/project`.
+`/gpui` closes that pi and opens the same session in Pi GPUI. Other tools can do the same with a link: `open "pi-gpui://open?workspace=/path/to/project&session=/path/to/session.jsonl"` (the session is optional). On Linux and Windows pass the link to the app: `pi-gpui "pi-gpui://open?..."`, or just a folder: `pi-gpui /path/to/project`.
 
 ## It runs DOOM
 
@@ -95,11 +100,11 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 
 In the tree: `↑↓` move, `←→` jump between branches, `↩` go there, `⌥↩` go there and summarize the branch you leave, `⌘↩` fork from your message.
 
-On Linux `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: compact is `Ctrl+Alt+C`, because `Ctrl+Shift+C` copies the selection as it does in a terminal.
+On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: compact is `Ctrl+Alt+C`, because `Ctrl+Shift+C` copies the selection as it does in a terminal. On Windows `Alt+F4` quits.
 
 ## Settings
 
-`~/Library/Application Support/pi-gpui/settings.json` (on Linux `~/.config/pi-gpui/settings.json`) is the source of truth. The app applies it as soon as it is saved, so you or a pi agent can edit it directly; the Settings page (`⌘,`) writes the same file and keeps its comments.
+`~/Library/Application Support/pi-gpui/settings.json` (on Linux `~/.config/pi-gpui/settings.json`, on Windows `%APPDATA%\pi-gpui\settings.json`) is the source of truth. The app applies it as soon as it is saved, so you or a pi agent can edit it directly; the Settings page (`⌘,`) writes the same file and keeps its comments.
 
 ```jsonc
 {
@@ -149,6 +154,21 @@ The Linux app is the same code as the Mac app. What differs:
 
 So far it was tested on Ubuntu 24.04 on arm64 in a VM (GNOME on X11, and Wayland under Weston). Other desktops, real GPUs and the x86_64 build have not been tried yet, hence beta: please report what you see in [#5](https://github.com/bytesbay/pi-gpui/issues/5).
 
+## Windows
+
+The Windows app is the same code as the Mac app. What differs:
+
+- The window hides the native title bar and draws its own, like the Linux app; the buttons are on the right.
+- There is no menu bar. Settings, Check for Updates and Quit are under `…` in the title bar.
+- Shortcuts use `Ctrl` and `Alt` (see [Keys](#keys)).
+- Settings, projects and plugins live in `%APPDATA%\pi-gpui`; downloads in `%LOCALAPPDATA%\pi-gpui\cache`.
+- Deleted sessions go to the Recycle Bin.
+- Only one app runs per user: starting `pi-gpui` again, with a folder or a `pi-gpui://` link, hands it to the running app (a named pipe).
+- The build is not code-signed yet, so SmartScreen warns the first time.
+- `pi` installed with npm is found through `PATHEXT` (it is `pi.cmd`), and `pi auth login` runs in a ConPTY, the Windows pseudo-terminal.
+
+It has not been tried outside the CI build yet, hence beta: please report what you see in a new issue.
+
 ## Known limits
 
 - A pi running in a terminal on the same session is not detected.
@@ -159,12 +179,13 @@ So far it was tested on Ubuntu 24.04 on arm64 in a VM (GNOME on X11, and Wayland
 ```sh
 cargo run [-- /path/to/project]
 cargo test && cargo clippy --all-targets
-script/bundle.sh        # macOS: target/release/Pi GPUI.app
-script/bundle-linux.sh  # Linux: target/release/pi-gpui.app and the release tarball
+script/bundle.sh          # macOS: target/release/Pi GPUI.app
+script/bundle-linux.sh    # Linux: target/release/pi-gpui.app and the release tarball
+script/bundle-windows.ps1 # Windows: target/release/pi-gpui.app and the release zip
 script/release.sh       # tag the Cargo.toml version; CI builds and publishes the release
 ```
 
-Rust 1.90 (pinned). On macOS you need Xcode; shaders compile at startup, so the Metal Toolchain is not needed. On Debian and Ubuntu `script/linux-deps.sh` installs the libraries the build needs (xkbcommon, Wayland, XCB, fontconfig, freetype); other distributions have the same ones under their own names. The bundle scripts write `THIRD_PARTY_LICENSES.txt` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`); without it they skip that file outside CI. Set `PI_GPUI_PRETEND_VERSION=<older>` to try the update flow against a real release.
+Rust 1.90 (pinned). On macOS you need Xcode; shaders compile at startup, so the Metal Toolchain is not needed. On Debian and Ubuntu `script/linux-deps.sh` installs the libraries the build needs (xkbcommon, Wayland, XCB, fontconfig, freetype); other distributions have the same ones under their own names. On Windows the "Desktop development with C++" workload of Visual Studio Build Tools and the Windows SDK are enough; release builds compile the HLSL shaders with the SDK's `fxc.exe`. The bundle scripts write `THIRD_PARTY_LICENSES.txt` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`); without it they skip that file outside CI. Set `PI_GPUI_PRETEND_VERSION=<older>` to try the update flow against a real release.
 
 Working on the Linux app from a Mac: [docs/LINUX_VM.md](docs/LINUX_VM.md) describes a local VM with a desktop that can be built in, clicked and screenshotted from the command line.
 

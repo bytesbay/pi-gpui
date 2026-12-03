@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "windows"))]
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
@@ -186,6 +187,7 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
     )
 }
 
+#[cfg(not(target_os = "windows"))]
 fn process_is_alive(pid: u64) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -193,6 +195,27 @@ fn process_is_alive(pid: u64) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[cfg(target_os = "windows")]
+fn process_is_alive(pid: u64) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // What GetExitCodeProcess reports while the process has not ended.
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the handle is closed before returning; the out-pointer is valid.
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) else {
+            return false;
+        };
+        let mut code = 0;
+        let alive = GetExitCodeProcess(process, &mut code).is_ok() && code == STILL_ACTIVE;
+        let _ = CloseHandle(process);
+        alive
+    }
 }
 
 pub fn message_text(message: &Value) -> String {
@@ -243,7 +266,11 @@ pub fn display_path(path: &Path) -> String {
 }
 
 pub fn home_directory() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    #[cfg(target_os = "windows")]
+    let variable = "USERPROFILE";
+    #[cfg(not(target_os = "windows"))]
+    let variable = "HOME";
+    std::env::var_os(variable).map(PathBuf::from)
 }
 
 /// The app's own files (settings, projects, plugins): `~/Library/Application
@@ -253,6 +280,13 @@ pub fn app_data_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(home_directory()?.join("Library/Application Support/pi-gpui"));
     }
+    if cfg!(target_os = "windows") {
+        return std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("pi-gpui"))
+            .or_else(|| Some(home_directory()?.join("AppData/Roaming/pi-gpui")));
+    }
     Some(xdg_directory("XDG_CONFIG_HOME", ".config")?.join("pi-gpui"))
 }
 
@@ -261,6 +295,13 @@ pub fn app_data_directory() -> Option<PathBuf> {
 pub fn app_cache_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(home_directory()?.join("Library/Caches/pi-gpui"));
+    }
+    if cfg!(target_os = "windows") {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("pi-gpui/cache"))
+            .or_else(|| Some(home_directory()?.join("AppData/Local/pi-gpui/cache")));
     }
     Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("pi-gpui"))
 }
@@ -312,12 +353,14 @@ mod tests {
         let workspace = directory.canonicalize().expect("canonical");
         let session = workspace.join("session.jsonl");
         let mut file = File::create(&session).expect("session file");
-        writeln!(
-            file,
-            r#"{{"type":"session","version":3,"id":"x","cwd":"{}"}}"#,
-            workspace.display()
-        )
-        .expect("write");
+        // serde_json escapes the backslashes Windows paths contain.
+        let header = serde_json::json!({
+            "type": "session",
+            "version": 3,
+            "id": "x",
+            "cwd": workspace.to_string_lossy(),
+        });
+        writeln!(file, "{header}").expect("write");
         writeln!(file, r#"{{"type":"message","id":"a","message":{{"role":"user","content":"  \nFirst question\nsecond line"}}}}"#).expect("write");
         drop(file);
         assert_eq!(

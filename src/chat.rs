@@ -3581,29 +3581,19 @@ fn format_time(at: i64, full: bool) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let local = |ms: i64| {
-        let seconds = (ms / 1000) as libc::time_t;
-        // SAFETY: localtime_r only writes into the struct we pass.
-        unsafe {
-            let mut tm: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&seconds, &mut tm);
-            tm
-        }
-    };
-    let tm = local(at);
-    let today = local(now_ms());
-    let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-    let month = MONTHS[tm.tm_mon.clamp(0, 11) as usize];
-    let year = 1900 + tm.tm_year;
+    let at = crate::platform::local_time(at);
+    let today = crate::platform::local_time(now_ms());
+    let time = format!("{:02}:{:02}", at.hour, at.minute);
+    let month = MONTHS[(at.month as usize).clamp(1, 12) - 1];
     if full {
-        return format!("{} {month} {year}, {time}:{:02}", tm.tm_mday, tm.tm_sec);
+        return format!("{} {month} {}, {time}:{:02}", at.day, at.year, at.second);
     }
-    if (tm.tm_year, tm.tm_yday) == (today.tm_year, today.tm_yday) {
+    if (at.year, at.month, at.day) == (today.year, today.month, today.day) {
         time
-    } else if tm.tm_year == today.tm_year {
-        format!("{} {month} {time}", tm.tm_mday)
+    } else if at.year == today.year {
+        format!("{} {month} {time}", at.day)
     } else {
-        format!("{} {month} {year} {time}", tm.tm_mday)
+        format!("{} {month} {} {time}", at.day, at.year)
     }
 }
 
