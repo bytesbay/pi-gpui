@@ -4591,7 +4591,11 @@ impl HubView {
             })
             .border_b_1()
             .border_color(colors.border_variant)
-            .window_control_area(WindowControlArea::Drag)
+            // Windows gets the drag from the mouse handlers below instead; a
+            // drag hit test there would swallow the buttons in the title bar.
+            .when(!cfg!(target_os = "windows"), |this| {
+                this.window_control_area(WindowControlArea::Drag)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -5003,12 +5007,14 @@ impl Render for HubView {
 }
 
 /// Minimize, maximize and close, when the app draws its own frame (Linux
-/// without server-side decorations). The window manager draws them otherwise.
+/// without server-side decorations, and Windows, where gpui always hides the
+/// native title bar). The window manager draws them otherwise.
 fn render_window_controls(window: &Window) -> Option<AnyElement> {
-    if !matches!(
+    let client_side = matches!(
         window.window_decorations(),
         gpui::Decorations::Client { .. }
-    ) {
+    ) || cfg!(target_os = "windows");
+    if !client_side {
         return None;
     }
     let controls = window.window_controls();

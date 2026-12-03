@@ -229,6 +229,9 @@ impl AutoUpdater {
         let Some(bundle) = self.bundle.clone() else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        self.restart_to_update_after_exit(&bundle, cx);
+        #[cfg(not(target_os = "windows"))]
         match swap_in_staged(&bundle) {
             Ok(old) => {
                 let cleanup = format!("rm -rf {}; ", shell_quote(&old));
@@ -252,8 +255,64 @@ impl AutoUpdater {
         }
     }
 
+    /// Windows keeps the running `.exe` locked, so the swap happens in a
+    /// detached PowerShell process that waits for this one to exit.
+    #[cfg(target_os = "windows")]
+    fn restart_to_update_after_exit(&mut self, bundle: &Path, cx: &mut Context<Self>) {
+        let staged = match staged_path(bundle) {
+            Ok(staged) if staged.is_dir() => staged,
+            Ok(_) => {
+                self.status = UpdateStatus::Idle;
+                self.manual_result = Some(UpdateStatus::Failed(
+                    "the downloaded update is gone; it will be downloaded again".to_string(),
+                ));
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.status = UpdateStatus::Idle;
+                self.manual_result = Some(UpdateStatus::Failed(error));
+                cx.notify();
+                return;
+            }
+        };
+        let old = bundle.with_file_name(format!(
+            ".{}.old",
+            bundle
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("app")
+        ));
+        let launch = bundle.join("bin/pi-gpui.exe");
+        let script = format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Start-Sleep -Milliseconds 300; \
+             Remove-Item -LiteralPath {old} -Recurse -Force -ErrorAction SilentlyContinue; \
+             Move-Item -LiteralPath {bundle} -Destination {old} -Force; \
+             Move-Item -LiteralPath {staged} -Destination {bundle} -Force; \
+             Start-Process -FilePath {launch}; \
+             Start-Sleep -Milliseconds 300; \
+             Remove-Item -LiteralPath {old} -Recurse -Force -ErrorAction SilentlyContinue",
+            pid = std::process::id(),
+            old = powershell_quote(&old),
+            bundle = powershell_quote(bundle),
+            staged = powershell_quote(&staged),
+            launch = powershell_quote(&launch),
+        );
+        if let Err(error) = run_powershell(&script) {
+            self.status = UpdateStatus::Idle;
+            self.manual_result = Some(UpdateStatus::Failed(format!(
+                "could not restart to update: {error}"
+            )));
+            cx.notify();
+            return;
+        }
+        cx.quit();
+    }
+
     /// A shell waits for this process to exit, runs `cleanup`, then launches
     /// the app; this process quits.
+    #[cfg(not(target_os = "windows"))]
     fn relaunch_after_exit(&mut self, cleanup: String, cx: &mut Context<Self>) {
         let launch = match &self.bundle {
             Some(bundle) if cfg!(target_os = "macos") => format!("open {}", shell_quote(bundle)),
@@ -281,6 +340,40 @@ impl AutoUpdater {
             .stderr(std::process::Stdio::null())
             .spawn();
         if let Err(error) = spawned {
+            self.status = UpdateStatus::Idle;
+            self.manual_result = Some(UpdateStatus::Failed(format!(
+                "could not relaunch: {error}; open the app again"
+            )));
+            cx.notify();
+            return;
+        }
+        cx.quit();
+    }
+
+    /// Windows: a detached PowerShell waits for this process, then starts the
+    /// app again (the running `.exe` stays locked until then).
+    #[cfg(target_os = "windows")]
+    fn relaunch_after_exit(&mut self, _cleanup: String, cx: &mut Context<Self>) {
+        let launch = match &self.bundle {
+            Some(bundle) => bundle.join("bin/pi-gpui.exe"),
+            None => match std::env::current_exe() {
+                Ok(executable) => executable,
+                Err(error) => {
+                    self.manual_result = Some(UpdateStatus::Failed(format!(
+                        "could not find the app to relaunch: {error}"
+                    )));
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        let script = format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Start-Process -FilePath {launch}",
+            pid = std::process::id(),
+            launch = powershell_quote(&launch),
+        );
+        if let Err(error) = run_powershell(&script) {
             self.status = UpdateStatus::Idle;
             self.manual_result = Some(UpdateStatus::Failed(format!(
                 "could not relaunch: {error}; open the app again"
@@ -332,11 +425,14 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
 }
 
 fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
-    let output = Command::new("curl")
+    let mut command = Command::new("curl");
+    command
         .args(["-fsSL", "--max-time", "30"])
         .args(["-H", "Accept: application/vnd.github+json"])
         .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
-        .arg(url)
+        .arg(url);
+    crate::platform::hide_console(&mut command);
+    let output = command
         .output()
         .map_err(|error| format!("could not run curl: {error}"))?;
     if output.status.success() {
@@ -354,6 +450,8 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
 fn asset_suffix(arch: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("-{arch}.zip")
+    } else if cfg!(target_os = "windows") {
+        format!("-windows-{arch}.zip")
     } else {
         format!("-linux-{arch}.tar.gz")
     }
@@ -420,6 +518,9 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
         .arg(&archive)
         .arg(&release.url))?;
     let unpacked = cache.join("unpacked");
+    if cfg!(target_os = "windows") {
+        return stage_windows(release, bundle, &archive, &unpacked, &cache);
+    }
     if !cfg!(target_os = "macos") {
         return stage_linux(release, bundle, &archive, &unpacked, &cache);
     }
@@ -500,8 +601,69 @@ fn stage_linux(
     Ok(())
 }
 
+/// Windows: the zip holds `pi-gpui.app/` (`bin/`, `share/`); `tar` (bsdtar)
+/// unpacks zip files too. The new binary must report the expected version
+/// before it is staged.
+fn stage_windows(
+    release: &Release,
+    bundle: &Path,
+    archive: &Path,
+    unpacked: &Path,
+    cache: &Path,
+) -> Result<(), String> {
+    std::fs::create_dir_all(unpacked).map_err(|error| error.to_string())?;
+    run(Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(unpacked))?;
+    let app = unpacked.join("pi-gpui.app");
+    let binary = app.join("bin/pi-gpui.exe");
+    let output = Command::new(&binary)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("the download has no working app: {error}"))?;
+    let reported = String::from_utf8_lossy(&output.stdout);
+    if Version::find_in(&reported) != Some(release.version) {
+        return Err(format!(
+            "the download is not Pi GPUI {} ({})",
+            release.version,
+            reported.trim()
+        ));
+    }
+    let staged = staged_path(bundle)?;
+    let _ = std::fs::remove_dir_all(&staged);
+    copy_directory(&app, &staged).map_err(|error| {
+        format!(
+            "could not write next to the app in {} ({error})",
+            bundle
+                .parent()
+                .map_or_else(String::new, |parent| parent.display().to_string())
+        )
+    })?;
+    let _ = std::fs::remove_dir_all(cache);
+    Ok(())
+}
+
+/// A recursive copy; `cp -a` is not on Windows.
+fn copy_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let destination = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_directory(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
+}
+
 /// Moves the running app aside and the staged one into its place. Returns
-/// where the old app went (removed after the relaunch).
+/// where the old app went (removed after the relaunch). Windows swaps after
+/// the process exits instead.
+#[cfg(not(target_os = "windows"))]
 fn swap_in_staged(bundle: &Path) -> Result<PathBuf, String> {
     let staged = staged_path(bundle)?;
     if !staged.is_dir() {
@@ -544,6 +706,7 @@ fn plist_value(plist: &Path, key: &str) -> Result<String, String> {
 }
 
 fn run(command: &mut Command) -> Result<(), String> {
+    crate::platform::hide_console(command);
     let output = command.output().map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(())
@@ -552,11 +715,21 @@ fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
-/// `…/Pi GPUI.app` when running from a bundle; on Linux the install folder
-/// from the release tarball (`…/pi-gpui.app/bin/pi-gpui`). A binary a distro
-/// package put in `/usr/bin` is not one: its package manager updates it.
+/// `…/Pi GPUI.app` when running from a bundle; on Linux and Windows the
+/// install folder from the release archive (`…/pi-gpui.app/bin/pi-gpui`). A
+/// binary a distro package put in `/usr/bin` is not one: its package manager
+/// updates it.
 fn running_bundle() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
+    // PowerShell and `Move-Item` are happier without the verbatim prefix.
+    #[cfg(target_os = "windows")]
+    let executable = {
+        let text = executable.to_string_lossy();
+        match text.strip_prefix(r"\\?\") {
+            Some(rest) => PathBuf::from(rest),
+            None => executable,
+        }
+    };
     if !cfg!(target_os = "macos") {
         let bin = executable.parent()?;
         let prefix = bin.parent()?;
@@ -591,6 +764,38 @@ fn remember_version() -> Option<String> {
         .filter(|previous| previous != current)
 }
 
+/// A PowerShell single-quoted string: paths may contain spaces and quotes.
+#[cfg(target_os = "windows")]
+fn powershell_quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "''"))
+}
+
+/// Runs a detached PowerShell command without flashing a console window.
+#[cfg(target_os = "windows")]
+fn run_powershell(script: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt as _;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
 fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }

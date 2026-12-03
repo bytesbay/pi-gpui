@@ -531,11 +531,14 @@ impl GitError {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, GitError> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(directory)
         .args(arguments)
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    crate::platform::hide_console(&mut command);
+    let output = command
         .output()
         .map_err(|error| GitError::Spawn(format!("could not run git: {error}")))?;
     if !output.status.success() {

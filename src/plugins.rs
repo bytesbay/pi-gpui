@@ -939,6 +939,7 @@ impl PluginRegistry {
                 .current_dir(&plugin.dir)
                 .env("PATH", pi::path_with_executable_dir(&program))
                 .env("PI_GPUI_PLUGIN_DIR", &plugin.dir);
+            crate::platform::hide_console(&mut command);
             JsonlProcess::spawn(&mut command).map_err(|error| error.to_string())
         });
         match spawned {

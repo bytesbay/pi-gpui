@@ -690,14 +690,15 @@ fn read_directory(directory: &Path) -> Result<Vec<Entry>, String> {
 /// Empty outside a git work tree or when git is missing.
 fn git_state(workspace: &Path) -> GitState {
     let run = |arguments: &[&str]| -> Option<Vec<u8>> {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(workspace)
             .args(arguments)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
+            .stderr(Stdio::null());
+        crate::platform::hide_console(&mut command);
+        let output = command.output().ok()?;
         output.status.success().then_some(output.stdout)
     };
     let Some(root) = run(&["rev-parse", "--show-toplevel"]) else {

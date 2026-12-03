@@ -169,12 +169,38 @@ impl fmt::Display for CheckError {
     }
 }
 
+/// A `Command` that runs pi the way a terminal would.
+///
+/// On Windows pi is usually the npm shim `pi.cmd`, which `CreateProcess`
+/// cannot start directly, so it goes through `cmd /c`.
+pub fn command(executable: &Path) -> Command {
+    #[cfg(target_os = "windows")]
+    let mut command = if executable
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+        }) {
+        let mut command =
+            Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("cmd.exe")));
+        command.args(["/d", "/c"]).arg(executable);
+        command
+    } else {
+        Command::new(executable)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut command = Command::new(executable);
+    crate::platform::hide_console(&mut command);
+    command
+}
+
 /// Finds pi, reads its version and checks that the app supports it.
 pub fn check_installation() -> Result<Installation, CheckError> {
     let executable = discover().ok_or(CheckError::NotFound)?;
     remember_node_directory(&executable);
+    let mut version_command = command(&executable);
     let output = run_with_timeout(
-        Command::new(&executable)
+        version_command
             .arg("--version")
             .env("PATH", path_with_executable_dir(&executable)),
         COMMAND_TIMEOUT,
@@ -216,12 +242,54 @@ pub fn find_executable(name: &str) -> Option<PathBuf> {
     find_on_path(name).or_else(|| find_in_login_shell(name))
 }
 
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let extensions = executable_extensions(name);
+    std::env::split_paths(&path).find_map(|directory| {
+        extensions
+            .iter()
+            .map(|extension| directory.join(format!("{name}{extension}")))
+            .find(|candidate| candidate.is_file())
+    })
 }
 
+/// Windows runs programs through one of the extensions in `PATHEXT` (`pi` is
+/// really `pi.cmd`); other systems have no extension to add.
+#[cfg(target_os = "windows")]
+fn executable_extensions(name: &str) -> Vec<String> {
+    if Path::new(name).extension().is_some() {
+        return vec![String::new()];
+    }
+    let mut extensions: Vec<String> = Vec::new();
+    if let Ok(pathext) = std::env::var("PATHEXT") {
+        extensions.extend(
+            pathext
+                .split(';')
+                .filter(|extension| !extension.is_empty())
+                .map(str::to_string),
+        );
+    }
+    if extensions.is_empty() {
+        extensions.extend([".COM", ".EXE", ".BAT", ".CMD"].map(str::to_string));
+    }
+    // npm also writes an extensionless `pi` shell script next to `pi.cmd`;
+    // Windows cannot start that, so it is only the last resort.
+    extensions.push(String::new());
+    extensions
+}
+
+#[cfg(not(target_os = "windows"))]
+fn executable_extensions(_name: &str) -> Vec<String> {
+    vec![String::new()]
+}
+
+#[cfg(target_os = "windows")]
+fn find_in_login_shell(_name: &str) -> Option<PathBuf> {
+    // There is no login shell; a windowed app inherits the user's PATH.
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
 fn find_in_login_shell(name: &str) -> Option<PathBuf> {
     // `name` comes from our code or a plugin manifest: only plain names are looked up.
     if !name
@@ -253,13 +321,23 @@ fn find_in_login_shell(name: &str) -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
+#[cfg(target_os = "windows")]
+fn node_executable_name() -> &'static str {
+    "node.exe"
+}
+
+#[cfg(not(target_os = "windows"))]
+fn node_executable_name() -> &'static str {
+    "node"
+}
+
 /// Finds `node` for a pi that has none next to it and keeps its directory for
 /// `path_with_executable_dir`. Every check looks again, so "Check again" picks
 /// up a node installed or switched since. Blocking.
 fn remember_node_directory(executable: &Path) {
     let beside_pi = executable
         .parent()
-        .is_some_and(|directory| directory.join("node").is_file());
+        .is_some_and(|directory| directory.join(node_executable_name()).is_file());
     let node_directory = if beside_pi {
         None
     } else {
@@ -419,7 +497,7 @@ pub fn spawn_pi(
     session: Option<&Path>,
     extensions: &[PathBuf],
 ) -> std::io::Result<(JsonlProcess, mpsc::Receiver<JsonlMessage>)> {
-    let mut command = Command::new(&installation.executable);
+    let mut command = command(&installation.executable);
     command.args(["--mode", "rpc"]);
     if let Some(bridge) = bridge_extension() {
         command.arg("--extension").arg(bridge);
@@ -551,17 +629,28 @@ mod tests {
         }
     }
 
+    /// A PATH the way this system writes it, so the tests run everywhere.
+    fn joined(parts: &[&str]) -> OsString {
+        std::env::join_paths(parts.iter().map(Path::new)).unwrap()
+    }
+
     #[test]
     fn node_directory_goes_before_the_node_it_must_beat() {
         // Finder's PATH has Homebrew's node; the shell picked mise's.
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/pyenv/shims:/opt/homebrew/bin:/usr/bin")),
+            Some(&joined(&["/pyenv/shims", "/opt/homebrew/bin", "/usr/bin"])),
             Some(&node("/mise/node/bin", Some("/opt/homebrew/bin"))),
         );
         assert_eq!(
             path,
-            OsString::from("/pi/bin:/pyenv/shims:/mise/node/bin:/opt/homebrew/bin:/usr/bin")
+            joined(&[
+                "/pi/bin",
+                "/pyenv/shims",
+                "/mise/node/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin",
+            ])
         );
     }
 
@@ -569,12 +658,16 @@ mod tests {
     fn node_directory_behind_another_node_moves_before_it() {
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/opt/homebrew/bin:/usr/local/bin:/usr/bin")),
+            Some(&joined(&[
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin",
+            ])),
             Some(&node("/usr/local/bin", Some("/opt/homebrew/bin"))),
         );
         assert_eq!(
             path,
-            OsString::from("/pi/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin")
+            joined(&["/pi/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin",])
         );
     }
 
@@ -582,25 +675,28 @@ mod tests {
     fn node_directory_fills_a_gap_at_the_end() {
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/usr/bin:/bin")),
+            Some(&joined(&["/usr/bin", "/bin"])),
             Some(&node("/mise/node/bin", None)),
         );
-        assert_eq!(path, OsString::from("/pi/bin:/usr/bin:/bin:/mise/node/bin"));
+        assert_eq!(
+            path,
+            joined(&["/pi/bin", "/usr/bin", "/bin", "/mise/node/bin"])
+        );
     }
 
     #[test]
     fn node_directory_that_already_wins_keeps_its_place() {
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/pyenv/shims:/usr/bin")),
+            Some(&joined(&["/pyenv/shims", "/usr/bin"])),
             Some(&node("/usr/bin", None)),
         );
-        assert_eq!(path, OsString::from("/pi/bin:/pyenv/shims:/usr/bin"));
+        assert_eq!(path, joined(&["/pi/bin", "/pyenv/shims", "/usr/bin"]));
     }
 
     #[test]
     fn path_without_a_remembered_node_is_unchanged() {
-        let path = child_path(Path::new("/pi/bin/pi"), Some(OsStr::new("/usr/bin")), None);
-        assert_eq!(path, OsString::from("/pi/bin:/usr/bin"));
+        let path = child_path(Path::new("/pi/bin/pi"), Some(&joined(&["/usr/bin"])), None);
+        assert_eq!(path, joined(&["/pi/bin", "/usr/bin"]));
     }
 }

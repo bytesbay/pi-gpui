@@ -75,7 +75,7 @@ pub fn check(installation: &Installation) -> Updates {
 
 /// Runs `pi update <args>` and returns its output. Blocking.
 pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(&installation.executable)
+    let output = pi::command(&installation.executable)
         .arg("update")
         .args(args)
         .env(
@@ -104,7 +104,7 @@ pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String>
 
 /// `(source, install path)` pairs from `pi list`.
 fn installed_packages(installation: &Installation) -> Vec<(String, PathBuf)> {
-    let Ok(output) = Command::new(&installation.executable)
+    let Ok(output) = pi::command(&installation.executable)
         .arg("list")
         .env(
             "PATH",
@@ -157,11 +157,12 @@ fn package_version(path: &Path) -> Option<String> {
 }
 
 fn latest_version(name: &str) -> Option<String> {
-    let output = Command::new("curl")
+    let mut command = Command::new("curl");
+    command
         .args(["-fsSL", "--max-time", "15"])
-        .arg(format!("https://registry.npmjs.org/{name}/latest"))
-        .output()
-        .ok()?;
+        .arg(format!("https://registry.npmjs.org/{name}/latest"));
+    crate::platform::hide_console(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }

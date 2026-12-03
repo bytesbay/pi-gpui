@@ -16,6 +16,7 @@ mod pi_auth;
 mod pi_updates;
 mod platform;
 mod plugins;
+mod pty;
 mod selectable;
 mod session_links;
 mod session_search;
@@ -117,6 +118,10 @@ fn main() {
         file_tree::bind_keys(cx);
         hub::bind_keys(cx);
         cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);
+        // Windows users close a window with Alt+F4; the custom title bar does
+        // not leave that to the system.
+        #[cfg(target_os = "windows")]
+        cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
         #[cfg(target_os = "macos")]
         cx.bind_keys([
             KeyBinding::new("cmd-h", Hide, None),
