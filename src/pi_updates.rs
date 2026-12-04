@@ -53,7 +53,11 @@ pub fn compatibility(version: Version) -> PiCompatibility {
 
 /// Looks up what can be updated. Blocking (runs `pi list` and curl).
 pub fn check(installation: &Installation) -> Updates {
-    let pi = latest_version(PI_PACKAGE)
+    // The npm package is the TypeScript pi; pi-rust updates itself, so no
+    // self-update is offered for it.
+    let pi = (!pi::is_rust(installation.version))
+        .then(|| latest_version(PI_PACKAGE))
+        .flatten()
         .and_then(|latest| Version::find_in(&latest))
         .filter(|latest| *latest > installation.version);
     let packages = installed_packages(installation)

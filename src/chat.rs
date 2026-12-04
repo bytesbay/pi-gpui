@@ -1939,7 +1939,7 @@ impl ChatView {
                 Tone::Info,
                 "Wait until pi is idle, then move in the tree.".to_string(),
             );
-        } else if pi::bridge_extension().is_none() {
+        } else if pi::bridge_extension(&self.installation).is_none() {
             self.push_notice(
                 Tone::Error,
                 "Moving in the tree needs the app's pi extension, which could not be written to the app data folder.".to_string(),

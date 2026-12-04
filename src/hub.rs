@@ -3160,7 +3160,11 @@ impl HubView {
                     {
                         (
                             Color::Warning,
-                            format!("pi {} · update needed", installation.version),
+                            format!(
+                                "{} {} · update needed",
+                                if installation.is_rust() { "pi-rust" } else { "pi" },
+                                installation.version
+                            ),
                         )
                     }
                     pi::CheckError::Unsupported { installation } => (
@@ -3189,16 +3193,33 @@ impl HubView {
                 "Install pi to get started".to_string(),
                 "Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
             ),
-            pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => (
-                IconName::Warning,
-                Color::Warning,
-                "Update pi".to_string(),
-                format!(
-                    "pi {} is installed. This app needs pi {} or newer.",
-                    installation.version,
-                    pi::MIN_PI
-                ),
-            ),
+            pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => {
+                let (title, text) = if installation.is_rust() {
+                    (
+                        "Update pi-rust".to_string(),
+                        format!(
+                            "pi-rust {} is installed. This app needs pi-rust {} or newer.",
+                            installation.version,
+                            pi::MIN_PI_RUST
+                        ),
+                    )
+                } else {
+                    (
+                        "Update pi".to_string(),
+                        format!(
+                            "pi {} is installed. This app needs pi {} or newer.",
+                            installation.version,
+                            pi::MIN_PI
+                        ),
+                    )
+                };
+                (
+                    IconName::Warning,
+                    Color::Warning,
+                    title,
+                    text,
+                )
+            },
             pi::CheckError::Unsupported { installation } => (
                 IconName::Refresh,
                 Color::Accent,
@@ -3311,9 +3332,17 @@ impl HubView {
                     "Run in a terminal",
                     "pi update".to_string(),
                 ));
-                body.push(hint(
-                    "Installed with npm? Run the npm install command again instead.".to_string(),
-                ));
+                if installation.is_rust() {
+                    body.push(hint(
+                        "pi-rust needs no Node.js; its installer or `pi update` refreshes it."
+                            .to_string(),
+                    ));
+                } else {
+                    body.push(hint(
+                        "Installed with npm? Run the npm install command again instead."
+                            .to_string(),
+                    ));
+                }
                 actions = actions.child(check_again);
                 details = Some(format!("Found {}", installation.executable.display()));
             }
@@ -3344,7 +3373,8 @@ impl HubView {
             } => {
                 body.push(command("copy-error", "Error", error.clone()));
                 body.push(hint(
-                    "pi needs Node.js 22.19 or newer on the same PATH.".to_string(),
+                    "pi needs Node.js 22.19 or newer on the same PATH (pi-rust needs no Node.js)."
+                        .to_string(),
                 ));
                 actions = actions.child(check_again);
                 details = Some(format!("Found {}", executable.display()));
@@ -4158,6 +4188,7 @@ impl HubView {
     }
 
     fn render_pi_version(&self, installation: &Installation, untested: bool) -> AnyElement {
+        let name = if installation.is_rust() { "pi-rust" } else { "pi" };
         h_flex()
             .id("pi-version")
             .gap(px(6.))
@@ -4168,19 +4199,26 @@ impl HubView {
             }))
             .child(
                 Label::new(if untested {
-                    format!("pi {} · not tested yet", installation.version)
+                    format!("{name} {} · not tested yet", installation.version)
                 } else {
-                    format!("pi {}", installation.version)
+                    format!("{name} {}", installation.version)
                 })
                 .size(LabelSize::Small)
                 .color(Color::Muted),
             )
             .when(untested, |this| {
-                this.tooltip(Tooltip::text(format!(
-                    "This app was tested with pi up to {}.{}.x. It should work; check for app updates.",
-                    pi::TESTED_PI.major,
-                    pi::TESTED_PI.minor
-                )))
+                this.tooltip(Tooltip::text(if installation.is_rust() {
+                    format!(
+                        "This app was tested with pi-rust {}. It should work; check for app updates.",
+                        pi::MIN_PI_RUST
+                    )
+                } else {
+                    format!(
+                        "This app was tested with pi up to {}.{}.x. It should work; check for app updates.",
+                        pi::TESTED_PI.major,
+                        pi::TESTED_PI.minor
+                    )
+                }))
             })
             .into_any_element()
     }

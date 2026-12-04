@@ -19,7 +19,7 @@ use futures::channel::oneshot;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use serde_json::Value;
 
-use crate::pi::Version;
+use crate::pi::{self, Version};
 
 pub const REPOSITORY: &str = "bytesbay/pi-gpui";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
@@ -394,8 +394,15 @@ fn newer_releases(releases: &Value, current: Version, suffix: &str) -> Vec<Relea
     found
 }
 
-/// Whether a release's `pi-compat.json` covers `pi`: at least `min`, same major.
+/// Whether a release's `pi-compat.json` covers `pi`: at least `min`, same
+/// major. pi-rust (0.x) is covered only by releases that declare `rustMin`.
 fn release_supports(compat: &Value, pi: Version) -> bool {
+    if pi::is_rust(pi) {
+        return compat["pi"]["rustMin"]
+            .as_str()
+            .and_then(Version::find_in)
+            .is_some_and(|rust_min| pi >= rust_min);
+    }
     let min = compat["pi"]["min"].as_str().and_then(Version::find_in);
     let major = compat["pi"]["major"].as_u64();
     match (min, major) {
@@ -656,5 +663,15 @@ mod tests {
         assert!(!release_supports(&compat, version("1.4.9")));
         assert!(!release_supports(&compat, version("2.0.0")));
         assert!(release_supports(&json!({}), version("1.4.0")));
+        // pi-rust fits only releases that declare rustMin.
+        assert!(!release_supports(&compat, version("0.12.41")));
+        let rust_compat = json!({
+            "app": "0.2.2",
+            "pi": { "min": "1.5.0", "major": 1, "tested": "1.5", "rustMin": "0.12.41" }
+        });
+        assert!(release_supports(&rust_compat, version("0.12.41")));
+        assert!(release_supports(&rust_compat, version("0.13.0")));
+        assert!(!release_supports(&rust_compat, version("0.12.40")));
+        assert!(release_supports(&rust_compat, version("1.5.2")));
     }
 }
