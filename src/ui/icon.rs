@@ -59,6 +59,7 @@ icons! {
     File => "file",
     Folder => "folder",
     Fork => "fork",
+    Rewind => "rewind",
     FolderOpen => "folder_open",
     Info => "info",
     LoadCircle => "load_circle",

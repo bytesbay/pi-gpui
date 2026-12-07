@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
     FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, SharedString, StyleRefinement, Subscription, Task, Window, WindowControlArea,
-    actions, anchored, deferred, div, point, px,
+    Pixels, Point, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window,
+    WindowControlArea, actions, anchored, deferred, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -215,6 +215,7 @@ struct SettingsPage {
     code_font: Entity<TextInput>,
     /// Text and number fields of plugin settings, by settings.json key.
     plugin_fields: std::collections::HashMap<String, Entity<TextInput>>,
+    scroll: ScrollHandle,
 }
 
 struct OpenChat {
@@ -3420,6 +3421,7 @@ impl HubView {
                 ui_font: text_field(settings.ui_font_family.clone(), ".SystemUIFont", cx),
                 code_font: text_field(settings.buffer_font_family.clone(), "JetBrains Mono NL", cx),
                 plugin_fields: Default::default(),
+                scroll: ScrollHandle::new(),
             });
             self.ensure_plugin_fields(cx);
         }
@@ -3878,15 +3880,32 @@ impl HubView {
                 )
         });
 
+        // The column itself scrolls: it has the page height, so its rows are
+        // laid out at full size and the scroll range covers all of them. A
+        // full-width parent that scrolls would measure the column ahead of
+        // layout and come out short of the last rows.
+        let scroll = page.scroll.clone();
         div()
-            .id("settings-page")
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scroll()
             .flex()
             .justify_center()
+            // Scrolling over the empty sides moves the column too.
+            .on_scroll_wheel(move |event, window, _| {
+                if scroll.bounds().contains(&event.position) {
+                    return;
+                }
+                let delta = event.delta.pixel_delta(window.line_height()).y;
+                let mut offset = scroll.offset();
+                offset.y = (offset.y + delta).clamp(-scroll.max_offset().height, px(0.));
+                scroll.set_offset(offset);
+                window.refresh();
+            })
             .child(
                 v_flex()
+                    .id("settings-page")
+                    .track_scroll(&page.scroll)
+                    .overflow_y_scroll()
                     .w_full()
                     .max_w(px(720.))
                     .px(px(32.))

@@ -14,13 +14,13 @@
 
 ## 安装
 
-**macOS**（Apple 芯片，macOS 13 或更高版本）
+**macOS**（Apple 芯片和 Intel，macOS 13 或更高版本；Intel 版是新的，还没有在真实的 Intel Mac 上运行过）
 
 ```sh
 brew install --cask bytesbay/tap/pi-gpui
 ```
 
-也可以从 [Releases](https://github.com/bytesbay/pi-gpui/releases) 下载 `Pi-GPUI-*.zip`，把应用拖进「应用程序」。安装包经过 Apple 签名和公证。
+也可以从 [Releases](https://github.com/bytesbay/pi-gpui/releases) 下载 `Pi-GPUI-*-aarch64.zip`（Apple 芯片）或 `Pi-GPUI-*-x86_64.zip`（Intel），把应用拖进「应用程序」。安装包经过 Apple 签名和公证。
 
 **Linux**（x86_64 和 arm64，测试版）
 
@@ -54,7 +54,7 @@ pi install npm:pi-gpui
 - 斜杠命令：pi 扩展的命令、提示模板和技能，以及 `/compact`、`/tree`、`/fork`、`/clone`、`/model`、`/new`、`/name`、`/session`、`/copy`、`/export`。
 - 会话树，支持键盘导航和分支摘要。
 - 可以把文件和图片粘贴或拖进输入框，和 pi 终端一样以路径发送。消息和工具结果里的图片会直接显示。
-- 从任意一条消息分叉。
+- 从任意一条消息分叉，或者在当前会话里回到那条消息：把鼠标移到消息上就能看到这两个按钮。回到自己的消息时，它会回到输入框供你修改；回到某条回答时，会话从它之后继续。相当于一键 `/tree`，离开的分支仍保留在会话树里。
 - 扩展的提问（`select`、`confirm`、`input`、`editor`）直接在对话中显示：点击、数字键或方向键选择，也可以自己输入答案。
 - 任意语言的插件：按钮、快捷键、状态栏、给 pi 的工具，以及工具调用中的实时画面。见 [PLUGINS.md](PLUGINS.md)。
 - 每个会话可以单独选择模型和思考级别，不改动 pi 的默认设置。
