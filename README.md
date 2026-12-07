@@ -37,7 +37,7 @@ The [script](site/install.sh) puts the app in `~/.local/pi-gpui.app`, links `~/.
 
 **Windows** (x86_64, Windows 10 or newer, beta)
 
-Download `pi-gpui-*-windows-x86_64.zip` from [Releases](https://github.com/bytesbay/pi-gpui/releases) and unpack it anywhere you can write, then run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet, so SmartScreen asks once; "More info" → "Run anyway". See [Windows](#windows) for what differs from the Mac app.
+Download `pi-gpui-*-x86_64-windows.zip` from [Releases](https://github.com/bytesbay/pi-gpui/releases) and unpack it anywhere you can write, then run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet, so SmartScreen asks once; "More info" → "Run anyway". See [Windows](#windows) for what differs from the Mac app.
 
 On every system the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar.
 

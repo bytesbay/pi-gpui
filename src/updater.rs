@@ -454,15 +454,20 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The end of this platform's release asset name: `Pi-GPUI-1.2.3-aarch64.zip`
-/// on macOS, `pi-gpui-1.2.3-linux-x86_64.tar.gz` on Linux.
+/// The end of this platform's release asset name.
 fn asset_suffix(arch: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("-{arch}.zip")
-    } else if cfg!(target_os = "windows") {
-        format!("-windows-{arch}.zip")
-    } else {
-        format!("-linux-{arch}.tar.gz")
+    asset_suffix_for(std::env::consts::OS, arch)
+}
+
+/// `Pi-GPUI-1.2.3-aarch64.zip` on macOS, `pi-gpui-1.2.3-linux-x86_64.tar.gz`
+/// on Linux, `pi-gpui-1.2.3-x86_64-windows.zip` on Windows. Released apps
+/// keep looking for their suffix, so no system's name may end in another's:
+/// that is why "windows" comes after the architecture.
+fn asset_suffix_for(os: &str, arch: &str) -> String {
+    match os {
+        "macos" => format!("-{arch}.zip"),
+        "windows" => format!("-{arch}-windows.zip"),
+        _ => format!("-linux-{arch}.tar.gz"),
     }
 }
 
@@ -846,6 +851,24 @@ mod tests {
             release("v0.1.0", false),
             release("v0.2.0", false),
         ])
+    }
+
+    #[test]
+    fn no_system_takes_another_systems_download() {
+        let names = [
+            ("macos", "Pi-GPUI-1.2.3-x86_64.zip"),
+            ("linux", "pi-gpui-1.2.3-linux-x86_64.tar.gz"),
+            ("windows", "pi-gpui-1.2.3-x86_64-windows.zip"),
+        ];
+        for (os, _) in names {
+            let suffix = asset_suffix_for(os, "x86_64");
+            let taken: Vec<&str> = names
+                .iter()
+                .filter(|(_, name)| name.ends_with(&suffix))
+                .map(|(owner, _)| *owner)
+                .collect();
+            assert_eq!(taken, [os]);
+        }
     }
 
     #[test]

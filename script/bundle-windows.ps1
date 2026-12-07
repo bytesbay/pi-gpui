@@ -2,7 +2,7 @@
 #   pi-gpui.app\
 #     bin\pi-gpui.exe
 #     share\pi-gpui\            plugins and licenses
-#   pi-gpui-<version>-windows-<arch>.zip
+#   pi-gpui-<version>-<arch>-windows.zip
 # The updater replaces the whole pi-gpui.app folder, as on Linux.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -35,7 +35,9 @@ Copy-Item assets\fonts\OFL.txt (Join-Path $app 'share\pi-gpui\JetBrainsMono-OFL.
     (Join-Path $app 'share\pi-gpui\THIRD_PARTY_LICENSES.txt')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$asset = Join-Path $release "pi-gpui-$version-windows-$arch.zip"
+# "windows" comes last: a name ending in -<arch>.zip is what the Mac app's
+# updater looks for, and an Intel Mac must not be handed this zip.
+$asset = Join-Path $release "pi-gpui-$version-$arch-windows.zip"
 if (Test-Path $asset) { Remove-Item $asset -Force }
 Compress-Archive -Path $app -DestinationPath $asset
 Write-Output $asset
