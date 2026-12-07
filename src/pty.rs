@@ -80,7 +80,7 @@ impl Child {
 
 #[cfg(unix)]
 mod unix {
-    use std::ffi::{OsStr, OsString};
+    use std::ffi::OsString;
     use std::fs::File;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt as _;
@@ -277,7 +277,7 @@ mod windows_impl {
         }
         let console = Console(console);
 
-        let mut command_line = command_line(program, args);
+        let mut command_line = command_line(program, args)?;
         let environment = environment_block(env);
         let attributes = AttributeList::new(console.0)?;
         let mut process = PROCESS_INFORMATION::default();
@@ -387,9 +387,20 @@ mod windows_impl {
         }
     }
 
+    /// `cmd.exe` expands `%NAME%` and can split at `&` whatever the quoting,
+    /// so a batch file is started only with a path and arguments that have
+    /// none of its special characters. pi's arguments here are fixed words
+    /// and a provider name.
+    fn safe_for_cmd(text: &OsStr) -> bool {
+        !text
+            .to_string_lossy()
+            .chars()
+            .any(|character| "%\"&|<>^!\r\n".contains(character))
+    }
+
     /// `program args…`, quoted the way `CreateProcessW` parses it and null
     /// terminated.
-    fn command_line(program: &Path, args: &[OsString]) -> Vec<u16> {
+    fn command_line(program: &Path, args: &[OsString]) -> std::io::Result<Vec<u16>> {
         let mut line = Vec::new();
         let batch = program
             .extension()
@@ -398,6 +409,12 @@ mod windows_impl {
                 extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
             });
         if batch {
+            if !safe_for_cmd(program.as_os_str()) || !args.iter().all(|arg| safe_for_cmd(arg)) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "cmd.exe cannot be given this path or argument safely",
+                ));
+            }
             // npm installs pi as `pi.cmd`; CreateProcess cannot start that
             // directly, so run it through the command interpreter.
             let interpreter =
@@ -405,11 +422,17 @@ mod windows_impl {
             push_quoted(&mut line, &interpreter);
             line.extend(" /d /s /c ".encode_utf16());
             // `/s` means "strip exactly the outer quotes and use the rest".
+            // Every part inside is quoted, so spaces and brackets are text.
             line.push(b'"' as u16);
-            push_quoted(&mut line, program.as_os_str());
-            for arg in args {
-                line.push(b' ' as u16);
-                push_quoted(&mut line, arg);
+            let parts =
+                std::iter::once(program.as_os_str()).chain(args.iter().map(OsString::as_os_str));
+            for (index, part) in parts.enumerate() {
+                if index > 0 {
+                    line.push(b' ' as u16);
+                }
+                line.push(b'"' as u16);
+                line.extend(part.encode_wide());
+                line.push(b'"' as u16);
             }
             line.push(b'"' as u16);
         } else {
@@ -420,7 +443,7 @@ mod windows_impl {
             }
         }
         line.push(0);
-        line
+        Ok(line)
     }
 
     /// One argument, quoted as `CommandLineToArgvW` and `cmd` expect it.
@@ -482,5 +505,38 @@ mod windows_impl {
         }
         block.push(0);
         block
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn line(program: &str, args: &[&str]) -> std::io::Result<String> {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            let mut line = command_line(Path::new(program), &args)?;
+            line.pop();
+            Ok(String::from_utf16_lossy(&line))
+        }
+
+        #[test]
+        fn a_batch_file_runs_through_cmd_with_every_part_quoted() {
+            let line = line(
+                r"C:\Program Files (x86)\nodejs\pi.cmd",
+                &["auth", "login", "github-copilot"],
+            )
+            .unwrap();
+            assert!(line.ends_with(
+                r#" /d /s /c ""C:\Program Files (x86)\nodejs\pi.cmd" "auth" "login" "github-copilot"""#
+            ));
+        }
+
+        #[test]
+        fn cmd_special_characters_are_refused_for_a_batch_file() {
+            assert!(line(r"C:\pi.cmd", &["auth", "login", "a&calc"]).is_err());
+            assert!(line(r"C:\pi.cmd", &["%PATH%"]).is_err());
+            assert!(line(r"C:\R&D\pi.cmd", &["auth"]).is_err());
+            // A real program gets the plain quoting and takes anything.
+            assert!(line(r"C:\pi.exe", &["a&b", "two words"]).is_ok());
+        }
     }
 }

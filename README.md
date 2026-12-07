@@ -158,7 +158,7 @@ So far it was tested on Ubuntu 24.04 on arm64 in a VM (GNOME on X11, and Wayland
 
 The Windows app is the same code as the Mac app. What differs:
 
-- The window hides the native title bar and draws its own, like the Linux app; the buttons are on the right.
+- The window hides the native title bar and draws its own, like the Linux app. Its minimize, maximize and close buttons behave like the system's, snap layouts on Windows 11 included.
 - There is no menu bar. Settings, Check for Updates and Quit are under `…` in the title bar.
 - Shortcuts use `Ctrl` and `Alt` (see [Keys](#keys)).
 - Settings, projects and plugins live in `%APPDATA%\pi-gpui`; downloads in `%LOCALAPPDATA%\pi-gpui\cache`.
@@ -167,7 +167,7 @@ The Windows app is the same code as the Mac app. What differs:
 - The build is not code-signed yet, so SmartScreen warns the first time.
 - `pi` installed with npm is found through `PATHEXT` (it is `pi.cmd`), and `pi auth login` runs in a ConPTY, the Windows pseudo-terminal.
 
-It has not been tried outside the CI build yet, hence beta: please report what you see in a new issue.
+So far the app was only started on Windows 10 and Windows 11; nobody has gone through every panel, and the self-update has not run against a real release yet. Hence beta: please report what you see in a new issue.
 
 ## Known limits
 

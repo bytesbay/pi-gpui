@@ -169,26 +169,14 @@ impl fmt::Display for CheckError {
     }
 }
 
-/// A `Command` that runs pi the way a terminal would.
+/// A `Command` that runs pi without opening a console window.
 ///
-/// On Windows pi is usually the npm shim `pi.cmd`, which `CreateProcess`
-/// cannot start directly, so it goes through `cmd /c`.
+/// On Windows pi is usually the npm shim `pi.cmd`. Rust starts a batch file
+/// through `cmd.exe` itself and escapes the arguments the way `cmd.exe` reads
+/// them (or refuses the ones it cannot escape), so a folder called `R&D` in a
+/// session path is not read as a second command. A hand-written `cmd /c`
+/// would get the plain quoting, which `cmd.exe` does not follow.
 pub fn command(executable: &Path) -> Command {
-    #[cfg(target_os = "windows")]
-    let mut command = if executable
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-        }) {
-        let mut command =
-            Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("cmd.exe")));
-        command.args(["/d", "/c"]).arg(executable);
-        command
-    } else {
-        Command::new(executable)
-    };
-    #[cfg(not(target_os = "windows"))]
     let mut command = Command::new(executable);
     crate::platform::hide_console(&mut command);
     command

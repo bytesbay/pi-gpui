@@ -161,18 +161,20 @@ pub fn image_paths_in(text: &str) -> Vec<PathBuf> {
 /// `C:\…` or `C:/…` on Windows.
 fn next_path_start(text: &str, from: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    for index in from..bytes.len() {
-        let starts_word = text[..index]
-            .chars()
-            .next_back()
-            .is_none_or(|character| character.is_whitespace() || "\"'(`".contains(character));
+    // `from` is 0 or just past an ASCII character, so it is a char boundary.
+    let mut previous = text[..from].chars().next_back();
+    for (offset, character) in text[from..].char_indices() {
+        let index = from + offset;
+        let starts_word =
+            previous.is_none_or(|previous| previous.is_whitespace() || "\"'(`".contains(previous));
+        previous = Some(character);
         if !starts_word {
             continue;
         }
-        if bytes[index] == b'/' {
+        if character == '/' {
             return Some(index);
         }
-        if bytes[index].is_ascii_alphabetic()
+        if character.is_ascii_alphabetic()
             && bytes.get(index + 1) == Some(&b':')
             && matches!(bytes.get(index + 2), Some(b'\\' | b'/'))
         {
@@ -198,6 +200,43 @@ fn unique_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_in_any_language_is_searched_for_paths() {
+        // Every character here but the path is longer than one byte.
+        assert!(image_paths_in("привет, посмотри 你好 🙂").is_empty());
+        let image = std::env::temp_dir().join(format!("pi-gpui-{}.png", unique_id()));
+        std::fs::write(&image, "x").unwrap();
+        let text = format!("посмотри {} — вот", image.display());
+        assert_eq!(image_paths_in(&text), vec![image.clone()]);
+        let _ = std::fs::remove_file(&image);
+    }
+
+    /// A screenshot copied on a Mac arrives as TIFF.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tiff_from_the_clipboard_is_saved_as_png() {
+        let tiff = std::env::temp_dir().join(format!("pi-gpui-{}.tiff", unique_id()));
+        let converted = std::process::Command::new("sips")
+            .args([
+                "-s",
+                "format",
+                "tiff",
+                "resources/linux/pi-gpui.png",
+                "--out",
+            ])
+            .arg(&tiff)
+            .output()
+            .unwrap();
+        assert!(converted.status.success());
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Tiff, std::fs::read(&tiff).unwrap());
+        let saved = save_clipboard_image(&image).unwrap();
+        assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
+        let decoded = image::open(&saved).unwrap();
+        assert!(decoded.width() > 0 && decoded.height() > 0);
+        let _ = std::fs::remove_file(&tiff);
+        let _ = std::fs::remove_file(&saved);
+    }
 
     #[test]
     fn links_keep_the_file_name_and_point_at_the_original() {

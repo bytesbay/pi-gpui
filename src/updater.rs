@@ -284,14 +284,23 @@ impl AutoUpdater {
                 .unwrap_or("app")
         ));
         let launch = bundle.join("bin/pi-gpui.exe");
+        // The old folder moves aside first; Windows may hold it for a moment
+        // after the app exits (a virus scanner, Explorer), so that is tried
+        // for a few seconds. If the new folder then cannot take its place,
+        // the old one goes back, and either way the app starts again.
         let script = format!(
             "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-             Start-Sleep -Milliseconds 300; \
              Remove-Item -LiteralPath {old} -Recurse -Force -ErrorAction SilentlyContinue; \
-             Move-Item -LiteralPath {bundle} -Destination {old} -Force; \
-             Move-Item -LiteralPath {staged} -Destination {bundle} -Force; \
+             $moved = $false; \
+             foreach ($attempt in 1..20) {{ \
+               try {{ Move-Item -LiteralPath {bundle} -Destination {old} -ErrorAction Stop; \
+                     $moved = $true; break }} \
+               catch {{ Start-Sleep -Milliseconds 250 }} }}; \
+             if ($moved) {{ \
+               try {{ Move-Item -LiteralPath {staged} -Destination {bundle} -ErrorAction Stop }} \
+               catch {{ Move-Item -LiteralPath {old} -Destination {bundle} }} }}; \
              Start-Process -FilePath {launch}; \
-             Start-Sleep -Milliseconds 300; \
+             Start-Sleep -Milliseconds 500; \
              Remove-Item -LiteralPath {old} -Recurse -Force -ErrorAction SilentlyContinue",
             pid = std::process::id(),
             old = powershell_quote(&old),
@@ -770,13 +779,16 @@ fn powershell_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// Runs a detached PowerShell command without flashing a console window.
+/// Starts a PowerShell command and leaves it running, without a console
+/// window. The scripts wait for this process to exit, so waiting for them
+/// here would never end; they outlive the app, which Windows allows.
 #[cfg(target_os = "windows")]
 fn run_powershell(script: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
+    use std::process::Stdio;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = Command::new("powershell")
+    Command::new("powershell")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -785,14 +797,15 @@ fn run_powershell(script: &str) -> Result<(), String> {
             "-Command",
             script,
         ])
+        // Not inside the app folder, which is about to be moved.
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
-    }
+        .spawn()
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_os = "windows"))]

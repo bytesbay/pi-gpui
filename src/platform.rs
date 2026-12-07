@@ -50,34 +50,11 @@ pub fn start_window_drag(window: &Window) {
     window.start_window_move();
 }
 
-/// Windows: the same as clicking the native title bar. gpui 0.2.2 has no
-/// `start_window_move` there, and its hit test would swallow the buttons, so
-/// the app starts the move itself.
+/// Windows: nothing to start. The title bar is a drag area for gpui's hit
+/// test (`WindowControlArea::Drag`), so the system moves the window itself,
+/// as it does for a native title bar.
 #[cfg(target_os = "windows")]
-pub fn start_window_drag(window: &Window) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN};
-
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
-        return;
-    };
-    // SAFETY: gpui's window owns this HWND and we are in one of its event
-    // handlers on the UI thread; the messages are the standard title-bar drag.
-    unsafe {
-        let _ = ReleaseCapture();
-        SendMessageW(
-            HWND(win32.hwnd.get() as *mut std::ffi::c_void),
-            WM_NCLBUTTONDOWN,
-            Some(WPARAM(HTCAPTION as usize)),
-            Some(LPARAM(0)),
-        );
-    }
-}
+pub fn start_window_drag(_window: &Window) {}
 
 /// Tells macOS whether the app looks dark or light, so system-drawn parts
 /// (traffic lights, menus, scroll bars, permission sheets) and other apps

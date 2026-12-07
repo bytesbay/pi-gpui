@@ -1,3 +1,10 @@
+// A release build is a window app: started from Explorer it must not open a
+// console next to its window. Debug builds keep the console for their log.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
