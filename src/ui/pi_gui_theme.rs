@@ -41,7 +41,8 @@ const fn seed(
 const PRESETS: &[(&str, &str, Seed<'static>, Seed<'static>)] = &[
     (
         "default",
-        "Default",
+        // pi-gui's default; here the default is Ayu, so it has its own name.
+        "Neutral",
         seed(
             "#ffffff", "#282825", "#526795", "#2ea043", "#c45666", "#d97706",
         ),

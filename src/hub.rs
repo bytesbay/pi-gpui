@@ -3646,13 +3646,19 @@ impl HubView {
         let builtin = selected_builtin.unwrap_or_default();
         let palette_control = segmented(
             "theme",
-            pi_gui_theme::presets()
-                .map(|(preset, name)| {
-                    let choice = BuiltinTheme { preset, ..builtin };
-                    let selected = selected_builtin == Some(choice);
-                    (json!(choice.setting()), name, selected)
-                })
-                .collect(),
+            {
+                // Ayu, the default, comes first; the rest keep their order.
+                let mut presets: Vec<_> = pi_gui_theme::presets().collect();
+                presets.sort_by_key(|(preset, _)| *preset != "ayu");
+                presets
+                    .into_iter()
+                    .map(|(preset, name)| {
+                        let choice = BuiltinTheme { preset, ..builtin };
+                        let selected = selected_builtin == Some(choice);
+                        (json!(choice.setting()), name, selected)
+                    })
+                    .collect()
+            },
             cx,
         );
         let mode_control = segmented(
