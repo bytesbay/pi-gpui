@@ -12,11 +12,12 @@ use serde_json::Value;
 
 use crate::platform;
 use crate::ui::Theme;
+use crate::ui::pi_gui_theme;
 use crate::ui::user_theme::{self, UserTheme};
 
-pub const THEME_SYSTEM: &str = "system";
-pub const THEME_DARK: &str = "Ayu Dark";
-pub const THEME_LIGHT: &str = "Ayu Light";
+const THEME_SYSTEM: &str = "system";
+const THEME_DARK: &str = "Ayu Dark";
+const THEME_LIGHT: &str = "Ayu Light";
 const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
@@ -32,9 +33,9 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
 // saved, and the Settings page (⌘, or Ctrl+,) writes here too.
 // Comments and trailing commas are allowed.
 {
-  // "system" follows the system light or dark mode, or pick a theme: "Ayu Dark",
-  // "Ayu Light", or the name of one of your themes (JSON files in the themes
-  // folder next to this file; the Settings page can create one).
+  // "system" follows the system light or dark mode with Ayu. Use the name of a
+  // built-in palette ("Nord" for its dark variant), "system:nord", "light:nord",
+  // "Ayu Dark", "Ayu Light", or the name of a theme in the themes folder.
   "theme": "system",
 
   // Font of the interface. ".SystemUIFont" is the system font.
@@ -353,7 +354,112 @@ fn reload_if_changed(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Sets the theme global from the setting and the macOS appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::System, "System"),
+        (Self::Light, "Light"),
+        (Self::Dark, "Dark"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltinTheme {
+    pub preset: &'static str,
+    pub mode: ThemeMode,
+}
+
+impl Default for BuiltinTheme {
+    fn default() -> Self {
+        Self {
+            preset: "ayu",
+            mode: ThemeMode::System,
+        }
+    }
+}
+
+impl BuiltinTheme {
+    pub fn setting(self) -> String {
+        match (self.preset, self.mode) {
+            ("ayu", ThemeMode::System) => THEME_SYSTEM.into(),
+            ("ayu", ThemeMode::Light) => THEME_LIGHT.into(),
+            ("ayu", ThemeMode::Dark) => THEME_DARK.into(),
+            (preset, ThemeMode::System) => format!("system:{preset}"),
+            (preset, ThemeMode::Light) => format!("light:{preset}"),
+            (preset, ThemeMode::Dark) => format!("dark:{preset}"),
+        }
+    }
+
+    fn theme(self, system_is_dark: bool) -> Theme {
+        let dark = match self.mode {
+            ThemeMode::System => system_is_dark,
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+        };
+        if self.preset == "ayu" {
+            Theme::ayu(dark)
+        } else {
+            pi_gui_theme::theme(self.preset, dark)
+        }
+    }
+}
+
+pub enum ThemeChoice<'a> {
+    Builtin(BuiltinTheme),
+    Custom(&'a UserTheme),
+    Missing,
+}
+
+impl<'a> ThemeChoice<'a> {
+    pub fn from_setting(name: &str, user_themes: &'a [UserTheme]) -> Self {
+        let legacy_mode = match name {
+            THEME_SYSTEM => Some(ThemeMode::System),
+            THEME_LIGHT => Some(ThemeMode::Light),
+            THEME_DARK => Some(ThemeMode::Dark),
+            _ => None,
+        };
+        if let Some(mode) = legacy_mode {
+            return Self::Builtin(BuiltinTheme {
+                preset: "ayu",
+                mode,
+            });
+        }
+
+        if let Some((mode, preset)) = name.split_once(':') {
+            let mode = match mode {
+                "system" => Some(ThemeMode::System),
+                "light" => Some(ThemeMode::Light),
+                "dark" => Some(ThemeMode::Dark),
+                _ => None,
+            };
+            if let (Some(mode), Some(preset)) = (mode, pi_gui_theme::preset_id(preset)) {
+                return Self::Builtin(BuiltinTheme { preset, mode });
+            }
+        }
+
+        if let Some(theme) = user_themes
+            .iter()
+            .find(|theme| theme.name.eq_ignore_ascii_case(name))
+        {
+            return Self::Custom(theme);
+        }
+        match pi_gui_theme::preset_id(name) {
+            Some(preset) => Self::Builtin(BuiltinTheme {
+                preset,
+                mode: ThemeMode::Dark,
+            }),
+            None => Self::Missing,
+        }
+    }
+}
+
+/// Sets the theme global from the setting and the system appearance.
 pub fn apply_theme(cx: &mut App) {
     apply_theme_for(cx.window_appearance(), cx);
 }
@@ -366,26 +472,17 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
     );
     let name = Settings::get(cx).theme.clone();
-    let mut theme_error = None;
-    let theme = match name.as_str() {
-        THEME_SYSTEM => Theme::ayu(system_is_dark),
-        THEME_DARK => Theme::ayu(true),
-        THEME_LIGHT => Theme::ayu(false),
-        name => match cx
-            .global::<UserThemes>()
-            .themes
-            .iter()
-            .find(|theme| theme.name.eq_ignore_ascii_case(name))
-        {
-            Some(theme) => theme.theme(),
-            None => {
-                theme_error = Some(format!(
+    let (theme, theme_error) =
+        match ThemeChoice::from_setting(&name, &cx.global::<UserThemes>().themes) {
+            ThemeChoice::Builtin(theme) => (theme.theme(system_is_dark), None),
+            ThemeChoice::Custom(theme) => (theme.theme(), None),
+            ThemeChoice::Missing => (
+                Theme::ayu(system_is_dark),
+                Some(format!(
                     "No theme \"{name}\" in the themes folder; following the system appearance."
-                ));
-                Theme::ayu(system_is_dark)
-            }
-        },
-    };
+                )),
+            ),
+        };
     cx.global_mut::<UserThemes>().theme_error = theme_error;
     platform::set_app_appearance(theme.is_dark());
     cx.set_global(theme);
@@ -601,6 +698,47 @@ mod tests {
     #[test]
     fn default_file_parses_to_defaults() {
         assert_eq!(parse(DEFAULT_FILE), Ok(Settings::default()));
+    }
+
+    #[test]
+    fn builtin_palettes_round_trip_with_each_mode() {
+        for (preset, _) in pi_gui_theme::presets() {
+            for (mode, _) in ThemeMode::OPTIONS {
+                let choice = BuiltinTheme { preset, mode };
+                let ThemeChoice::Builtin(parsed) =
+                    ThemeChoice::from_setting(&choice.setting(), &[])
+                else {
+                    panic!("could not read the setting for {choice:?}");
+                };
+                assert_eq!(parsed, choice);
+                for system_is_dark in [false, true] {
+                    let expected_dark =
+                        mode == ThemeMode::Dark || mode == ThemeMode::System && system_is_dark;
+                    assert_eq!(parsed.theme(system_is_dark).is_dark(), expected_dark);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn builtin_themes_accept_old_ayu_settings_and_named_presets() {
+        for (value, preset, mode) in [
+            ("system", "ayu", ThemeMode::System),
+            ("Ayu Light", "ayu", ThemeMode::Light),
+            ("Ayu Dark", "ayu", ThemeMode::Dark),
+            ("Nord", "nord", ThemeMode::Dark),
+            ("system:nord", "nord", ThemeMode::System),
+            ("light:Tokyo Night", "tokyo-night", ThemeMode::Light),
+        ] {
+            let ThemeChoice::Builtin(choice) = ThemeChoice::from_setting(value, &[]) else {
+                panic!("could not read theme {value}");
+            };
+            assert_eq!(choice, BuiltinTheme { preset, mode });
+        }
+        assert!(matches!(
+            ThemeChoice::from_setting("system:missing", &[]),
+            ThemeChoice::Missing
+        ));
     }
 
     #[test]

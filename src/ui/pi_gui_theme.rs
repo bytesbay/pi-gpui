@@ -2,8 +2,7 @@
 //!
 //! pi-gui derives every color from a six-color seed per preset and variant
 //! (`deriveThemeTokens` in its renderer). This is a port of that derivation
-//! and of its preset table; the selected preset and mode are read from
-//! pi-gui's `ui-state.json`, which is only read, never written.
+//! and of its preset table; pi-gpui displays these presets in its settings.
 
 use gpui::{Hsla, Rgba, SharedString};
 
@@ -131,6 +130,16 @@ const PRESETS: &[(&str, &str, Seed<'static>, Seed<'static>)] = &[
         ),
     ),
 ];
+
+pub fn presets() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PRESETS.iter().map(|&(id, name, ..)| (id, name))
+}
+
+pub fn preset_id(value: &str) -> Option<&'static str> {
+    presets()
+        .find(|(id, name)| id.eq_ignore_ascii_case(value) || name.eq_ignore_ascii_case(value))
+        .map(|(id, _)| id)
+}
 
 /// The theme pi-gui shows for `preset_id` (unknown ids fall back to
 /// pi-gui's default preset, as pi-gui does).

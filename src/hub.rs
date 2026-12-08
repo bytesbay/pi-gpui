@@ -28,9 +28,10 @@ use crate::plugins::{
     RunPluginCommand, SettingKind,
 };
 use crate::sessions::{self, SessionSummary};
-use crate::settings::{self, Settings};
+use crate::settings::{self, BuiltinTheme, Settings, ThemeChoice, ThemeMode};
 use crate::text_input::TextInput;
 use crate::ui::AnimationTicker;
+use crate::ui::pi_gui_theme;
 use crate::ui::prelude::*;
 use crate::updater::{AutoUpdater, UpdateStatus};
 
@@ -3582,6 +3583,7 @@ impl HubView {
                          options: Vec<(Value, &'static str, bool)>,
                          cx: &mut Context<Self>| {
             h_flex()
+                .when(options.len() > 3, |this| this.flex_wrap().max_w(px(320.)))
                 .p(px(2.))
                 .gap(px(2.))
                 .rounded(px(7.))
@@ -3617,16 +3619,52 @@ impl HubView {
                 }))
                 .into_any_element()
         };
-        let theme_control = segmented(
+        let user_themes = cx.global::<settings::UserThemes>();
+        let (selected_builtin, selected_custom) =
+            match ThemeChoice::from_setting(&current.theme, &user_themes.themes) {
+                ThemeChoice::Builtin(theme) => (Some(theme), None),
+                ThemeChoice::Custom(theme) => (None, Some(theme.name.clone())),
+                ThemeChoice::Missing => (None, None),
+            };
+        let themes_directory = user_themes.directory.clone();
+        let theme_names: Vec<SharedString> = user_themes
+            .themes
+            .iter()
+            .map(|theme| theme.name.clone())
+            .collect();
+        let theme_problems: Vec<String> = user_themes
+            .theme_error
+            .iter()
+            .cloned()
+            .chain(
+                user_themes
+                    .errors
+                    .iter()
+                    .map(|error| format!("Theme not loaded: {error}")),
+            )
+            .collect();
+        let builtin = selected_builtin.unwrap_or_default();
+        let palette_control = segmented(
             "theme",
-            [
-                (settings::THEME_SYSTEM, "System"),
-                (settings::THEME_LIGHT, "Ayu Light"),
-                (settings::THEME_DARK, "Ayu Dark"),
-            ]
-            .into_iter()
-            .map(|(value, label)| (json!(value), label, current.theme == value))
-            .collect(),
+            pi_gui_theme::presets()
+                .map(|(preset, name)| {
+                    let choice = BuiltinTheme { preset, ..builtin };
+                    let selected = selected_builtin == Some(choice);
+                    (json!(choice.setting()), name, selected)
+                })
+                .collect(),
+            cx,
+        );
+        let mode_control = segmented(
+            "theme",
+            ThemeMode::OPTIONS
+                .into_iter()
+                .map(|(mode, label)| {
+                    let choice = BuiltinTheme { mode, ..builtin };
+                    let selected = selected_builtin == Some(choice);
+                    (json!(choice.setting()), label, selected)
+                })
+                .collect(),
             cx,
         );
         // A width typed into the file that is none of these selects nothing.
@@ -3652,24 +3690,6 @@ impl HubView {
             cx,
         );
 
-        let user_themes = cx.global::<settings::UserThemes>();
-        let themes_directory = user_themes.directory.clone();
-        let theme_names: Vec<SharedString> = user_themes
-            .themes
-            .iter()
-            .map(|theme| theme.name.clone())
-            .collect();
-        let theme_problems: Vec<String> = user_themes
-            .theme_error
-            .iter()
-            .cloned()
-            .chain(
-                user_themes
-                    .errors
-                    .iter()
-                    .map(|error| format!("Theme not loaded: {error}")),
-            )
-            .collect();
         let custom_chips = (!theme_names.is_empty()).then(|| {
             h_flex()
                 .flex_wrap()
@@ -3682,7 +3702,7 @@ impl HubView {
                 .border_color(colors.border_variant)
                 .bg(colors.element_background)
                 .children(theme_names.into_iter().map(|name| {
-                    let selected = current.theme.eq_ignore_ascii_case(&name);
+                    let selected = selected_custom.as_ref() == Some(&name);
                     div()
                         .id(ElementId::Name(format!("user-theme-{name}").into()))
                         .h(px(24.))
@@ -3923,9 +3943,14 @@ impl HubView {
                     .children(self.render_providers(cx))
                     .child(group("Appearance".into()))
                     .child(row(
-                        "Theme".into(),
-                        "System follows the system light or dark mode and switches between the two Ayu themes.".into(),
-                        theme_control,
+                        "Theme palette".into(),
+                        "Built-in colors for the interface and code.".into(),
+                        palette_control,
+                    ))
+                    .child(row(
+                        "Theme mode".into(),
+                        "System follows your device’s light or dark appearance.".into(),
+                        mode_control,
                     ))
                     .child(row(
                         "Your themes".into(),
