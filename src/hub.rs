@@ -350,8 +350,11 @@ pub struct HubView {
     renaming_sessions: HashSet<PathBuf>,
     /// ⌘ is held: the tabs show ⌘1…⌘9.
     command_held: bool,
-    /// The Settings page replaces the main area while open.
+    /// The Settings tab, once opened: it stays in the tab bar, with its
+    /// fields and scroll position, until it is closed.
     settings_page: Option<SettingsPage>,
+    /// The Settings tab is the one on screen.
+    settings_active: bool,
     /// Model providers on the Settings page (logging pi in), once opened.
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
@@ -529,6 +532,7 @@ impl HubView {
             renaming_sessions: HashSet::new(),
             command_held: false,
             settings_page: None,
+            settings_active: false,
             providers: None,
             pending_login: None,
             search: None,
@@ -1591,8 +1595,13 @@ impl HubView {
         .detach();
     }
 
+    /// Whether the main area shows the Settings tab.
+    fn showing_settings(&self) -> bool {
+        self.settings_active && self.settings_page.is_some()
+    }
+
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
-        self.settings_page = None;
+        self.settings_active = false;
         self.search_open = false;
         self.active_chat = Some(view);
         self.focus_active_chat = true;
@@ -1797,16 +1806,21 @@ impl HubView {
     /// session is open.
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
-        let tabs: Vec<AnyElement> = self
+        let mut tabs: Vec<AnyElement> = self
             .tab_chats()
             .into_iter()
             .enumerate()
             .map(|(index, (name, view))| self.render_tab(index + 1, &name, view, cx))
             .collect();
+        let sessions = tabs.len();
+        // Settings is a tab of its own, after the sessions.
+        if self.settings_page.is_some() {
+            tabs.push(self.render_settings_tab(cx));
+        }
         if tabs.is_empty() {
             return None;
         }
-        let close_all = (tabs.len() > 1).then(|| {
+        let close_all = (sessions > 1).then(|| {
             div()
                 .flex_none()
                 .h_full()
@@ -1852,6 +1866,75 @@ impl HubView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The Settings tab: like a session's, without a number or dragging.
+    fn render_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let is_active = self.showing_settings();
+        let group = SharedString::new_static("settings-tab");
+        h_flex()
+            .id("settings-tab")
+            .group(group.clone())
+            .flex_none()
+            .h_full()
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(6.))
+            .border_r_1()
+            .border_color(colors.border_variant)
+            .cursor_pointer()
+            .map(|this| {
+                if is_active {
+                    this.bg(colors.editor_background)
+                } else {
+                    this.border_b_1()
+                        .hover(|style| style.bg(colors.ghost_element_hover))
+                }
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings(&OpenSettings, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, _, cx| this.close_settings(cx)),
+            )
+            .child(
+                Icon::new(IconName::Settings)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .child(
+                Label::new("Settings")
+                    .size(LabelSize::Small)
+                    .color(if is_active {
+                        Color::Default
+                    } else {
+                        Color::Muted
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .when(!is_active, |this| {
+                        this.opacity(0.)
+                            .group_hover(group, |style| style.opacity(1.))
+                    })
+                    .child(
+                        IconButton::new("settings-tab-close", IconName::Close)
+                            .size(ButtonSize::Compact)
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::with_optional_keys(
+                                "Close settings",
+                                is_active.then(|| "⌘W".into()),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_settings(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Open sessions in tab order, with their project names.
@@ -1904,7 +1987,7 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let is_active = self.settings_page.is_none()
+        let is_active = !self.showing_settings()
             && !self.search_open
             && self.active_chat.as_ref() == Some(&view);
         let chat = view.read(cx);
@@ -2959,9 +3042,11 @@ impl HubView {
         cx.notify();
     }
 
-    /// ⌘W: closes the session on screen.
+    /// ⌘W: closes the tab on screen, a session or Settings.
     fn close_active_chat(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active_chat.clone() {
+        if self.showing_settings() {
+            self.close_settings(cx);
+        } else if let Some(view) = self.active_chat.clone() {
             self.confirm_close(view, window, cx);
         }
     }
@@ -3055,10 +3140,13 @@ impl HubView {
                     .map(|chat| chat.view.clone())
             });
             match next {
+                // Closed from its tab while Settings is on screen: Settings
+                // stays, and the neighbour waits behind it.
+                Some(next) if self.showing_settings() => self.active_chat = Some(next),
                 Some(next) => self.activate(next, cx),
                 None => {
                     self.active_chat = None;
-                    self.focus_active_chat = true;
+                    self.focus_active_chat = !self.showing_settings();
                 }
             }
         }
@@ -3424,6 +3512,7 @@ impl HubView {
                 })
             };
         self.search_open = false;
+        self.settings_active = true;
         if self.settings_page.is_none() {
             self.settings_page = Some(SettingsPage {
                 ui_font: text_field(settings.ui_font_family.clone(), ".SystemUIFont", cx),
@@ -3510,9 +3599,15 @@ impl HubView {
         }
     }
 
+    /// Closes the Settings tab; the session behind it is on screen again.
     fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_page.take().is_some() {
-            self.focus_active_chat = true;
+            let was_on_screen = std::mem::take(&mut self.settings_active);
+            // Closed from its tab while a session is on screen: typing there
+            // goes on undisturbed.
+            if was_on_screen && !self.search_open {
+                self.focus_active_chat = true;
+            }
             cx.notify();
         }
     }
@@ -3889,11 +3984,6 @@ impl HubView {
                         let path = path.clone();
                         move |_, _, _| open_in_editor(&path)
                     }),
-            )
-            .child(
-                IconButton::new("close-settings", IconName::Close)
-                    .tooltip(Tooltip::text("Close settings"))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             );
 
         let error_banner = error.map(|error| {
@@ -4579,7 +4669,7 @@ impl HubView {
                 None,
             ),
         };
-        let page_title = if self.settings_page.is_some() {
+        let page_title = if self.showing_settings() {
             Some("Settings")
         } else if self.search_open {
             Some("Search")
@@ -4935,12 +5025,13 @@ impl Render for HubView {
 
         // Cached: sidebar ticks and hub updates reuse the chat's last frame
         // unless the chat itself was notified.
-        let search_page = if self.settings_page.is_none() && self.search_open {
+        let search_page = if !self.showing_settings() && self.search_open {
             self.render_search_page(cx)
         } else {
             None
         };
-        let main = if let Some(page) = &self.settings_page {
+        let main = if let Some(page) = self.settings_page.as_ref().filter(|_| self.settings_active)
+        {
             self.render_settings_page(page, cx)
         } else if let Some(search_page) = search_page {
             search_page

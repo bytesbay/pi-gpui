@@ -92,7 +92,7 @@ impl HubView {
                 _input_subscription: subscription,
             });
         }
-        self.settings_page = None;
+        self.settings_active = false;
         self.search_open = true;
         if let Some(page) = &self.search {
             let input = page.input.clone();

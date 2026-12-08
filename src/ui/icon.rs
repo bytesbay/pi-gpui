@@ -74,6 +74,7 @@ icons! {
     Refresh => "refresh",
     Restore => "restore",
     Search => "search",
+    Settings => "settings",
     Sparkle => "sparkle",
     Stop => "stop",
     Terminal => "terminal",
