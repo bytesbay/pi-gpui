@@ -881,9 +881,10 @@ impl ChatView {
         self.rows
             .iter()
             .find_map(|row| match row {
-                Row::User { text, .. } => {
-                    Some(sessions::one_line(&attachments::display_text(text), 80))
-                }
+                Row::User { text, .. } => Some(sessions::one_line(
+                    &attachments::display_text(&sessions::typed_text(text)),
+                    80,
+                )),
                 _ => None,
             })
             .unwrap_or_else(|| "New session".to_string())
@@ -1017,8 +1018,11 @@ impl ChatView {
             }
         }
 
+        // Skills named in the message come with their instructions; the
+        // row holds the message as pi will keep it.
+        let (sent, kept) = slash::with_skills(message, &self.slash_commands);
         let steering = self.running;
-        let mut command = json!({ "type": "prompt", "message": message });
+        let mut command = json!({ "type": "prompt", "message": sent });
         if steering {
             command["streamingBehavior"] = json!("steer");
         }
@@ -1028,7 +1032,7 @@ impl ChatView {
             Ok(_) => {
                 self.rows.push(Row::User {
                     at: Some(now_ms()),
-                    text: SharedString::from(message.to_string()),
+                    text: SharedString::from(kept),
                     steering,
                     images: attachments::image_paths_in(message)
                         .into_iter()
@@ -1432,6 +1436,7 @@ impl ChatView {
             "prompt" if is_navigation => {
                 if let Some((_, text)) = self.navigating.take() {
                     if let Some(text) = text {
+                        let text = sessions::typed_text(&text);
                         self.composer
                             .update(cx, |composer, cx| composer.set_text(text, cx));
                     }
@@ -1575,16 +1580,29 @@ impl ChatView {
 
     /// Matching commands while a `/name` is being typed in the composer.
     fn slash_matches(&self, cx: &App) -> Vec<usize> {
-        if self.tree.is_some() || self.model_picker.is_some() {
-            return Vec::new();
-        }
-        let text = self.composer.read(cx).text();
-        if self.slash_dismissed.as_ref() == Some(&text) {
-            return Vec::new();
-        }
-        slash::typed_query(&text)
-            .map(|query| slash::matching(&self.slash_commands, query))
+        self.slash_typed(cx)
+            .map(|(_, matches)| matches)
             .unwrap_or_default()
+    }
+
+    /// The `/name` being typed at the cursor, as its range in the composer's
+    /// text, and the commands it matches: any command at the start of the
+    /// message, skills anywhere after.
+    fn slash_typed(&self, cx: &App) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
+        if self.tree.is_some() || self.model_picker.is_some() {
+            return None;
+        }
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        if self.slash_dismissed.as_ref() == Some(&text) {
+            return None;
+        }
+        let cursor = composer.cursor()?;
+        let (start, query) = slash::typed_token(&text, cursor)?;
+        Some((
+            start..cursor,
+            slash::matching_at(&self.slash_commands, start, query),
+        ))
     }
 
     fn move_slash_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1646,9 +1664,14 @@ impl ChatView {
             self.composer.update(cx, |composer, cx| composer.clear(cx));
             self.run_builtin(&command.name, "", window, cx);
         } else {
+            // Only the name being typed is replaced: the rest of the message
+            // stays, wherever in it the name is.
             let text = format!("/{} ", command.name);
-            self.composer
-                .update(cx, |composer, cx| composer.set_text(text, cx));
+            let typed = self.slash_typed(cx).map(|(range, _)| range);
+            self.composer.update(cx, |composer, cx| match typed {
+                Some(range) => composer.replace_range(range, &text, cx),
+                None => composer.set_text(text, cx),
+            });
         }
         cx.notify();
     }
@@ -2211,7 +2234,7 @@ impl ChatView {
             );
             return;
         }
-        let text = data["text"].as_str().unwrap_or_default().to_string();
+        let text = sessions::typed_text(data["text"].as_str().unwrap_or_default());
         self.composer.update(cx, |composer, cx| {
             if edit && !text.is_empty() {
                 composer.set_text(text, cx);
@@ -2662,11 +2685,46 @@ impl ChatView {
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.panel_background)
-                        .child(SelectableText::new(
-                            key("user"),
-                            attachments::display_text(text),
-                            &self.selection,
-                        )),
+                        .map(|this| {
+                            // The skills the message loads are shown by name;
+                            // their instructions are for pi, not for reading.
+                            let (skills, body) = sessions::split_skill_blocks(text);
+                            this.when(!skills.is_empty(), |this| {
+                                this.child(
+                                    h_flex()
+                                        .flex_wrap()
+                                        .gap(px(4.))
+                                        .when(!body.is_empty(), |this| this.mb(px(6.)))
+                                        .children(skills.iter().map(|skill| {
+                                            h_flex()
+                                                .h(px(20.))
+                                                .px(px(6.))
+                                                .gap(px(4.))
+                                                .rounded(px(4.))
+                                                .border_1()
+                                                .border_color(colors.border_variant)
+                                                .bg(colors.element_background)
+                                                .child(
+                                                    Icon::new(IconName::Sparkle)
+                                                        .size(IconSize::XSmall)
+                                                        .color(Color::Muted),
+                                                )
+                                                .child(
+                                                    Label::new(skill.to_string())
+                                                        .size(LabelSize::XSmall)
+                                                        .color(Color::Muted),
+                                                )
+                                        })),
+                                )
+                            })
+                            .when(!body.is_empty(), |this| {
+                                this.child(SelectableText::new(
+                                    key("user"),
+                                    attachments::display_text(body),
+                                    &self.selection,
+                                ))
+                            })
+                        }),
                 )
                 .when(!images.is_empty(), |this| {
                     this.child(thumbnails(index, images, &colors))
@@ -3781,7 +3839,11 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                 let text = sessions::message_text(message);
                 rows.push(Row::User {
                     at: message["timestamp"].as_i64(),
-                    images: Picture::of_message(&message["content"], &text),
+                    // Not the paths a skill's instructions mention.
+                    images: Picture::of_message(
+                        &message["content"],
+                        sessions::split_skill_blocks(&text).1,
+                    ),
                     text: SharedString::from(text),
                     steering: false,
                 })

@@ -538,6 +538,22 @@ impl TextInput {
         self.content.clone()
     }
 
+    /// The cursor's offset in `text()`, when nothing is selected.
+    pub fn cursor(&self) -> Option<usize> {
+        self.selected_range
+            .is_empty()
+            .then_some(self.selected_range.start)
+    }
+
+    /// Replaces `range` of `text()` and puts the cursor after the new text.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        self.record_undo(EditKind::Other);
+        self.replace(range, text);
+        self.marked_range = None;
+        self.plugin_insertion = None;
+        cx.notify();
+    }
+
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.record_undo(EditKind::Other);
         self.content = self.normalize(text.into().as_ref()).into();

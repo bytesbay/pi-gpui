@@ -16,6 +16,11 @@ impl ChatView {
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let highlighted = self.slash_highlight.min(matches.len().saturating_sub(1));
+        // Enter runs a command at the start of the message; a skill named
+        // later is only put into the text.
+        let in_text = self
+            .slash_typed(cx)
+            .is_some_and(|(range, _)| range.start > 0);
         let rows = matches.iter().enumerate().map(|(position, &index)| {
             let command = &self.slash_commands[index];
             let active = position == highlighted;
@@ -94,8 +99,11 @@ impl ChatView {
                     .border_t_1()
                     .border_color(colors.border_variant)
                     .child(hint("↑↓", "Select"))
-                    .child(hint("Tab", "Complete"))
-                    .child(hint("Enter", "Run"))
+                    .when(!in_text, |this| {
+                        this.child(hint("Tab", "Complete"))
+                            .child(hint("Enter", "Run"))
+                    })
+                    .when(in_text, |this| this.child(hint("Enter", "Add the skill")))
                     .child(hint("Esc", "Close")),
             )
             .into_any_element()
@@ -148,10 +156,10 @@ impl ChatView {
         let selected = lines.get(view.selected);
         let preview = selected.map(|line| {
             let (title, text) = match line.kind {
-                NodeKind::User => ("Your message", line.text.as_str()),
-                NodeKind::Assistant => ("Answer", line.text.as_str()),
-                NodeKind::Compaction => ("Compaction summary", line.text.as_str()),
-                NodeKind::BranchSummary => ("Branch summary", line.text.as_str()),
+                NodeKind::User => ("Your message", sessions::typed_text(&line.text)),
+                NodeKind::Assistant => ("Answer", line.text.clone()),
+                NodeKind::Compaction => ("Compaction summary", line.text.clone()),
+                NodeKind::BranchSummary => ("Branch summary", line.text.clone()),
             };
             let text = v_flex()
                 .id("tree-preview")
@@ -171,7 +179,7 @@ impl ChatView {
                         .text_size(px(13.))
                         .line_height(px(19.))
                         .text_color(colors.text)
-                        .child(truncate_chars(text, 3_000)),
+                        .child(truncate_chars(&text, 3_000)),
                 );
             // The top edge is a handle: drag it to give the preview more or
             // less of the tree. It lights up under the pointer and while held.
@@ -336,7 +344,8 @@ impl ChatView {
                 .border_color(kind_color)
         };
         let text = match line.kind {
-            NodeKind::User | NodeKind::Assistant => sessions::one_line(&line.text, 200),
+            NodeKind::User => sessions::one_line(&sessions::typed_text(&line.text), 200),
+            NodeKind::Assistant => sessions::one_line(&line.text, 200),
             NodeKind::Compaction => "Context compacted".to_string(),
             NodeKind::BranchSummary => {
                 format!("Branch summary: {}", sessions::one_line(&line.text, 160))

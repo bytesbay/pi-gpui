@@ -149,7 +149,7 @@ fn read_title(path: &Path, workspace: &Path) -> Option<String> {
         }
     }
 
-    let title = session_name.or(first_user_text)?;
+    let title = session_name.or(first_user_text.map(|text| typed_text(&text)))?;
     Some(one_line(
         &crate::attachments::display_text(&title),
         TITLE_MAX_CHARS,
@@ -229,6 +229,48 @@ pub fn message_text(message: &Value) -> String {
         .filter_map(|block| block["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The skills a sent message loads and the text after them. pi keeps a
+/// message that used `/skill:name` with the skill's instructions in front,
+/// each in a `<skill name="…" location="…">…</skill>` block.
+pub fn split_skill_blocks(text: &str) -> (Vec<&str>, &str) {
+    let mut names = Vec::new();
+    let mut rest = text;
+    loop {
+        let Some(after) = rest.trim_start().strip_prefix("<skill name=\"") else {
+            break;
+        };
+        let (Some(name_end), Some(block_end)) = (after.find('"'), after.find("\n</skill>")) else {
+            break;
+        };
+        if name_end > block_end {
+            break;
+        }
+        names.push(&after[..name_end]);
+        rest = &after[block_end + "\n</skill>".len()..];
+    }
+    if names.is_empty() {
+        (names, text)
+    } else {
+        (names, rest.trim_start())
+    }
+}
+
+/// A sent message as it was typed: the skill instructions in front become
+/// `/skill:name` again, unless the text already names the skill.
+pub fn typed_text(text: &str) -> String {
+    let (skills, rest) = split_skill_blocks(text);
+    let mut typed = String::new();
+    for skill in skills {
+        let command = format!("/skill:{skill}");
+        if !rest.contains(&command) {
+            typed.push_str(&command);
+            typed.push(' ');
+        }
+    }
+    typed.push_str(rest);
+    typed.trim_end().to_string()
 }
 
 pub fn one_line(text: &str, limit: usize) -> String {
@@ -337,6 +379,40 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn skill_blocks_come_off_a_sent_message() {
+        let block = |name: &str| {
+            format!(
+                "<skill name=\"{name}\" location=\"/s/{name}/SKILL.md\">\nReferences are relative to /s/{name}.\n\nDo it.\n</skill>"
+            )
+        };
+        // pi's form: the instructions, then the request.
+        let stored = format!("{}\n\nfix the tests", block("commit"));
+        assert_eq!(
+            split_skill_blocks(&stored),
+            (vec!["commit"], "fix the tests")
+        );
+        assert_eq!(typed_text(&stored), "/skill:commit fix the tests");
+        // The app's form keeps the names in the message.
+        let stored = format!(
+            "{}\n\n{}\n\nfix it, then /skill:commit like /skill:plain",
+            block("commit"),
+            block("plain")
+        );
+        assert_eq!(split_skill_blocks(&stored).0, ["commit", "plain"]);
+        assert_eq!(
+            typed_text(&stored),
+            "fix it, then /skill:commit like /skill:plain"
+        );
+        // A skill alone, and text without skills.
+        assert_eq!(typed_text(&block("commit")), "/skill:commit");
+        assert_eq!(
+            split_skill_blocks("plain <skill> text"),
+            (vec![], "plain <skill> text")
+        );
+        assert_eq!(typed_text("plain"), "plain");
+    }
 
     #[test]
     fn workspace_encoding_matches_pi() {
