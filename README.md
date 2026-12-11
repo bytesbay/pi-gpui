@@ -78,7 +78,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Compaction shown in the transcript with token counts and the summary.
 - Command output streams into the transcript while it runs; the log button opens the full output, live or once the command ends, even past pi's 2,000-line cut.
 - Nine built-in theme palettes with light and dark variants, plus your own themes (six colors are enough) and Zed themes.
-- The interface in English, Polish, Russian, Ukrainian and Simplified Chinese. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
+- The interface in English, Ukrainian, Simplified Chinese, Polish and Russian. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
 - Sessions can be renamed, hidden, closed (⌘W stops their pi, the session stays) or deleted (to the Trash).
 - Updates for pi and its extensions next to the pi version, with versions and whether this app supports the new pi. Applied with pi's own `pi update`, only when you click.
 
@@ -142,7 +142,7 @@ A theme is a JSON file in the `themes` folder next to `settings.json`; "New them
 
 ### Languages
 
-**Settings → Language** switches between English, Polish, Russian, Ukrainian and Simplified Chinese, or follows the system. What pi and the model write stays as it is.
+**Settings → Language** switches between English, Ukrainian, Simplified Chinese, Polish and Russian, or follows the system. What pi and the model write stays as it is.
 
 A language is a [Fluent](https://projectfluent.org) text file. "New language" on the Settings page writes one with the English texts into the `languages` folder next to `settings.json` and opens it; a file named after a built-in language (`ru.ftl`) changes single texts of it. Changes apply on save. [docs/LANGUAGES.md](docs/LANGUAGES.md) has the details, and how to send a translation.
 

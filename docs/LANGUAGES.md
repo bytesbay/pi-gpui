@@ -1,6 +1,6 @@
 # Languages
 
-The interface comes in English, Polish, Russian, Ukrainian and Simplified Chinese. **Settings → Language** picks one, or follows the languages of your system. In `settings.json` it is the `language` key: `"system"`, or a code such as `"pl"`, `"ru"`, `"uk"`, `"zh-CN"`.
+The interface comes in English, Ukrainian, Simplified Chinese, Polish and Russian. **Settings → Language** picks one, or follows the languages of your system. In `settings.json` it is the `language` key: `"system"`, or a code such as `"pl"`, `"ru"`, `"uk"`, `"zh-CN"`.
 
 What pi, the model and plugins write is not translated: answers, tool output, pi's own error messages, the titles a plugin gives its buttons. Right-to-left languages are not supported, because the layout does not mirror.
 
