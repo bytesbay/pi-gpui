@@ -45,9 +45,9 @@ impl ChatView {
                                 .size(LabelSize::Small)
                                 .weight(FontWeight::MEDIUM),
                         )
-                        .when_some(command.arguments, |this, arguments| {
+                        .when_some(command.arguments.clone(), |this, arguments| {
                             this.child(
-                                Label::new(arguments)
+                                Label::new(arguments.hint)
                                     .size(LabelSize::Small)
                                     .color(Color::Placeholder),
                             )

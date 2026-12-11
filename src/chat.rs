@@ -629,6 +629,7 @@ impl ChatView {
                     });
                     if let Some(fresh) = fresh {
                         command.description = fresh.description.clone();
+                        command.arguments = fresh.arguments.clone();
                     }
                 }
                 this.list_state.reset(this.rows.len());
@@ -1772,9 +1773,7 @@ impl ChatView {
         };
         let runs_now = run
             && command.source == slash::Source::App
-            && command
-                .arguments
-                .is_none_or(|arguments| arguments.starts_with('['));
+            && command.arguments.is_none_or(|arguments| arguments.optional);
         if runs_now {
             self.composer.update(cx, |composer, cx| composer.clear(cx));
             self.run_builtin(&command.name, "", window, cx);

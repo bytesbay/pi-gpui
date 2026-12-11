@@ -98,6 +98,11 @@ slash-source-app = app
 slash-source-extension = extension
 slash-source-prompt = prompt
 slash-source-skill = skill
+# What a command takes after its name: square brackets when it also runs
+# without it.
+slash-arguments-instructions = [instructions]
+slash-arguments-provider = [provider]
+slash-arguments-name = <name>
 slash-compact = Summarize earlier history to free up context
 slash-tree = Browse the session tree and move to another point
 slash-fork = Fork a new session from one of your messages (opens the tree)
@@ -625,6 +630,15 @@ settings-about = Saved in { $file }. The file is the source of truth: edit it by
 settings-open-settings-json = Open settings.json
 settings-file-unreadable = settings.json could not be read, the previous settings stay in effect: { $error }
 settings-model-providers = Model providers
+settings-language = Language
+settings-language-about = The language of the interface. System follows the languages of your device. What pi and the model write stays as it is.
+# The first choice of the language: follow the system.
+settings-language-system = System
+settings-your-languages = Your languages
+settings-your-languages-about = Fluent files in { $folder }. A file named after a new language, such as de.ftl, adds it; one named after a language above changes its texts. Edits apply on save.
+settings-new-language = New language
+settings-could-not-create-a-language = Could not create a language file: { $error }
+settings-open-the-languages-folder = Open the languages folder
 settings-appearance = Appearance
 settings-theme-palette = Theme palette
 settings-theme-palette-about = Built-in colors for the interface and code.

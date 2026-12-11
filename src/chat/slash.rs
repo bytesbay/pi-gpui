@@ -35,6 +35,14 @@ impl Source {
     }
 }
 
+/// What a command takes after its name, as the menu hints it.
+#[derive(Clone, Debug)]
+pub(super) struct Arguments {
+    pub hint: SharedString,
+    /// The command also runs without them.
+    pub optional: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct SlashCommand {
     /// Without the leading slash.
@@ -42,7 +50,7 @@ pub(super) struct SlashCommand {
     pub description: SharedString,
     pub source: Source,
     /// Shown as a hint after the name, e.g. `[instructions]`.
-    pub arguments: Option<&'static str>,
+    pub arguments: Option<Arguments>,
     /// Keyboard shortcut for the same action, if any.
     pub keys: Option<&'static str>,
     /// The file behind one of pi's commands; for a skill, its `SKILL.md`.
@@ -53,7 +61,7 @@ pub(super) struct SlashCommand {
 pub(super) fn builtin() -> Vec<SlashCommand> {
     let command = |name: &'static str,
                    description: String,
-                   arguments: Option<&'static str>,
+                   arguments: Option<Arguments>,
                    keys: Option<&'static str>| SlashCommand {
         name: name.into(),
         description: description.into(),
@@ -62,16 +70,43 @@ pub(super) fn builtin() -> Vec<SlashCommand> {
         keys,
         path: None,
     };
+    let optional = |hint: String| {
+        Some(Arguments {
+            hint: hint.into(),
+            optional: true,
+        })
+    };
+    let required = |hint: String| {
+        Some(Arguments {
+            hint: hint.into(),
+            optional: false,
+        })
+    };
     vec![
-        command("compact", t!("slash-compact"), Some("[instructions]"), None),
+        command(
+            "compact",
+            t!("slash-compact"),
+            optional(t!("slash-arguments-instructions")),
+            None,
+        ),
         command("tree", t!("slash-tree"), None, Some("⌘⇧T")),
         command("fork", t!("slash-fork"), None, None),
         command("clone", t!("slash-clone"), None, None),
         command("model", t!("slash-model"), None, Some("⌘⇧M")),
-        command("login", t!("slash-login"), Some("[provider]"), None),
+        command(
+            "login",
+            t!("slash-login"),
+            optional(t!("slash-arguments-provider")),
+            None,
+        ),
         command("logout", t!("slash-logout"), None, None),
         command("new", t!("slash-new"), None, Some("⌘N")),
-        command("name", t!("slash-name"), Some("<name>"), None),
+        command(
+            "name",
+            t!("slash-name"),
+            required(t!("slash-arguments-name")),
+            None,
+        ),
         command("session", t!("slash-session"), None, None),
         command("copy", t!("slash-copy"), None, None),
         command("export", t!("slash-export"), None, None),
