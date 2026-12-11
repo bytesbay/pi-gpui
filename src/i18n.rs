@@ -25,13 +25,14 @@ const ENGLISH: &str = "en";
 /// The message every catalog names its language with.
 const NAME_ID: &str = "language-name";
 
-/// The languages that ship with the app, English first.
+/// The languages that ship with the app, English first. Settings lists them
+/// in this order.
 const BUILT_IN: &[(&str, &str)] = &[
     ("en", include_str!("../assets/languages/en.ftl")),
-    ("pl", include_str!("../assets/languages/pl.ftl")),
-    ("ru", include_str!("../assets/languages/ru.ftl")),
     ("uk", include_str!("../assets/languages/uk.ftl")),
     ("zh-CN", include_str!("../assets/languages/zh-CN.ftl")),
+    ("pl", include_str!("../assets/languages/pl.ftl")),
+    ("ru", include_str!("../assets/languages/ru.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
@@ -199,7 +200,8 @@ pub fn languages(user_directory: Option<&Path>) -> Vec<Language> {
             user: true,
         });
     }
-    languages[1..].sort_by_key(|language| language.name.to_lowercase());
+    // The user's own come after the shipped ones, by name.
+    languages[BUILT_IN.len()..].sort_by_key(|language| language.name.to_lowercase());
     languages
 }
 
@@ -476,6 +478,14 @@ mod tests {
             assert!(name_in(source).is_some(), "{code}.ftl has no {NAME_ID}");
         }
         assert_eq!(BUILT_IN[0].0, ENGLISH);
+        let listed: Vec<String> = languages(None)
+            .into_iter()
+            .map(|language| language.name)
+            .collect();
+        assert_eq!(
+            listed,
+            ["English", "Українська", "简体中文", "Polski", "Русский"]
+        );
     }
 
     #[test]
