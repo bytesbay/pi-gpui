@@ -28,6 +28,7 @@ const NAME_ID: &str = "language-name";
 /// The languages that ship with the app, English first.
 const BUILT_IN: &[(&str, &str)] = &[
     ("en", include_str!("../assets/languages/en.ftl")),
+    ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
     ("uk", include_str!("../assets/languages/uk.ftl")),
 ];
