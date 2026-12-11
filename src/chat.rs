@@ -1236,7 +1236,7 @@ impl ChatView {
                 self.finish_streaming(changed);
                 self.request_stats();
                 if record["aborted"].as_bool() == Some(true) {
-                    self.push_notice(Tone::Warning, t!("chat-run-stopped").into());
+                    self.push_notice(Tone::Warning, t!("chat-run-stopped"));
                 }
             }
             "message_start" if record["message"]["role"] == "assistant" => {

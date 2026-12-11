@@ -664,7 +664,7 @@ impl ChatView {
             .and_then(usage::Turn::cached_fraction)
         {
             cache_rows.push(row(
-                t!("chat-last-turn").into(),
+                t!("chat-last-turn"),
                 t!(
                     "chat-cache-share",
                     percent = format!("{:.0}", fraction * 100.)
@@ -673,7 +673,7 @@ impl ChatView {
         }
         if let Some(left) = extra.cache_left(now) {
             cache_rows.push(row(
-                t!("chat-expires-in").into(),
+                t!("chat-expires-in"),
                 if left.is_zero() {
                     t!("chat-cache-expired")
                 } else {
@@ -719,8 +719,8 @@ impl ChatView {
             sections.push(
                 section(vec![
                     title(t!("chat-last-answer")),
-                    row(t!("chat-speed").into(), speed.label()),
-                    row(t!("chat-written").into(), speed.detail()),
+                    row(t!("chat-speed"), speed.label()),
+                    row(t!("chat-written"), speed.detail()),
                 ])
                 .into_any_element(),
             );
@@ -731,7 +731,7 @@ impl ChatView {
             section(vec![
                 title(t!("chat-this-session")),
                 row(
-                    t!("chat-input-output").into(),
+                    t!("chat-input-output"),
                     format!(
                         "{} / {}",
                         format_tokens(stats.input),
@@ -739,7 +739,7 @@ impl ChatView {
                     ),
                 ),
                 row(
-                    t!("chat-cache-read-write").into(),
+                    t!("chat-cache-read-write"),
                     format!(
                         "{} / {}",
                         format_tokens(stats.cache_read),
@@ -747,7 +747,7 @@ impl ChatView {
                     ),
                 ),
                 row(
-                    t!("chat-cost").into(),
+                    t!("chat-cost"),
                     if extra.subscription {
                         t!("chat-subscription")
                     } else {
