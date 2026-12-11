@@ -51,7 +51,7 @@ impl HubView {
         if self.providers.is_some() {
             return;
         }
-        let filter = cx.new(|cx| TextInput::single_line("Find a provider…", cx));
+        let filter = cx.new(|cx| TextInput::single_line(t!("login-filter-placeholder"), cx));
         let subscription = cx.observe(&filter, |_, _, cx| cx.notify());
         self.providers = Some(Providers {
             list: None,
@@ -69,7 +69,7 @@ impl HubView {
     fn refresh_providers(&mut self, cx: &mut Context<Self>) {
         let InstallationState::Ready(installation) = &self.installation else {
             if let Some(providers) = &mut self.providers {
-                providers.list = Some(Err("pi is not ready yet.".to_string()));
+                providers.list = Some(Err(t!("login-pi-is-not-ready-yet")));
             }
             return;
         };
@@ -128,7 +128,7 @@ impl HubView {
             return;
         };
         providers.message = None;
-        let input = cx.new(|cx| TextInput::single_line("Your answer", cx));
+        let input = cx.new(|cx| TextInput::single_line(t!("login-your-answer"), cx));
         let mut login = Login {
             provider: provider.clone(),
             api_key,
@@ -161,7 +161,7 @@ impl HubView {
                 login
                     .transcript
                     .lines
-                    .push(format!("Could not start pi: {error}"));
+                    .push(t!("login-could-not-start-pi", error = error));
                 login.exit = Some(None);
             }
         }
@@ -220,14 +220,12 @@ impl HubView {
             .filter(|chat| chat.read(cx).is_running())
             .count();
         let message = if chats.is_empty() {
-            format!("pi can use {provider} now.")
+            t!("login-done", provider = provider)
         } else if running == 0 {
             self.restart_sessions(cx);
-            format!("pi can use {provider} now. Open sessions were reloaded.")
+            t!("login-done-reloaded", provider = provider)
         } else {
-            crate::keys::in_text(&format!(
-                "pi can use {provider} now. Reload sessions (⌘⇧R) when the work is done, so they use it too."
-            ))
+            crate::keys::in_text(&t!("login-done-reload-later", provider = provider))
         };
         if let Some(providers) = &mut self.providers {
             providers.message = Some((message, Color::Success));
@@ -254,7 +252,7 @@ impl HubView {
             login
                 .transcript
                 .lines
-                .push(format!("Could not answer pi: {error}"));
+                .push(t!("login-could-not-answer-pi", error = error));
         } else {
             login.transcript.answered(&answer, login.secret);
         }
@@ -309,9 +307,7 @@ impl HubView {
                     providers.logging_out = None;
                     providers.message = Some(match result {
                         Ok(()) => (
-                            crate::keys::in_text(&format!(
-                                "Logged out of {provider}. Open sessions keep using it until they reload (⌘⇧R)."
-                            )),
+                            crate::keys::in_text(&t!("login-logged-out", provider = provider)),
                             Color::Muted,
                         ),
                         Err(error) => (error, Color::Error),
@@ -335,11 +331,9 @@ impl HubView {
             div()
                 .pb(px(10.))
                 .child(
-                    Label::new(
-                        "Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in ~/.pi/agent/auth.json; the app never reads them.",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
+                    Label::new(t!("login-about"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
                 )
                 .into_any_element(),
         );
@@ -356,7 +350,8 @@ impl HubView {
                         .py(px(8.))
                         .child(Spinner::new().size(IconSize::XSmall))
                         .child(
-                            LoadingLabel::new("Asking pi about providers").size(LabelSize::Small),
+                            LoadingLabel::new(t!("login-asking-pi-about-providers"))
+                                .size(LabelSize::Small),
                         )
                         .into_any_element(),
                 );
@@ -364,7 +359,7 @@ impl HubView {
             }
             Some(Err(error)) => {
                 rows.push(
-                    Label::new(format!("Could not list providers: {error}"))
+                    Label::new(t!("login-could-not-list-providers", error = error))
                         .size(LabelSize::Small)
                         .color(Color::Error)
                         .into_any_element(),
@@ -385,10 +380,12 @@ impl HubView {
             .is_some_and(|login| login.process.is_some());
         let ready_rows = ready.iter().map(|provider| {
             let how = match &provider.state {
-                AuthState::Ready(kind) if kind == "oauth" => "account",
-                AuthState::Ready(kind) if kind == "api_key" && provider.stored => "API key",
-                _ if provider.stored => "stored credentials",
-                _ => "environment or models.json",
+                AuthState::Ready(kind) if kind == "oauth" => t!("login-how-account"),
+                AuthState::Ready(kind) if kind == "api_key" && provider.stored => {
+                    t!("login-how-api-key")
+                }
+                _ if provider.stored => t!("login-how-stored"),
+                _ => t!("login-how-environment"),
             };
             let id = provider.id.clone();
             let logging_out = providers.logging_out.as_deref() == Some(provider.id.as_str());
@@ -429,9 +426,9 @@ impl HubView {
                 .pb(px(2.))
                 .child(
                     Label::new(if ready.is_empty() {
-                        "pi has no provider set up yet."
+                        t!("login-no-provider-yet")
                     } else {
-                        "Ready"
+                        t!("login-ready")
                     })
                     .size(LabelSize::Small)
                     .color(Color::Muted)
@@ -484,7 +481,7 @@ impl HubView {
                 .pb(px(8.))
                 .child(
                     div().flex_1().child(
-                        Label::new("Log in to")
+                        Label::new(t!("login-log-in-to"))
                             .size(LabelSize::Small)
                             .color(Color::Muted)
                             .weight(FontWeight::MEDIUM),
@@ -508,9 +505,9 @@ impl HubView {
                 .children(chips)
                 .when(shown.len() < others.len(), |this| {
                     this.child(
-                        Label::new(format!(
-                            "and {} more: type to find them",
-                            others.len() - shown.len()
+                        Label::new(t!(
+                            "login-more-providers",
+                            count = others.len() - shown.len()
                         ))
                         .size(LabelSize::XSmall)
                         .color(Color::Placeholder),
@@ -518,7 +515,7 @@ impl HubView {
                 })
                 .when(others.is_empty() && !filter.is_empty(), |this| {
                     this.child(
-                        Label::new("No provider matches. pi lists the ones it can log in to.")
+                        Label::new(t!("login-no-provider-matches"))
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder),
                     )
@@ -545,19 +542,19 @@ impl HubView {
         let running = login.process.is_some();
         let (status, color): (SharedString, Color) = match login.exit {
             None => (
-                format!("Logging in to {}", login.provider).into(),
+                t!("login-logging-in-to", provider = login.provider).into(),
                 Color::Default,
             ),
             Some(Some(0)) => (
-                format!("Logged in to {}", login.provider).into(),
+                t!("login-logged-in-to", provider = login.provider).into(),
                 Color::Success,
             ),
             Some(_) if login.cancelled => (
-                format!("Login to {} cancelled", login.provider).into(),
+                t!("login-cancelled", provider = login.provider).into(),
                 Color::Muted,
             ),
             Some(_) => (
-                format!("Login to {} did not finish", login.provider).into(),
+                t!("login-did-not-finish", provider = login.provider).into(),
                 Color::Error,
             ),
         };
@@ -579,7 +576,7 @@ impl HubView {
                         .id(ElementId::Name(format!("login-url:{index}").into()))
                         .cursor_pointer()
                         .text_color(colors.text_accent)
-                        .tooltip(Tooltip::text("Open in the browser"))
+                        .tooltip(Tooltip::text(t!("login-open-in-the-browser")))
                         .on_click(move |_, _, cx| cx.open_url(&url))
                         .child(
                             Label::new(text.to_string())
@@ -620,7 +617,7 @@ impl HubView {
                                 .child(login.input.clone()),
                         )
                         .child(
-                            Button::new("login-answer", "Send")
+                            Button::new("login-answer", t!("login-send"))
                                 .style(ButtonStyle::Filled)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.submit_login_answer(cx)),
@@ -653,8 +650,8 @@ impl HubView {
                     )
                     .when(running && !api_key && !login.secret, |this| {
                         this.child(
-                            Button::new("login-api-key", "Use an API key instead").on_click(
-                                cx.listener(move |this, _, window, cx| {
+                            Button::new("login-api-key", t!("login-use-an-api-key-instead"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(process) = this
                                         .providers
                                         .as_mut()
@@ -664,13 +661,19 @@ impl HubView {
                                         process.cancel();
                                     }
                                     this.start_login(provider.clone(), true, window, cx)
-                                }),
-                            ),
+                                })),
                         )
                     })
                     .child(
-                        Button::new("login-close", if running { "Cancel" } else { "Close" })
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_login(cx))),
+                        Button::new(
+                            "login-close",
+                            if running {
+                                t!("login-cancel")
+                            } else {
+                                t!("login-close")
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_login(cx))),
                     ),
             )
             .children(lines)

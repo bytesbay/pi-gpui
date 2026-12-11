@@ -52,10 +52,10 @@ pub fn providers(installation: &Installation) -> Result<Vec<ProviderStatus>, Str
         .args(["auth", "login", NO_PROVIDER])
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("could not run pi: {error}"))?;
+        .map_err(|error| t!("login-could-not-run-pi", error = error))?;
     let ids = list_after(&String::from_utf8_lossy(&listed.stderr), "Providers:");
     if ids.is_empty() {
-        return Err("pi did not list its providers".to_string());
+        return Err(t!("login-no-provider-list"));
     }
     let stored = command(installation)
         .args(["auth", "logout", NO_PROVIDER])
@@ -138,12 +138,12 @@ pub fn logout(installation: &Installation, provider: &str) -> Result<(), String>
         .args(["auth", "logout", provider])
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("could not run pi: {error}"))?;
+        .map_err(|error| t!("login-could-not-run-pi", error = error))?;
     if output.status.success() {
         Ok(())
     } else {
         Err(last_line(&String::from_utf8_lossy(&output.stderr))
-            .unwrap_or_else(|| "pi auth logout failed".to_string()))
+            .unwrap_or_else(|| t!("login-logout-failed")))
     }
 }
 

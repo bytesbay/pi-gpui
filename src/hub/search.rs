@@ -73,7 +73,7 @@ impl HubView {
         cx: &mut Context<Self>,
     ) {
         if self.search.is_none() {
-            let input = cx.new(|cx| TextInput::single_line("Search sessions…", cx));
+            let input = cx.new(|cx| TextInput::single_line(t!("search-placeholder"), cx));
             let subscription = cx.observe(&input, |this, _, cx| this.update_search(cx));
             self.search = Some(SearchPage {
                 input,
@@ -262,7 +262,7 @@ impl HubView {
         let toggle = |id: &'static str,
                       label: &'static str,
                       on: bool,
-                      tip: &'static str,
+                      tip: String,
                       keys: &'static str,
                       option: fn(&mut SearchPage),
                       cx: &mut Context<Self>| {
@@ -314,7 +314,7 @@ impl HubView {
                 "search-case",
                 "Aa",
                 page.case_sensitive,
-                "Match case",
+                t!("search-match-case"),
                 "⌥⌘C",
                 |page| page.case_sensitive = !page.case_sensitive,
                 cx,
@@ -323,7 +323,7 @@ impl HubView {
                 "search-word",
                 "ab",
                 page.whole_word,
-                "Match whole words",
+                t!("search-match-whole-words"),
                 "⌥⌘W",
                 |page| page.whole_word = !page.whole_word,
                 cx,
@@ -332,50 +332,41 @@ impl HubView {
                 "search-regex",
                 ".*",
                 page.regex,
-                "Use regular expression",
+                t!("search-use-regular-expression"),
                 "⌥⌘X",
                 |page| page.regex = !page.regex,
                 cx,
             ));
 
         let status: AnyElement = if let Some(error) = &page.error {
-            Label::new(format!("Invalid regular expression: {error}"))
+            Label::new(t!("search-invalid-regular-expression", error = error))
                 .size(LabelSize::Small)
                 .color(Color::Error)
                 .into_any_element()
         } else if page.query.text.is_empty() {
-            Label::new(
-                "Searches what you wrote and what pi answered, in the sessions of every project in the sidebar. Tool output isn't searched.",
-            )
-            .size(LabelSize::Small)
-            .color(Color::Muted)
-            .into_any_element()
+            Label::new(t!("search-about"))
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .into_any_element()
         } else {
             let summary = match &page.results {
-                Some(results) if results.matches == 0 => "No matches".to_string(),
+                Some(results) if results.matches == 0 => t!("search-no-matches"),
                 Some(results) => {
-                    let mut text = format!(
-                        "{} {} in {} {}",
-                        thousands(results.matches),
-                        if results.matches == 1 {
-                            "match"
-                        } else {
-                            "matches"
-                        },
-                        results.sessions.len(),
-                        if results.sessions.len() == 1 {
-                            "session"
-                        } else {
-                            "sessions"
-                        },
+                    let found = t!(
+                        "search-found",
+                        matches = results.matches,
+                        shown = thousands(results.matches),
+                        sessions = results.sessions.len()
                     );
                     if results.truncated {
-                        text.push_str(&format!(
-                            ". Stopped at {}: narrow the search to see the rest",
-                            thousands(session_search::MAX_MATCHES)
-                        ));
+                        t!(
+                            "search-found-truncated",
+                            found = found,
+                            limit = thousands(session_search::MAX_MATCHES)
+                        )
+                    } else {
+                        found
                     }
-                    text
                 }
                 None => String::new(),
             };
@@ -383,7 +374,7 @@ impl HubView {
                 .gap(px(6.))
                 .when(page.searching, |this| {
                     this.child(Spinner::new().size(IconSize::XSmall))
-                        .child(LoadingLabel::new("Searching").size(LabelSize::Small))
+                        .child(LoadingLabel::new(t!("search-searching")).size(LabelSize::Small))
                 })
                 .when(!summary.is_empty() && !page.searching, |this| {
                     this.child(
@@ -446,10 +437,11 @@ impl HubView {
                     .child(
                         Label::new(format!(
                             "{project} · {} · {}",
-                            match found.matches {
-                                1 => "1 match".to_string(),
-                                matches => format!("{} matches", thousands(matches)),
-                            },
+                            t!(
+                                "search-matches",
+                                matches = found.matches,
+                                shown = thousands(found.matches)
+                            ),
                             sessions::relative_age(found.modified)
                         ))
                         .size(LabelSize::XSmall)
@@ -516,7 +508,7 @@ impl HubView {
                         .ml(px(58.))
                         .py(px(2.))
                         .child(
-                            Label::new("More lines match in this session; open it to see them.")
+                            Label::new(t!("search-more-lines"))
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder),
                         )
@@ -541,11 +533,11 @@ impl HubView {
                     .text_size(px(20.))
                     .line_height(px(28.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Search sessions"),
+                    .child(t!("search-title")),
             )
             .child(
                 IconButton::new("close-search", IconName::Close)
-                    .tooltip(Tooltip::with_keys("Close search", "esc"))
+                    .tooltip(Tooltip::with_keys(t!("search-close-search"), "esc"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_session_search(cx))),
             );
 

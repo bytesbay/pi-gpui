@@ -320,3 +320,71 @@ plugin-unavailable = Plugin "{ $name }" is unavailable: { $error }
 plugin-no-messages = Plugin "{ $name }" does not accept messages: { $error }
 plugin-could-not-start = Could not start plugin "{ $name }": { $error }
 plugin-stopped = Plugin "{ $name }" stopped with an error. { $details }
+
+## Settings: logging pi in to a model provider
+
+login-filter-placeholder = Find a provider…
+login-pi-is-not-ready-yet = pi is not ready yet.
+login-your-answer = Your answer
+login-could-not-start-pi = Could not start pi: { $error }
+login-done = pi can use { $provider } now.
+login-done-reloaded = pi can use { $provider } now. Open sessions were reloaded.
+login-done-reload-later = pi can use { $provider } now. Reload sessions (⌘⇧R) when the work is done, so they use it too.
+login-could-not-answer-pi = Could not answer pi: { $error }
+login-logged-out = Logged out of { $provider }. Open sessions keep using it until they reload (⌘⇧R).
+login-about = Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in ~/.pi/agent/auth.json; the app never reads them.
+login-asking-pi-about-providers = Asking pi about providers
+login-could-not-list-providers = Could not list providers: { $error }
+# How a provider that is ready got its credentials.
+login-how-account = account
+login-how-api-key = API key
+login-how-stored = stored credentials
+login-how-environment = environment or models.json
+login-no-provider-yet = pi has no provider set up yet.
+login-ready = Ready
+# Before the row of provider buttons.
+login-log-in-to = Log in to
+login-more-providers = and { $count } more: type to find them
+login-no-provider-matches = No provider matches. pi lists the ones it can log in to.
+login-logging-in-to = Logging in to { $provider }
+login-logged-in-to = Logged in to { $provider }
+login-cancelled = Login to { $provider } cancelled
+login-did-not-finish = Login to { $provider } did not finish
+login-open-in-the-browser = Open in the browser
+login-send = Send
+login-use-an-api-key-instead = Use an API key instead
+login-cancel = Cancel
+login-close = Close
+login-could-not-run-pi = could not run pi: { $error }
+login-no-provider-list = pi did not list its providers
+login-logout-failed = pi auth logout failed
+
+## Search in sessions
+
+search-placeholder = Search sessions…
+search-match-case = Match case
+search-match-whole-words = Match whole words
+search-use-regular-expression = Use regular expression
+search-invalid-regular-expression = Invalid regular expression: { $error }
+search-about = Searches what you wrote and what pi answered, in the sessions of every project in the sidebar. Tool output isn't searched.
+search-no-matches = No matches
+# { $matches } and { $sessions } are numbers that pick the form; { $shown } is
+# { $matches } written for reading: "1,204".
+search-found = { $matches ->
+    [one] { $shown } match
+   *[other] { $shown } matches
+} in { $sessions ->
+    [one] { $sessions } session
+   *[other] { $sessions } sessions
+}
+# { $found } is the text above.
+search-found-truncated = { $found }. Stopped at { $limit }: narrow the search to see the rest
+search-matches = { $matches ->
+    [one] { $shown } match
+   *[other] { $shown } matches
+}
+search-searching = Searching
+search-more-lines = More lines match in this session; open it to see them.
+# The title of the search.
+search-title = Search sessions
+search-close-search = Close search
