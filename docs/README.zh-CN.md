@@ -14,7 +14,7 @@
 
 ## 安装
 
-**macOS**（Apple 芯片和 Intel，macOS 13 或更高版本；Intel 版是新的，还没有在真实的 Intel Mac 上运行过）
+**macOS**（Apple 芯片和 Intel，macOS 13 或更高版本；Intel 版为测试版，目前只在一台 Intel 机器（运行 macOS Tahoe 的黑苹果）上验证过：应用能打开，会话能启动）
 
 ```sh
 brew install --cask bytesbay/tap/pi-gpui

@@ -25,7 +25,7 @@ brew install --cask bytesbay/tap/pi-gpui
 
 Or download `Pi-GPUI-*-aarch64.zip` (Apple silicon) or `Pi-GPUI-*-x86_64.zip` (Intel) from [Releases](https://github.com/bytesbay/pi-gpui/releases) and move the app to Applications. Releases are signed with a Developer ID certificate and notarized by Apple.
 
-The Intel build is new: it passes its tests on an Intel machine, but nobody has run the app on a real Intel Mac yet. If you have one, tell us how it goes in [#4](https://github.com/bytesbay/pi-gpui/issues/4).
+The Intel build is in beta. So far it has run on one Intel machine, a Hackintosh on macOS Tahoe, where the app opens and a session starts. If you use it on an Intel Mac, tell us how it goes in [#4](https://github.com/bytesbay/pi-gpui/issues/4).
 
 **Linux** (x86_64 and arm64, beta)
 
