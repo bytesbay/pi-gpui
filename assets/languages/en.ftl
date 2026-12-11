@@ -284,3 +284,39 @@ limit-weekly = weekly limit
 limit-daily = daily limit
 limit-hours = { $hours }-hour limit
 limit-minutes = { $minutes }-minute limit
+
+## Plugins: what a plugin asks and shows in the chat
+
+plugin-show = Show
+plugin-hide = Hide
+plugin-cancel = Cancel
+# What the keys under a plugin's question do: "Enter submit", "Esc cancel".
+plugin-key-submit = submit
+plugin-key-next = next
+plugin-key-cancel = cancel
+plugin-key-move = move
+plugin-key-toggle = toggle
+plugin-key-pick = pick
+# Under a field for a secret such as an API key.
+plugin-secret-note = Goes to the plugin, not to the model or the chat
+plugin-next = Next
+plugin-back = Back
+# On a view a plugin draws in a tool call, such as a game.
+plugin-playing-elsewhere = Playing in a newer message
+plugin-release-keyboard = Esc to release the keyboard
+plugin-click-to-play = Click to play
+plugin-starting = Starting { $title }…
+plugin-type-your-answer = Type your answer
+plugin-other = Other
+
+## Plugins: loading and running
+
+plugin-already-loaded = Plugin { $id } is already loaded; skipped the copy in { $folder }.
+plugin-not-loaded = Plugins not loaded: { $errors }
+plugin-input = Input
+plugin-secret-placeholder = Paste or type the value
+plugin-submit = Submit
+plugin-unavailable = Plugin "{ $name }" is unavailable: { $error }
+plugin-no-messages = Plugin "{ $name }" does not accept messages: { $error }
+plugin-could-not-start = Could not start plugin "{ $name }": { $error }
+plugin-stopped = Plugin "{ $name }" stopped with an error. { $details }
