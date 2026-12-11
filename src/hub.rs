@@ -1678,10 +1678,8 @@ impl HubView {
             if let Err(error) = write.await {
                 eprintln!("pi-gpui: saving workspaces failed: {error}");
                 this.update(cx, |this, cx| {
-                    this.notice = Some((
-                        format!("Could not save the project list: {error}"),
-                        Color::Warning,
-                    ));
+                    this.notice =
+                        Some((t!("hub-projects-not-saved", error = error), Color::Warning));
                     cx.notify();
                 })
                 .ok();
@@ -1833,7 +1831,7 @@ impl HubView {
                     IconButton::new("close-all-tabs", IconName::CloseAll)
                         .size(ButtonSize::Compact)
                         .icon_size(IconSize::Small)
-                        .tooltip(Tooltip::text("Close all sessions"))
+                        .tooltip(Tooltip::text(t!("hub-close-all-sessions")))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm_close_all(window, cx);
                         })),
@@ -1904,7 +1902,7 @@ impl HubView {
                     .color(Color::Muted),
             )
             .child(
-                Label::new("Settings")
+                Label::new(t!("hub-settings"))
                     .size(LabelSize::Small)
                     .color(if is_active {
                         Color::Default
@@ -1924,7 +1922,7 @@ impl HubView {
                             .size(ButtonSize::Compact)
                             .icon_size(IconSize::XSmall)
                             .tooltip(Tooltip::with_optional_keys(
-                                "Close settings",
+                                t!("hub-close-settings"),
                                 is_active.then(|| "⌘W".into()),
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2027,7 +2025,7 @@ impl HubView {
                         .size(ButtonSize::Compact)
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::with_optional_keys(
-                            "Close session",
+                            t!("hub-close-session"),
                             is_active.then(|| "⌘W".into()),
                         ))
                         .on_click(cx.listener({
@@ -2160,14 +2158,14 @@ impl HubView {
                 .gap(px(2.))
                 .child(
                     IconButton::new("search-sessions", IconName::Search)
-                        .tooltip(Tooltip::with_keys("Search sessions", "⌘⇧F"))
+                        .tooltip(Tooltip::with_keys(t!("hub-search-sessions"), "⌘⇧F"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_session_search(&SearchSessions, window, cx)
                         })),
                 )
                 .child(
                     IconButton::new("add-workspace", IconName::Plus)
-                        .tooltip(Tooltip::with_keys("Add project", "⌘O"))
+                        .tooltip(Tooltip::with_keys(t!("hub-add-project"), "⌘O"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.prompt_add_workspace(&AddWorkspace, window, cx)
                         })),
@@ -2210,7 +2208,7 @@ impl HubView {
         let colors = cx.theme().colors.clone();
         let kind = menu.kind;
         let target = self.docks.side_of(kind).other();
-        let item = |id: &'static str, icon: IconName, label: &'static str| {
+        let item = |id: &'static str, icon: IconName, label: String| {
             h_flex()
                 .id(id)
                 .h(px(28.))
@@ -2223,20 +2221,28 @@ impl HubView {
                 .child(Label::new(label).size(LabelSize::Small))
         };
         let move_item = match target {
-            DockSide::Left => item("menu-move-panel", IconName::PanelLeft, "Move to the left"),
-            DockSide::Right => item("menu-move-panel", IconName::PanelRight, "Move to the right"),
+            DockSide::Left => item(
+                "menu-move-panel",
+                IconName::PanelLeft,
+                t!("hub-move-to-the-left"),
+            ),
+            DockSide::Right => item(
+                "menu-move-panel",
+                IconName::PanelRight,
+                t!("hub-move-to-the-right"),
+            ),
         }
         .on_click(cx.listener(move |this, _, _, cx| {
             this.panel_menu = None;
             this.move_panel(kind, target, cx);
         }));
-        let hide = item("menu-hide-panel", IconName::Close, "Hide panel").on_click(cx.listener(
-            move |this, _, _, cx| {
+        let hide = item("menu-hide-panel", IconName::Close, t!("hub-hide-panel")).on_click(
+            cx.listener(move |this, _, _, cx| {
                 this.panel_menu = None;
                 let side = this.docks.side_of(kind);
                 this.set_dock_open(side, false, cx);
-            },
-        ));
+            }),
+        );
         deferred(
             anchored().position(menu.position).child(
                 v_flex()
@@ -2264,7 +2270,7 @@ impl HubView {
     /// What the macOS menu bar holds, for platforms without one.
     fn render_app_menu(&self, position: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let item = |id: &'static str, label: &'static str, keys: Option<&'static str>| {
+        let item = |id: &'static str, label: String, keys: Option<&'static str>| {
             h_flex()
                 .id(id)
                 .h(px(28.))
@@ -2280,27 +2286,27 @@ impl HubView {
                 )
                 .children(keys.map(KeyHint::new))
         };
-        let settings = item("app-menu-settings", "Settings", Some("⌘,")).on_click(cx.listener(
-            |this, _, window, cx| {
+        let settings = item("app-menu-settings", t!("hub-settings"), Some("⌘,")).on_click(
+            cx.listener(|this, _, window, cx| {
                 this.app_menu = None;
                 this.open_settings(&OpenSettings, window, cx);
-            },
-        ));
-        let updates = item("app-menu-updates", "Check for Updates", None).on_click(cx.listener(
-            |this, _, _, cx| {
+            }),
+        );
+        let updates = item("app-menu-updates", t!("hub-check-for-updates"), None).on_click(
+            cx.listener(|this, _, _, cx| {
                 this.app_menu = None;
                 AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
                 cx.notify();
-            },
-        ));
-        let about = item("app-menu-about", "About Pi GPUI", None).on_click(cx.listener(
+            }),
+        );
+        let about = item("app-menu-about", t!("hub-about"), None).on_click(cx.listener(
             |this, _, _, cx| {
                 this.app_menu = None;
                 cx.open_url("https://github.com/bytesbay/pi-gpui");
                 cx.notify();
             },
         ));
-        let quit = item("app-menu-quit", "Quit", Some("⌘Q")).on_click(|_, _, cx| cx.quit());
+        let quit = item("app-menu-quit", t!("hub-quit"), Some("⌘Q")).on_click(|_, _, cx| cx.quit());
         deferred(
             anchored()
                 .position(position)
@@ -2459,7 +2465,7 @@ impl HubView {
                 IconButton::new(("new-chat", index), IconName::Plus)
                     .size(ButtonSize::Compact)
                     .icon_size(IconSize::XSmall)
-                    .tooltip(Tooltip::with_keys("New session", "⌘N"))
+                    .tooltip(Tooltip::with_keys(t!("hub-new-session"), "⌘N"))
                     .on_click(cx.listener({
                         let path = path.clone();
                         move |this, _, _, cx| this.start_chat(&path, None, cx)
@@ -2471,9 +2477,9 @@ impl HubView {
                     .icon_size(IconSize::XSmall)
                     .disabled(running)
                     .tooltip(Tooltip::text(if running {
-                        "Work is running: stop it first"
+                        t!("hub-remove-while-running")
                     } else {
-                        "Remove from list"
+                        t!("hub-remove-project")
                     }))
                     .on_click(cx.listener({
                         let path = path.clone();
@@ -2519,11 +2525,9 @@ impl HubView {
             }
             if hidden_count > 0 {
                 let label = if show_hidden {
-                    "Hide hidden sessions".to_string()
-                } else if hidden_count == 1 {
-                    "1 hidden session".to_string()
+                    t!("hub-hide-hidden-sessions")
                 } else {
-                    format!("{hidden_count} hidden sessions")
+                    t!("hub-hidden-sessions", count = hidden_count)
                 };
                 rows.push(
                     ListItem::new(("show-hidden", index))
@@ -2559,14 +2563,16 @@ impl HubView {
             if rows.is_empty() {
                 let placeholder = match entry.sessions_state {
                     SessionsState::Loaded => h_flex().child(
-                        Label::new("No sessions yet")
+                        Label::new(t!("hub-no-sessions-yet"))
                             .size(LabelSize::Small)
                             .color(Color::Placeholder),
                     ),
                     SessionsState::Loading | SessionsState::NotLoaded => h_flex()
                         .gap(px(6.))
                         .child(Spinner::new().size(IconSize::XSmall))
-                        .child(LoadingLabel::new("Loading sessions…").size(LabelSize::Small)),
+                        .child(
+                            LoadingLabel::new(t!("hub-loading-sessions")).size(LabelSize::Small),
+                        ),
                 };
                 rows.push(
                     div()
@@ -2747,7 +2753,7 @@ impl HubView {
         )
         .size(ButtonSize::Compact)
         .icon_size(IconSize::XSmall)
-        .tooltip(Tooltip::text("More"))
+        .tooltip(Tooltip::text(t!("hub-more")))
         .on_click(cx.listener({
             let row = row.clone();
             move |this, _, window, cx| {
@@ -2770,7 +2776,11 @@ impl HubView {
             )
             .size(ButtonSize::Compact)
             .icon_size(IconSize::XSmall)
-            .tooltip(Tooltip::text(if hidden { "Show" } else { "Hide" }))
+            .tooltip(Tooltip::text(if hidden {
+                t!("hub-show-hidden-toggle")
+            } else {
+                t!("hub-hide-toggle")
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_hidden(file.clone(), cx);
             }))
@@ -2783,7 +2793,7 @@ impl HubView {
             .size(ButtonSize::Compact)
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::with_optional_keys(
-                "Close session",
+                t!("hub-close-session"),
                 is_active.then(|| "⌘W".into()),
             ))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -2800,7 +2810,7 @@ impl HubView {
             .size(ButtonSize::Compact)
             .icon_size(IconSize::XSmall)
             .icon_color(Color::Error)
-            .tooltip(Tooltip::text("Move to Trash"))
+            .tooltip(Tooltip::text(t!("hub-move-to-trash")))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.delete_session(row.clone(), cx);
             }))
@@ -2843,7 +2853,7 @@ impl HubView {
             .as_ref()
             .is_some_and(|file| self.hidden_sessions.contains(file));
         let item =
-            |id: &'static str, icon: IconName, label: &'static str, color: Color, enabled: bool| {
+            |id: &'static str, icon: IconName, label: String, color: Color, enabled: bool| {
                 h_flex()
                     .id(id)
                     .h(px(28.))
@@ -2862,7 +2872,7 @@ impl HubView {
         let rename = item(
             "menu-rename",
             IconName::Pencil,
-            "Rename",
+            t!("hub-rename"),
             Color::Default,
             true,
         )
@@ -2882,9 +2892,9 @@ impl HubView {
                 IconName::EyeOff
             },
             if hidden {
-                "Show session"
+                t!("hub-show-session")
             } else {
-                "Hide session"
+                t!("hub-hide-session")
             },
             Color::Default,
             has_file,
@@ -2902,7 +2912,7 @@ impl HubView {
             item(
                 "menu-close",
                 IconName::Close,
-                "Close session",
+                t!("hub-close-session"),
                 Color::Default,
                 true,
             )
@@ -2914,7 +2924,7 @@ impl HubView {
         let delete = item(
             "menu-delete",
             IconName::Trash,
-            "Delete…",
+            t!("hub-delete-menu"),
             Color::Error,
             has_file && !running,
         )
@@ -2955,7 +2965,7 @@ impl HubView {
 
     fn start_rename(&mut self, row: SessionRow, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
-            let mut input = TextInput::single_line("Session name", cx);
+            let mut input = TextInput::single_line(t!("hub-session-name"), cx);
             input.set_text(row.title.clone(), cx);
             input
         });
@@ -2994,10 +3004,7 @@ impl HubView {
             return;
         };
         let InstallationState::Ready(installation) = &self.installation else {
-            self.notice = Some((
-                "pi is not ready yet; try again in a moment.".to_string(),
-                Color::Warning,
-            ));
+            self.notice = Some((t!("hub-pi-not-ready"), Color::Warning));
             return;
         };
         let installation = installation.clone();
@@ -3008,9 +3015,7 @@ impl HubView {
             let workspace = workspace.clone();
             async move {
                 if let Some(holder) = sessions::foreign_lease_holder(&file) {
-                    return Err(format!(
-                        "This session is open in {holder}. Rename it there or close it first."
-                    ));
+                    return Err(t!("hub-rename-open-elsewhere", holder = holder));
                 }
                 pi::rename_session(installation, workspace, file, name).await
             }
@@ -3020,10 +3025,7 @@ impl HubView {
             this.update(cx, |this, cx| {
                 this.renaming_sessions.remove(&file);
                 if let Err(error) = result {
-                    this.notice = Some((
-                        format!("Could not rename the session: {error}"),
-                        Color::Warning,
-                    ));
+                    this.notice = Some((t!("hub-could-not-rename", error = error), Color::Warning));
                 }
                 this.load_sessions(&workspace, cx);
                 cx.notify();
@@ -3063,15 +3065,12 @@ impl HubView {
             }
             return;
         }
-        let question = match running {
-            1 => "pi is working in a session. Close all anyway?".to_string(),
-            count => format!("pi is working in {count} sessions. Close all anyway?"),
-        };
+        let question = t!("hub-close-all-question", count = running);
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &question,
-            Some("Closing stops the runs. The sessions themselves are kept."),
-            &["Close All", "Cancel"],
+            Some(&t!("hub-close-all-about")),
+            &[t!("hub-close-all").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -3102,10 +3101,10 @@ impl HubView {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &t!(
-                "hub-close-session",
+                "hub-close-question",
                 title = sessions::one_line(&view.read(cx).title(), 60)
             ),
-            Some(&t!("hub-pi-is-still-working-in-this")),
+            Some(&t!("hub-close-about")),
             &[t!("hub-close").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
@@ -3169,9 +3168,12 @@ impl HubView {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Delete \"{}\"?", sessions::one_line(&row.title, 60)),
-            Some("The session file moves to the Trash, so it can still be restored from there."),
-            &["Delete", "Cancel"],
+            &t!(
+                "hub-delete-question",
+                title = sessions::one_line(&row.title, 60)
+            ),
+            Some(&t!("hub-delete-about")),
+            &[t!("hub-delete-confirm").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -3190,7 +3192,7 @@ impl HubView {
         };
         if let Some(holder) = sessions::foreign_lease_holder(&file) {
             self.notice = Some((
-                format!("This session is open in {holder}. Close it there first."),
+                t!("hub-delete-open-elsewhere", holder = holder),
                 Color::Warning,
             ));
             cx.notify();
@@ -3211,10 +3213,7 @@ impl HubView {
                 self.save(cx);
             }
             Err(error) => {
-                self.notice = Some((
-                    format!("Could not delete the session: {error}"),
-                    Color::Warning,
-                ));
+                self.notice = Some((t!("hub-could-not-delete", error = error), Color::Warning));
             }
         }
         self.load_sessions(&row.workspace, cx);
@@ -4931,9 +4930,9 @@ impl HubView {
             )
             .child(
                 Label::new(if no_workspaces {
-                    t!("hub-add-a-project-folder-to-get")
+                    t!("hub-empty-no-projects")
                 } else {
-                    t!("hub-pick-a-session-on-the-left")
+                    t!("hub-empty-no-session")
                 })
                 .color(Color::Muted),
             )

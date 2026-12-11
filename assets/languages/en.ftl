@@ -16,15 +16,15 @@ language-name = English
 
 ## The window without an open session
 
-hub-add-a-project-folder-to-get = Add a project folder to get started
-hub-pick-a-session-on-the-left = Pick a session on the left or start a new one
+hub-empty-no-projects = Add a project folder to get started
+hub-empty-no-session = Pick a session on the left or start a new one
 hub-add-project = Add project
 hub-new-session = New session
 
 ## Closing a session that is still working
 
-hub-close-session = Close "{ $title }"?
-hub-pi-is-still-working-in-this = pi is still working in this session. Closing it stops the run. The session itself is kept.
+hub-close-question = Close "{ $title }"?
+hub-close-about = pi is still working in this session. Closing it stops the run. The session itself is kept.
 hub-close = Close
 hub-cancel = Cancel
 
@@ -671,3 +671,54 @@ setup-check-pi-again = Check pi again
 setup-found-version = Found pi { $version } at { $program }
 setup-error = Error
 setup-needs-node = pi needs Node.js 22.19 or newer on the same PATH.
+
+## Tabs and the sidebar
+
+hub-projects-not-saved = Could not save the project list: { $error }
+hub-close-all-sessions = Close all sessions
+hub-settings = Settings
+hub-close-settings = Close settings
+hub-close-session = Close session
+hub-search-sessions = Search sessions
+# The menu of a side panel.
+hub-move-to-the-left = Move to the left
+hub-move-to-the-right = Move to the right
+hub-hide-panel = Hide panel
+hub-check-for-updates = Check for Updates
+hub-about = About Pi GPUI
+hub-quit = Quit
+hub-remove-while-running = Work is running: stop it first
+hub-remove-project = Remove from list
+hub-hide-hidden-sessions = Hide hidden sessions
+hub-no-sessions-yet = No sessions yet
+hub-loading-sessions = Loading sessions…
+# The "…" button on a session of the sidebar.
+hub-more = More
+# The eye button on a session of the sidebar.
+hub-show-hidden-toggle = Show
+hub-hide-toggle = Hide
+hub-move-to-trash = Move to Trash
+hub-rename = Rename
+hub-show-session = Show session
+hub-hide-session = Hide session
+hub-delete-menu = Delete…
+hub-session-name = Session name
+hub-pi-not-ready = pi is not ready yet; try again in a moment.
+# { $holder } is the name of another program, or "another app".
+hub-rename-open-elsewhere = This session is open in { $holder }. Rename it there or close it first.
+hub-could-not-rename = Could not rename the session: { $error }
+hub-close-all-about = Closing stops the runs. The sessions themselves are kept.
+hub-close-all = Close All
+hub-delete-question = Delete "{ $title }"?
+hub-delete-about = The session file moves to the Trash, so it can still be restored from there.
+hub-delete-confirm = Delete
+hub-delete-open-elsewhere = This session is open in { $holder }. Close it there first.
+hub-could-not-delete = Could not delete the session: { $error }
+hub-hidden-sessions = { $count ->
+    [one] { $count } hidden session
+   *[other] { $count } hidden sessions
+}
+hub-close-all-question = { $count ->
+    [one] pi is working in a session. Close all anyway?
+   *[other] pi is working in { $count } sessions. Close all anyway?
+}
