@@ -137,5 +137,14 @@ mod tests {
             "until you reload them (Ctrl+Shift+R)."
         );
         assert_eq!(linux_text("no shortcut here"), "no shortcut here");
+        // Translated texts: the letters of the sentence are not the key.
+        assert_eq!(
+            linux_text("Перезагрузите сессии (⌘⇧R), когда работа закончится"),
+            "Перезагрузите сессии (Ctrl+Shift+R), когда работа закончится"
+        );
+        assert_eq!(
+            linux_text("按⌘⇧R重新加载（⌘⇧R）之前"),
+            "按Ctrl+Shift+R重新加载（Ctrl+Shift+R）之前"
+        );
     }
 }
