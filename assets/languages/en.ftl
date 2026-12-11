@@ -638,3 +638,36 @@ settings-code-font = Code font
 settings-code-font-about = Font family of code blocks, tool output and inline code.
 settings-code-size = Code size
 settings-code-size-about = Text size of code blocks and tool output.
+
+## When pi is missing, too old or too new
+
+setup-checking-pi = Checking pi…
+# The chip at the bottom of the sidebar.
+setup-chip-not-installed = pi not installed
+setup-chip-did-not-start = pi did not start
+setup-chip-update-needed = pi { $version } · update needed
+setup-chip-not-supported = pi { $version } · not supported yet
+setup-install-title = Install pi to get started
+setup-install-about = Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.
+setup-update-title = Update pi
+setup-update-about = pi { $version } is installed. This app needs pi { $needed } or newer.
+setup-newer-title = pi { $major }.{ $minor } is newer than this app
+setup-newer-about = This version of Pi GPUI supports pi { $major }.x. A newer app version may support pi { $installed }.
+setup-failed-title = Could not start pi
+setup-failed-about = pi was found, but `pi --version` did not answer.
+setup-copy = Copy
+setup-check-again = Check again
+setup-checks-on-return = Also checks again when you return to the app
+# Above a command to copy.
+setup-installer = Installer
+setup-npm = Or with npm (Node.js 22.19+)
+setup-pi-documentation = pi documentation
+setup-unusual-place = Installed somewhere unusual? Set PI_EXECUTABLE to its path and reopen the app.
+setup-run-in-a-terminal = Run in a terminal
+setup-update-with-npm = Installed with npm? Run the npm install command again instead.
+setup-found = Found { $program }
+setup-check-for-updates = Check for Updates
+setup-check-pi-again = Check pi again
+setup-found-version = Found pi { $version } at { $program }
+setup-error = Error
+setup-needs-node = pi needs Node.js 22.19 or newer on the same PATH.

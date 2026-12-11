@@ -3235,7 +3235,7 @@ impl HubView {
                 h_flex()
                     .gap(px(6.))
                     .child(Spinner::new().size(IconSize::XSmall))
-                    .child(LoadingLabel::new("Checking pi…").size(LabelSize::Small)),
+                    .child(LoadingLabel::new(t!("setup-checking-pi")).size(LabelSize::Small)),
             ),
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
@@ -3250,21 +3250,21 @@ impl HubView {
             }
             InstallationState::Failed(error) => {
                 let (color, label) = match error {
-                    pi::CheckError::NotFound => (Color::Error, "pi not installed".to_string()),
+                    pi::CheckError::NotFound => (Color::Error, t!("setup-chip-not-installed")),
                     pi::CheckError::VersionUnreadable { .. } => {
-                        (Color::Error, "pi did not start".to_string())
+                        (Color::Error, t!("setup-chip-did-not-start"))
                     }
                     pi::CheckError::Unsupported { installation }
                         if installation.version < pi::MIN_PI =>
                     {
                         (
                             Color::Warning,
-                            format!("pi {} · update needed", installation.version),
+                            t!("setup-chip-update-needed", version = installation.version),
                         )
                     }
                     pi::CheckError::Unsupported { installation } => (
                         Color::Accent,
-                        format!("pi {} · not supported yet", installation.version),
+                        t!("setup-chip-not-supported", version = installation.version),
                     ),
                 };
                 footer.child(
@@ -3285,38 +3285,42 @@ impl HubView {
             pi::CheckError::NotFound => (
                 IconName::Terminal,
                 Color::Muted,
-                "Install pi to get started".to_string(),
-                "Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.".to_string(),
+                t!("setup-install-title"),
+                t!("setup-install-about"),
             ),
             pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => (
                 IconName::Warning,
                 Color::Warning,
-                "Update pi".to_string(),
-                format!(
-                    "pi {} is installed. This app needs pi {} or newer.",
-                    installation.version,
-                    pi::MIN_PI
+                t!("setup-update-title"),
+                t!(
+                    "setup-update-about",
+                    version = installation.version,
+                    needed = pi::MIN_PI
                 ),
             ),
             pi::CheckError::Unsupported { installation } => (
                 IconName::Refresh,
                 Color::Accent,
-                format!("pi {}.{} is newer than this app", installation.version.major, installation.version.minor),
-                format!(
-                    "This version of Pi GPUI supports pi {}.x. A newer app version may support pi {}.",
-                    pi::MIN_PI.major,
-                    installation.version.major
+                t!(
+                    "setup-newer-title",
+                    major = installation.version.major,
+                    minor = installation.version.minor
+                ),
+                t!(
+                    "setup-newer-about",
+                    major = pi::MIN_PI.major,
+                    installed = installation.version.major
                 ),
             ),
             pi::CheckError::VersionUnreadable { .. } => (
                 IconName::Warning,
                 Color::Error,
-                "Could not start pi".to_string(),
-                "pi was found, but `pi --version` did not answer.".to_string(),
+                t!("setup-failed-title"),
+                t!("setup-failed-about"),
             ),
         };
 
-        let command = |id: &'static str, label: &'static str, command: String| {
+        let command = |id: &'static str, label: String, command: String| {
             let copy = command.clone();
             v_flex()
                 .gap(px(6.))
@@ -3351,11 +3355,15 @@ impl HubView {
                                 .text_ellipsis()
                                 .child(command),
                         )
-                        .child(Button::new(id, "Copy").style(ButtonStyle::Filled).on_click(
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))
-                            },
-                        )),
+                        .child(
+                            Button::new(id, t!("setup-copy"))
+                                .style(ButtonStyle::Filled)
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copy.clone(),
+                                    ))
+                                }),
+                        ),
                 )
                 .into_any_element()
         };
@@ -3365,7 +3373,7 @@ impl HubView {
                 .color(Color::Placeholder)
                 .into_any_element()
         };
-        let check_again = Button::new("setup-check-again", "Check again")
+        let check_again = Button::new("setup-check-again", t!("setup-check-again"))
             .icon(IconName::Refresh)
             .style(ButtonStyle::Tinted(TintColor::Accent))
             .on_click(cx.listener(|this, _, _, cx| this.check_installation(cx)));
@@ -3376,9 +3384,7 @@ impl HubView {
                     .size(IconSize::XSmall)
                     .color(Color::Placeholder),
             )
-            .child(hint(
-                "Also checks again when you return to the app".to_string(),
-            ));
+            .child(hint(t!("setup-checks-on-return")));
 
         let mut body: Vec<AnyElement> = Vec::new();
         let mut actions = h_flex().gap(px(12.)).mt(px(8.));
@@ -3387,39 +3393,37 @@ impl HubView {
             pi::CheckError::NotFound => {
                 body.push(command(
                     "copy-installer",
-                    "Installer",
+                    t!("setup-installer"),
                     "curl -fsSL https://pi.dev/install.sh | sh".to_string(),
                 ));
                 body.push(command(
                     "copy-npm",
-                    "Or with npm (Node.js 22.19+)",
+                    t!("setup-npm"),
                     "npm install -g --ignore-scripts @earendil-works/pi-coding-agent".to_string(),
                 ));
                 actions = actions.child(check_again).child(
-                    Button::new("setup-docs", "pi documentation")
+                    Button::new("setup-docs", t!("setup-pi-documentation"))
                         .on_click(|_, _, cx| cx.open_url("https://pi.dev")),
                 );
-                details = Some(
-                    "Installed somewhere unusual? Set PI_EXECUTABLE to its path and reopen the app."
-                        .to_string(),
-                );
+                details = Some(t!("setup-unusual-place").to_string());
             }
             pi::CheckError::Unsupported { installation } if installation.version < pi::MIN_PI => {
                 body.push(command(
                     "copy-update",
-                    "Run in a terminal",
+                    t!("setup-run-in-a-terminal"),
                     "pi update".to_string(),
                 ));
-                body.push(hint(
-                    "Installed with npm? Run the npm install command again instead.".to_string(),
-                ));
+                body.push(hint(t!("setup-update-with-npm")));
                 actions = actions.child(check_again);
-                details = Some(format!("Found {}", installation.executable.display()));
+                details = Some(t!(
+                    "setup-found",
+                    program = installation.executable.display()
+                ));
             }
             pi::CheckError::Unsupported { installation } => {
                 actions = actions
                     .child(
-                        Button::new("setup-app-update", "Check for Updates")
+                        Button::new("setup-app-update", t!("setup-check-for-updates"))
                             .icon(IconName::Refresh)
                             .style(ButtonStyle::Tinted(TintColor::Accent))
                             .on_click(|_, _, cx| {
@@ -3428,25 +3432,23 @@ impl HubView {
                             }),
                     )
                     .child(
-                        Button::new("setup-check-pi", "Check pi again")
+                        Button::new("setup-check-pi", t!("setup-check-pi-again"))
                             .on_click(cx.listener(|this, _, _, cx| this.check_installation(cx))),
                     );
-                details = Some(format!(
-                    "Found pi {} at {}",
-                    installation.version,
-                    installation.executable.display()
+                details = Some(t!(
+                    "setup-found-version",
+                    version = installation.version,
+                    program = installation.executable.display()
                 ));
             }
             pi::CheckError::VersionUnreadable {
                 executable,
                 details: error,
             } => {
-                body.push(command("copy-error", "Error", error.clone()));
-                body.push(hint(
-                    "pi needs Node.js 22.19 or newer on the same PATH.".to_string(),
-                ));
+                body.push(command("copy-error", t!("setup-error"), error.clone()));
+                body.push(hint(t!("setup-needs-node")));
                 actions = actions.child(check_again);
-                details = Some(format!("Found {}", executable.display()));
+                details = Some(t!("setup-found", program = executable.display()));
             }
         }
         let shows_auto_check = !matches!(
