@@ -83,7 +83,7 @@ pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String>
             pi::path_with_executable_dir(&installation.executable),
         )
         .output()
-        .map_err(|error| format!("could not run pi: {error}"))?;
+        .map_err(|error| t!("pi-could-not-run-pi", error = error))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -97,8 +97,7 @@ pub fn run(installation: &Installation, args: &[&str]) -> Result<String, String>
             .rev()
             .map(str::trim)
             .find(|line| !line.is_empty())
-            .unwrap_or("pi update failed")
-            .to_string())
+            .map_or_else(|| t!("pi-update-failed"), str::to_string))
     }
 }
 

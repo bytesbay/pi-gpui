@@ -140,31 +140,28 @@ pub enum CheckError {
 impl fmt::Display for CheckError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CheckError::NotFound => write!(
-                formatter,
-                "pi was not found. Install pi or set its path in PI_EXECUTABLE."
-            ),
+            CheckError::NotFound => formatter.write_str(&t!("pi-not-found")),
             CheckError::VersionUnreadable {
                 executable,
                 details,
-            } => write!(
-                formatter,
-                "Could not read the version of {}: {details}",
-                executable.display()
-            ),
-            CheckError::Unsupported { installation } if installation.version < MIN_PI => write!(
-                formatter,
-                "Installed pi {} ({}) is too old: this app needs pi {MIN_PI} or newer. Update pi, then reopen the app.",
-                installation.version,
-                installation.executable.display(),
-            ),
-            CheckError::Unsupported { installation } => write!(
-                formatter,
-                "Installed pi {} ({}) is a new major version: this app supports pi {}.x. Check for app updates.",
-                installation.version,
-                installation.executable.display(),
-                MIN_PI.major,
-            ),
+            } => formatter.write_str(&t!(
+                "pi-version-unreadable",
+                program = executable.display(),
+                details = details
+            )),
+            CheckError::Unsupported { installation } if installation.version < MIN_PI => formatter
+                .write_str(&t!(
+                    "pi-too-old",
+                    version = installation.version,
+                    program = installation.executable.display(),
+                    needed = MIN_PI
+                )),
+            CheckError::Unsupported { installation } => formatter.write_str(&t!(
+                "pi-too-new",
+                version = installation.version,
+                program = installation.executable.display(),
+                major = MIN_PI.major.to_string()
+            )),
         }
     }
 }
@@ -200,7 +197,7 @@ pub fn check_installation() -> Result<Installation, CheckError> {
 
     let version = Version::find_in(&output).ok_or_else(|| CheckError::VersionUnreadable {
         executable: executable.clone(),
-        details: format!("unexpected output `{}`", output.trim()),
+        details: t!("pi-unexpected-output", output = output.trim()),
     })?;
 
     let installation = Installation {
@@ -462,15 +459,15 @@ fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<String, 
                         .find(|line| !line.is_empty())
                     {
                         Some(line) => Err(line.to_string()),
-                        None => Err(format!("exited with {status}")),
+                        None => Err(t!("pi-exited-with", status = status)),
                     }
                 };
             }
             Ok(None) if started.elapsed() > timeout => {
                 if let Err(error) = child.kill() {
-                    return Err(format!("timed out and could not be stopped: {error}"));
+                    return Err(t!("pi-timed-out", error = error));
                 }
-                return Err(format!("no answer within {} s", timeout.as_secs()));
+                return Err(t!("pi-no-answer", seconds = timeout.as_secs()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
             Err(error) => return Err(error.to_string()),
@@ -542,7 +539,7 @@ pub async fn rename_session(
         .map_err(|error| error.to_string())?;
     process
         .send(serde_json::json!({ "id": "rename", "type": "set_session_name", "name": name }))?;
-    let mut result = Err("pi exited before renaming the session".to_string());
+    let mut result = Err(t!("pi-exited-before-rename"));
     while let Some(message) = receiver.next().await {
         match message {
             JsonlMessage::Record(record)
@@ -553,8 +550,7 @@ pub async fn rename_session(
                 } else {
                     Err(record["error"]
                         .as_str()
-                        .unwrap_or("rename failed")
-                        .to_string())
+                        .map_or_else(|| t!("pi-rename-failed"), str::to_string))
                 };
                 break;
             }

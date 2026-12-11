@@ -531,7 +531,7 @@ impl Renderer<'_> {
                             IconName::Copy,
                         )
                         .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text("Copy Code"))
+                        .tooltip(Tooltip::text(t!("chat-copy-code")))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
                         }),

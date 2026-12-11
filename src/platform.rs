@@ -118,7 +118,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
             return Ok(());
         }
         if error.is_null() {
-            return Err("the file could not be moved to the Trash".to_string());
+            return Err(t!("trash-failed"));
         }
         let description: *mut Object = msg_send![error, localizedDescription];
         let utf8: *const std::os::raw::c_char = msg_send![description, UTF8String];
@@ -151,7 +151,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     } else {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         Err(if message.is_empty() {
-            "the file could not be moved to the Recycle Bin".to_string()
+            t!("trash-failed-recycle-bin")
         } else {
             message
         })
@@ -181,7 +181,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
             Ok(output) => {
                 let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 return Err(if message.is_empty() {
-                    "the file could not be moved to the Trash".to_string()
+                    t!("trash-failed")
                 } else {
                     message
                 });
@@ -189,7 +189,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
             Err(_) => continue,
         }
     }
-    Err("no trash tool found (install gio, kioclient or trash-cli)".to_string())
+    Err(t!("trash-no-tool"))
 }
 
 /// Shows the file in Finder, Explorer or the Linux file manager.

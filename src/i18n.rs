@@ -99,6 +99,7 @@ text_args!(
     std::borrow::Cow<'_, str>,
     std::io::Error,
     serde_json::Error,
+    std::process::ExitStatus,
     crate::pi::Version,
     char
 );
@@ -349,9 +350,13 @@ impl UserLanguages {
         }
     }
 
-    /// Whether a file was added, removed or saved since the last look.
-    pub fn changed(&mut self) -> bool {
-        let stamp: Vec<(PathBuf, Option<SystemTime>)> = user_files(self.directory.as_deref())
+    /// Whether a file was added, removed or saved since the texts were read.
+    pub fn changed(&self) -> bool {
+        self.files() != self.stamp
+    }
+
+    fn files(&self) -> Vec<(PathBuf, Option<SystemTime>)> {
+        user_files(self.directory.as_deref())
             .into_iter()
             .map(|(_, path)| {
                 let modified = std::fs::metadata(&path)
@@ -359,14 +364,13 @@ impl UserLanguages {
                     .ok();
                 (path, modified)
             })
-            .collect();
-        let changed = stamp != self.stamp;
-        self.stamp = stamp;
-        changed
+            .collect()
     }
 
-    /// Applies the `language` setting with the files as they are now.
+    /// Reads the texts for the `language` setting from the files as they
+    /// are now. Whoever observes this global then shows them.
     pub fn apply(&mut self, setting: &str) {
+        self.stamp = self.files();
         let (current, problems) = select(setting, self.directory.as_deref());
         self.current = current;
         self.problems = problems;

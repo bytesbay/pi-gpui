@@ -310,7 +310,6 @@ pub fn init(cx: &mut App) {
     themes.refresh();
     cx.set_global(themes);
     let mut languages = crate::i18n::UserLanguages::new(languages_directory());
-    languages.changed();
     languages.apply(&Settings::default().language);
     cx.set_global(languages);
     reload_if_changed(cx);
@@ -323,7 +322,7 @@ fn reload_if_changed(cx: &mut App) {
         apply_theme(cx);
     }
     // A language file that was saved shows at once too.
-    if cx.global_mut::<crate::i18n::UserLanguages>().changed() {
+    if cx.global::<crate::i18n::UserLanguages>().changed() {
         let language = Settings::get(cx).language.clone();
         cx.global_mut::<crate::i18n::UserLanguages>()
             .apply(&language);
@@ -504,9 +503,7 @@ pub fn apply_theme_for(appearance: gpui::WindowAppearance, cx: &mut App) {
             ThemeChoice::Custom(theme) => (theme.theme(), None),
             ThemeChoice::Missing => (
                 Theme::ayu(system_is_dark),
-                Some(format!(
-                    "No theme \"{name}\" in the themes folder; following the system appearance."
-                )),
+                Some(t!("settings-no-such-theme", name = name)),
             ),
         };
     cx.global_mut::<UserThemes>().theme_error = theme_error;
@@ -522,7 +519,7 @@ pub fn set(cx: &mut App, key: &str, value: Value) {
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_FILE.to_string());
     let updated = set_top_level_value(&text, key, &value);
     if let Err(error) = std::fs::write(&path, updated) {
-        cx.global_mut::<SettingsFile>().error = Some(format!("could not save: {error}"));
+        cx.global_mut::<SettingsFile>().error = Some(t!("settings-could-not-save", error = error));
         cx.refresh_windows();
         return;
     }
@@ -533,7 +530,7 @@ fn parse(text: &str) -> Result<Settings, String> {
     let value: Value =
         serde_json::from_str(&strip_jsonc(text)).map_err(|error| error.to_string())?;
     if !value.is_object() {
-        return Err("the file must contain one JSON object".to_string());
+        return Err(t!("settings-not-an-object"));
     }
     Ok(Settings::from_json(&value))
 }

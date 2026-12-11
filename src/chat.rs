@@ -1373,7 +1373,9 @@ impl ChatView {
                     "chat-retry",
                     attempt = record["attempt"],
                     attempts = record["maxAttempts"],
-                    error = record["errorMessage"].as_str().unwrap_or("provider error")
+                    error = record["errorMessage"]
+                        .as_str()
+                        .map_or_else(|| t!("chat-provider-error-short"), str::to_string)
                 ),
             ),
             "auto_retry_end" if record["success"].as_bool() == Some(false) => self.push_notice(
@@ -1460,7 +1462,9 @@ impl ChatView {
                 self.finish_summary(SummaryState::Failed(error), &Value::Null);
                 return;
             }
-            let error = record["error"].as_str().unwrap_or("unknown error");
+            let error = record["error"]
+                .as_str()
+                .map_or_else(|| t!("chat-unknown-error"), str::to_string);
             self.push_notice(Tone::Error, format!("{command}: {error}"));
             return;
         }

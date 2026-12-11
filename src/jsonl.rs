@@ -90,9 +90,9 @@ impl JsonlProcess {
         }
         self.commands
             .as_ref()
-            .ok_or_else(|| "the process has stopped".to_string())?
+            .ok_or_else(|| t!("pi-process-stopped"))?
             .send(line)
-            .map_err(|_| "the process does not accept input".to_string())
+            .map_err(|_| t!("pi-process-no-input"))
     }
 }
 

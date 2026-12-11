@@ -410,3 +410,137 @@ update-could-not-replace = could not replace the app: { $error }
 update-could-not-install = could not install the update: { $error }
 update-app-has-no-name = the app has no name
 update-missing-key = the download has no { $key }
+
+## The menu bar
+
+menu-about = About Pi GPUI
+menu-check-for-updates = Check for Updates…
+menu-settings = Settings…
+menu-services = Services
+menu-hide = Hide Pi GPUI
+menu-hide-others = Hide Others
+menu-show-all = Show All
+menu-quit = Quit Pi GPUI
+menu-file = File
+menu-new-session = New Session
+menu-close-session = Close Session
+menu-reload-all-sessions = Reload All Sessions
+menu-add-project = Add Project…
+menu-search-sessions = Search Sessions…
+menu-edit = Edit
+menu-undo = Undo
+menu-redo = Redo
+menu-cut = Cut
+menu-copy = Copy
+menu-paste = Paste
+menu-select-all = Select All
+menu-view = View
+menu-left-panel = Left Panel
+menu-right-panel = Right Panel
+menu-files = Files
+menu-changes = Changes
+menu-session-tree = Session Tree
+menu-change-model = Change Model
+menu-toggle-details = Expand or Collapse Step Details
+menu-enter-full-screen = Enter Full Screen
+menu-window = Window
+menu-minimize = Minimize
+menu-zoom = Zoom
+
+## The Changes panel
+
+changes-modified = Modified
+changes-added = Added
+changes-deleted = Deleted
+changes-renamed = Renamed
+changes-untracked = Untracked
+# { $status } is one of the five words above.
+changes-renamed-from = { $status } from { $path }
+# Above the list: "3 files  +12 −4".
+changes-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+changes-more-lines = { $count ->
+    [one] { $count } more line not shown
+   *[other] { $count } more lines not shown
+}
+changes-binary-file = Binary file
+changes-no-text-changes = No text changes
+changes-no-session = Open a session to see its project's changes.
+changes-reading-git-diff = Reading git diff…
+changes-not-a-repository = This project is not a git repository.
+changes-git-diff-failed = git diff failed: { $error }
+changes-none = No changes against HEAD.
+changes-title = Working tree against HEAD
+changes-refresh = Refresh
+changes-could-not-run-git = could not run git: { $error }
+changes-git-exited-with = git exited with { $status }
+
+## The Files panel
+
+files-reveal-in-finder = Reveal in Finder
+files-show-in-file-manager = Show in File Manager
+files-no-session = Open a session to see its project's files.
+files-could-not-read = Could not read the folder: { $error }
+files-empty = This folder is empty.
+files-refresh = Refresh
+
+## The side panels
+
+panel-projects = Projects
+panel-files = Files
+panel-changes = Changes
+
+## Chat: a code block
+
+chat-copy-code = Copy Code
+
+## Links to other sessions in a tool call
+
+# A short reason next to a link that cannot be opened, then the long one for
+# its tooltip.
+link-file-not-found = file not found
+link-file-not-found-long = { $file } doesn't exist.
+link-unreadable = can't be read
+link-unreadable-long = { $file } can't be read: { $error }.
+link-not-a-session = not a pi session
+link-not-a-session-long = { $file } isn't a pi session file.
+search-regex-too-big = the regular expression is too big
+search-untitled-session = Untitled session
+
+## Deleting a file
+
+trash-failed = the file could not be moved to the Trash
+trash-failed-recycle-bin = the file could not be moved to the Recycle Bin
+trash-no-tool = no trash tool found (install gio, kioclient or trash-cli)
+
+## Running pi
+
+pi-not-found = pi was not found. Install pi or set its path in PI_EXECUTABLE.
+pi-version-unreadable = Could not read the version of { $program }: { $details }
+pi-too-old = Installed pi { $version } ({ $program }) is too old: this app needs pi { $needed } or newer. Update pi, then reopen the app.
+pi-too-new = Installed pi { $version } ({ $program }) is a new major version: this app supports pi { $major }.x. Check for app updates.
+pi-could-not-run-pi = could not run pi: { $error }
+pi-update-failed = pi update failed
+pi-unexpected-output = unexpected output `{ $output }`
+pi-exited-with = exited with { $status }
+pi-timed-out = timed out and could not be stopped: { $error }
+pi-no-answer = no answer within { $seconds } s
+pi-exited-before-rename = pi exited before renaming the session
+pi-rename-failed = rename failed
+pi-process-stopped = the process has stopped
+pi-process-no-input = the process does not accept input
+
+## Settings: the settings file and themes
+
+settings-no-such-theme = No theme "{ $name }" in the themes folder; following the system appearance.
+settings-could-not-save = could not save: { $error }
+settings-not-an-object = the file must contain one JSON object
+settings-theme-file-empty = "themes" has no themes
+settings-theme-needs-background = needs a "background" color (or "style": {"{"}"editor.background"{"}"})
+files-open-in-editor = Open in editor
+files-add-to-message = Add to message
+files-copy-relative-path = Copy relative path
+# Inside "Retry 2/3: …" when pi gives no reason.
+chat-provider-error-short = provider error

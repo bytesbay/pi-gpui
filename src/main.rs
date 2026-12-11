@@ -151,6 +151,9 @@ fn main() {
             updater::AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
         });
         cx.set_menus(app_menus());
+        // The menus are in the language of the interface.
+        cx.observe_global::<i18n::UserLanguages>(|cx| cx.set_menus(app_menus()))
+            .detach();
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -245,63 +248,63 @@ fn app_menus() -> Vec<Menu> {
         Menu {
             name: "Pi GPUI".into(),
             items: vec![
-                MenuItem::action("About Pi GPUI", About),
-                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action(t!("menu-about"), About),
+                MenuItem::action(t!("menu-check-for-updates"), CheckForUpdates),
                 MenuItem::separator(),
-                MenuItem::action("Settings…", hub::OpenSettings),
+                MenuItem::action(t!("menu-settings"), hub::OpenSettings),
                 MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::os_submenu(t!("menu-services"), SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Pi GPUI", Hide),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::action("Show All", ShowAll),
+                MenuItem::action(t!("menu-hide"), Hide),
+                MenuItem::action(t!("menu-hide-others"), HideOthers),
+                MenuItem::action(t!("menu-show-all"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Pi GPUI", Quit),
+                MenuItem::action(t!("menu-quit"), Quit),
             ],
         },
         Menu {
-            name: "File".into(),
+            name: t!("menu-file").into(),
             items: vec![
-                MenuItem::action("New Session", hub::NewChat),
-                MenuItem::action("Close Session", hub::CloseChat),
-                MenuItem::action("Reload All Sessions", hub::ReloadSessions),
-                MenuItem::action("Add Project…", hub::AddWorkspace),
+                MenuItem::action(t!("menu-new-session"), hub::NewChat),
+                MenuItem::action(t!("menu-close-session"), hub::CloseChat),
+                MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadSessions),
+                MenuItem::action(t!("menu-add-project"), hub::AddWorkspace),
                 MenuItem::separator(),
-                MenuItem::action("Search Sessions…", hub::SearchSessions),
+                MenuItem::action(t!("menu-search-sessions"), hub::SearchSessions),
             ],
         },
         Menu {
-            name: "Edit".into(),
+            name: t!("menu-edit").into(),
             items: vec![
-                MenuItem::os_action("Undo", Undo, OsAction::Undo),
-                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::os_action(t!("menu-undo"), Undo, OsAction::Undo),
+                MenuItem::os_action(t!("menu-redo"), Redo, OsAction::Redo),
                 MenuItem::separator(),
-                MenuItem::os_action("Cut", Cut, OsAction::Cut),
-                MenuItem::os_action("Copy", Copy, OsAction::Copy),
-                MenuItem::os_action("Paste", Paste, OsAction::Paste),
-                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::os_action(t!("menu-cut"), Cut, OsAction::Cut),
+                MenuItem::os_action(t!("menu-copy"), Copy, OsAction::Copy),
+                MenuItem::os_action(t!("menu-paste"), Paste, OsAction::Paste),
+                MenuItem::os_action(t!("menu-select-all"), SelectAll, OsAction::SelectAll),
             ],
         },
         Menu {
-            name: "View".into(),
+            name: t!("menu-view").into(),
             items: vec![
-                MenuItem::action("Left Panel", hub::ToggleLeftDock),
-                MenuItem::action("Right Panel", hub::ToggleRightDock),
-                MenuItem::action("Files", hub::ToggleFiles),
-                MenuItem::action("Changes", hub::ToggleChanges),
+                MenuItem::action(t!("menu-left-panel"), hub::ToggleLeftDock),
+                MenuItem::action(t!("menu-right-panel"), hub::ToggleRightDock),
+                MenuItem::action(t!("menu-files"), hub::ToggleFiles),
+                MenuItem::action(t!("menu-changes"), hub::ToggleChanges),
                 MenuItem::separator(),
-                MenuItem::action("Session Tree", chat::ToggleTree),
-                MenuItem::action("Change Model", chat::ToggleModelPicker),
-                MenuItem::action("Expand or Collapse Step Details", hub::ToggleDetails),
+                MenuItem::action(t!("menu-session-tree"), chat::ToggleTree),
+                MenuItem::action(t!("menu-change-model"), chat::ToggleModelPicker),
+                MenuItem::action(t!("menu-toggle-details"), hub::ToggleDetails),
                 MenuItem::separator(),
-                MenuItem::action("Enter Full Screen", hub::ToggleFullScreen),
+                MenuItem::action(t!("menu-enter-full-screen"), hub::ToggleFullScreen),
             ],
         },
         Menu {
-            name: "Window".into(),
+            name: t!("menu-window").into(),
             items: vec![
-                MenuItem::action("Minimize", hub::Minimize),
-                MenuItem::action("Zoom", hub::Zoom),
+                MenuItem::action(t!("menu-minimize"), hub::Minimize),
+                MenuItem::action(t!("menu-zoom"), hub::Zoom),
             ],
         },
     ]
