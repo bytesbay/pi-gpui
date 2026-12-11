@@ -544,3 +544,26 @@ files-add-to-message = Add to message
 files-copy-relative-path = Copy relative path
 # Inside "Retry 2/3: …" when pi gives no reason.
 chat-provider-error-short = provider error
+
+## The title bar
+
+titlebar-working = Working
+titlebar-ready = Ready
+titlebar-stopped = Stopped
+titlebar-settings = Settings
+titlebar-search = Search
+titlebar-reload = Reload all open sessions
+titlebar-session-tree = Session tree
+titlebar-collapse-step-details = Collapse step details
+titlebar-expand-step-details = Expand step details
+titlebar-settings-and-more = Settings and more
+titlebar-left-panel = Left panel
+titlebar-right-panel = Right panel
+titlebar-downloading = Downloading { $version }
+titlebar-restart-to-update = Restart to update
+titlebar-downloaded = Pi GPUI { $version } is downloaded
+titlebar-dismiss = Dismiss
+titlebar-minimize = Minimize
+titlebar-restore = Restore
+titlebar-maximize = Maximize
+titlebar-close = Close

@@ -4643,12 +4643,12 @@ impl HubView {
                     ChatStatus::Busy => h_flex()
                         .gap(px(6.))
                         .child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
-                        .child(LoadingLabel::new("Working").size(LabelSize::Small)),
+                        .child(LoadingLabel::new(t!("titlebar-working")).size(LabelSize::Small)),
                     ChatStatus::Ready => h_flex()
                         .gap(px(6.))
                         .child(Indicator::dot(Color::Success))
                         .child(
-                            Label::new("Ready")
+                            Label::new(t!("titlebar-ready"))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
@@ -4656,7 +4656,7 @@ impl HubView {
                         .gap(px(6.))
                         .child(Indicator::dot(Color::Error))
                         .child(
-                            Label::new("Stopped")
+                            Label::new(t!("titlebar-stopped"))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
@@ -4672,9 +4672,9 @@ impl HubView {
             ),
         };
         let page_title = if self.showing_settings() {
-            Some("Settings")
+            Some(t!("titlebar-settings"))
         } else if self.search_open {
-            Some("Search")
+            Some(t!("titlebar-search"))
         } else {
             None
         };
@@ -4804,7 +4804,7 @@ impl HubView {
                             this.child(
                                 IconButton::new("reload-sessions", IconName::Refresh)
                                     .loading(self.reloading_sessions)
-                                    .tooltip(Tooltip::with_keys("Reload all open sessions", "⌘⇧R"))
+                                    .tooltip(Tooltip::with_keys(t!("titlebar-reload"), "⌘⇧R"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.reload_sessions(&ReloadSessions, window, cx)
                                     })),
@@ -4814,7 +4814,7 @@ impl HubView {
                     .when_some(self.active_chat.clone(), |this, chat| {
                         this.child(
                             IconButton::new("session-tree", IconName::ListTree)
-                                .tooltip(Tooltip::with_keys("Session tree", "⌘⇧T"))
+                                .tooltip(Tooltip::with_keys(t!("titlebar-session-tree"), "⌘⇧T"))
                                 .on_click(move |_, window, cx| {
                                     chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
                                 }),
@@ -4832,9 +4832,9 @@ impl HubView {
                         )
                         .tooltip(Tooltip::with_keys(
                             if expanded {
-                                "Collapse step details"
+                                t!("titlebar-collapse-step-details")
                             } else {
-                                "Expand step details"
+                                t!("titlebar-expand-step-details")
                             },
                             "⌘⇧E",
                         ))
@@ -4847,7 +4847,7 @@ impl HubView {
                         this.child(
                             IconButton::new("app-menu", IconName::Ellipsis)
                                 .toggle_state(self.app_menu.is_some())
-                                .tooltip(Tooltip::text("Settings and more"))
+                                .tooltip(Tooltip::text(t!("titlebar-settings-and-more")))
                                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                                     // Below the button, right edges roughly aligned.
                                     let click = event.position();
@@ -4868,11 +4868,16 @@ impl HubView {
             return None;
         }
         let (id, icon, title, keys) = match side {
-            DockSide::Left => ("toggle-left-dock", IconName::PanelLeft, "Left panel", "⌘B"),
+            DockSide::Left => (
+                "toggle-left-dock",
+                IconName::PanelLeft,
+                t!("titlebar-left-panel"),
+                "⌘B",
+            ),
             DockSide::Right => (
                 "toggle-right-dock",
                 IconName::PanelRight,
-                "Right panel",
+                t!("titlebar-right-panel"),
                 "⌘R",
             ),
         };
@@ -4897,17 +4902,17 @@ impl HubView {
                     .gap(px(6.))
                     .child(Spinner::new().size(IconSize::XSmall).color(Color::Muted))
                     .child(
-                        Label::new(format!("Downloading {version}"))
+                        Label::new(t!("titlebar-downloading", version = version))
                             .size(LabelSize::XSmall)
                             .color(Color::Muted),
                     )
                     .into_any_element(),
             ),
             UpdateStatus::Ready(version) => Some(
-                Button::new("restart-to-update", "Restart to update")
+                Button::new("restart-to-update", t!("titlebar-restart-to-update"))
                     .icon(IconName::Refresh)
                     .style(ButtonStyle::Tinted(TintColor::Accent))
-                    .tooltip(Tooltip::text(format!("Pi GPUI {version} is downloaded")))
+                    .tooltip(Tooltip::text(t!("titlebar-downloaded", version = version)))
                     .on_click(cx.listener(|this, _, window, cx| this.restart_to_update(window, cx)))
                     .into_any_element(),
             ),
@@ -5017,7 +5022,7 @@ impl Render for HubView {
                 .child(
                     IconButton::new("dismiss-notice", IconName::Close)
                         .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text("Dismiss"))
+                        .tooltip(Tooltip::text(t!("titlebar-dismiss")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notice = None;
                             cx.notify();
@@ -5180,7 +5185,7 @@ fn render_window_controls(window: &Window, cx: &App) -> Option<AnyElement> {
             .when(controls.minimize, |this| {
                 this.child(
                     IconButton::new("window-minimize", IconName::Dash)
-                        .tooltip(Tooltip::text("Minimize"))
+                        .tooltip(Tooltip::text(t!("titlebar-minimize")))
                         .on_click(|_, window, _| window.minimize_window()),
                 )
             })
@@ -5195,16 +5200,16 @@ fn render_window_controls(window: &Window, cx: &App) -> Option<AnyElement> {
                         },
                     )
                     .tooltip(Tooltip::text(if maximized {
-                        "Restore"
+                        t!("titlebar-restore")
                     } else {
-                        "Maximize"
+                        t!("titlebar-maximize")
                     }))
                     .on_click(|_, window, _| window.zoom_window()),
                 )
             })
             .child(
                 IconButton::new("window-close", IconName::Close)
-                    .tooltip(Tooltip::text("Close"))
+                    .tooltip(Tooltip::text(t!("titlebar-close")))
                     .on_click(|_, window, _| window.remove_window()),
             )
             .into_any_element(),
