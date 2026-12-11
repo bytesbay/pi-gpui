@@ -182,8 +182,7 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
     Some(
         lease["surface"]
             .as_str()
-            .unwrap_or("another app")
-            .to_string(),
+            .map_or_else(|| t!("hub-another-app"), str::to_string),
     )
 }
 
@@ -289,10 +288,10 @@ pub fn one_line(text: &str, limit: usize) -> String {
 pub fn relative_age(modified: SystemTime) -> String {
     let seconds = modified.elapsed().map_or(0, |elapsed| elapsed.as_secs());
     match seconds {
-        0..60 => "now".to_string(),
-        60..3_600 => format!("{}m", seconds / 60),
-        3_600..86_400 => format!("{}h", seconds / 3_600),
-        _ => format!("{}d", seconds / 86_400),
+        0..60 => t!("age-now"),
+        60..3_600 => t!("age-minutes", count = seconds / 60),
+        3_600..86_400 => t!("age-hours", count = seconds / 3_600),
+        _ => t!("age-days", count = seconds / 86_400),
     }
 }
 

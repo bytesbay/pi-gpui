@@ -150,6 +150,8 @@ log-close = Close
 ## Chat
 
 chat-message-placeholder = Message pi…
+# The name of a pasted picture in the message field.
+attachment-image = Image { $number }
 chat-link-checking = Checking { $session }
 chat-link-open = Open { $session }
 chat-link-project-missing = project { $project } isn't in the sidebar
@@ -270,6 +272,12 @@ month-short = { $month ->
 time-this-year = { $day } { month-short } { $time }
 time-other-year = { $day } { month-short } { $year } { $time }
 time-full = { $day } { month-short } { $year }, { $time }
+# How long ago a session was used, next to it in the sidebar: "now", "5m",
+# "2h", "3d". Keep it short.
+age-now = now
+age-minutes = { $count }m
+age-hours = { $count }h
+age-days = { $count }d
 # How long a tool ran: "850 ms", "4.2 s", "3 m 05 s".
 duration-ms = { $ms } ms
 duration-s = { $seconds } s
@@ -351,6 +359,7 @@ login-logged-in-to = Logged in to { $provider }
 login-cancelled = Login to { $provider } cancelled
 login-did-not-finish = Login to { $provider } did not finish
 login-open-in-the-browser = Open in the browser
+login-log-out = Log out
 login-send = Send
 login-use-an-api-key-instead = Use an API key instead
 login-cancel = Cancel
@@ -704,7 +713,7 @@ hub-hide-session = Hide session
 hub-delete-menu = Delete…
 hub-session-name = Session name
 hub-pi-not-ready = pi is not ready yet; try again in a moment.
-# { $holder } is the name of another program, or "another app".
+# { $holder } is the name of another program, or the text of hub-another-app.
 hub-rename-open-elsewhere = This session is open in { $holder }. Rename it there or close it first.
 hub-could-not-rename = Could not rename the session: { $error }
 hub-close-all-about = Closing stops the runs. The sessions themselves are kept.
@@ -741,6 +750,7 @@ hub-add = Add
 hub-picker-failed = Could not open the folder picker: { $error }
 hub-project-still-running = Work is still running in "{ $project }". Stop it before removing the project.
 hub-add-a-project-first = Add a project first.
+hub-another-app = another app
 hub-open-elsewhere = This session is open in { $holder }. Close it there first: pi does not protect a session file from two writers.
 hub-pi-being-checked = pi is still being checked, try again in a moment.
 hub-pi-not-ready-steps = pi is not ready: see the steps in the main area.

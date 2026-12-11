@@ -407,12 +407,13 @@ impl HubView {
                     this.child(if logging_out {
                         Spinner::new().size(IconSize::XSmall).into_any_element()
                     } else {
-                        Button::new(ElementId::Name(format!("logout:{id}").into()), "Log out")
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.logout(id.clone(), cx)),
-                            )
-                            .into_any_element()
+                        Button::new(
+                            ElementId::Name(format!("logout:{id}").into()),
+                            t!("login-log-out"),
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| this.logout(id.clone(), cx)))
+                        .into_any_element()
                     })
                 })
                 .into_any_element()

@@ -478,14 +478,16 @@ impl TextInput {
     }
 
     fn image_label(&self) -> String {
-        let count = self
-            .attachments
-            .iter()
-            .filter(|attachment| {
-                attachment.kind == AttachmentKind::Image && attachment.label.starts_with("Image ")
+        // The first number no pasted image has yet.
+        (1usize..)
+            .map(|number| t!("attachment-image", number = number))
+            .find(|label| {
+                !self
+                    .attachments
+                    .iter()
+                    .any(|attachment| attachment.label == *label)
             })
-            .count();
-        format!("Image {}", count + 1)
+            .unwrap_or_default()
     }
 
     /// Moves an offset that falls inside a chip to the chip's nearer edge.
