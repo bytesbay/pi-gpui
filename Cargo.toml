@@ -19,6 +19,12 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 base64 = "0.23.1"
+# Interface texts in the user's language (src/i18n.rs): Fluent catalogs, the
+# plural rules of each language, and the system's language list.
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+# Already comes with gpui.
+sys-locale = "0.3"
 # Already comes with gpui; session search (⌘⇧F).
 regex = "1"
 # Already comes with gpui; local time for message timestamps.

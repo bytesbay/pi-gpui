@@ -59,6 +59,8 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: String,
+    /// `"system"` or a language code such as `"uk"` (see `i18n`).
+    pub language: String,
     pub ui_font_family: SharedString,
     pub agent_font_size: f32,
     /// Widest the transcript column gets; `None` is the whole window.
@@ -74,6 +76,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: THEME_SYSTEM.to_string(),
+            language: crate::i18n::SYSTEM.to_string(),
             ui_font_family: ".SystemUIFont".into(),
             agent_font_size: 14.,
             content_max_width: Some(DEFAULT_CONTENT_WIDTH),
@@ -115,6 +118,8 @@ impl Settings {
                 .map(str::trim)
                 .filter(|theme| !theme.is_empty())
                 .map_or(defaults.theme, str::to_string),
+            // Any code: the languages are looked up when it is applied.
+            language: text("language", defaults.language.into()).to_string(),
             ui_font_family: text("ui_font_family", defaults.ui_font_family),
             agent_font_size: size("agent_font_size", defaults.agent_font_size),
             content_max_width: match &value["content_max_width"] {
@@ -210,6 +215,11 @@ pub fn themes_directory() -> PathBuf {
         .join("themes")
 }
 
+/// Where the user's own languages are: `<code>.ftl` files (see `i18n`).
+pub fn languages_directory() -> Option<PathBuf> {
+    Some(crate::sessions::app_data_directory()?.join("languages"))
+}
+
 /// Writes a new theme file from the template; returns its path and name.
 pub fn create_theme_file() -> Result<(PathBuf, String), String> {
     let directory = themes_directory();
@@ -299,6 +309,10 @@ pub fn init(cx: &mut App) {
     };
     themes.refresh();
     cx.set_global(themes);
+    let mut languages = crate::i18n::UserLanguages::new(languages_directory());
+    languages.changed();
+    languages.apply(&Settings::default().language);
+    cx.set_global(languages);
     reload_if_changed(cx);
     apply_theme(cx);
 }
@@ -307,6 +321,13 @@ fn reload_if_changed(cx: &mut App) {
     // A changed theme file shows at once when it is the theme in use.
     if cx.global_mut::<UserThemes>().refresh() {
         apply_theme(cx);
+    }
+    // A language file that was saved shows at once too.
+    if cx.global_mut::<crate::i18n::UserLanguages>().changed() {
+        let language = Settings::get(cx).language.clone();
+        cx.global_mut::<crate::i18n::UserLanguages>()
+            .apply(&language);
+        cx.refresh_windows();
     }
     let file = cx.global::<SettingsFile>();
     let modified = std::fs::metadata(&file.path)
@@ -339,7 +360,12 @@ fn reload_if_changed(cx: &mut App) {
                 settings.buffer_font_family = FALLBACK_BUFFER_FONT.into();
             }
             let theme_changed = Settings::get(cx).theme != settings.theme;
+            let language_changed = Settings::get(cx).language != settings.language;
             if *Settings::get(cx) != settings {
+                if language_changed {
+                    cx.global_mut::<crate::i18n::UserLanguages>()
+                        .apply(&settings.language);
+                }
                 cx.set_global(settings);
                 if theme_changed {
                     apply_theme(cx);

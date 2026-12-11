@@ -1,0 +1,532 @@
+//! Interface texts in the user's language.
+//!
+//! Every text the app shows is a Fluent message (<https://projectfluent.org>):
+//! `t!("close-settings")` looks its id up in the chosen language and then in
+//! English. A language is one `.ftl` file. Those in `assets/languages` ship
+//! with the app. A file in the `languages` folder next to `settings.json`
+//! adds a language, or replaces texts of a shipped one, and is read again
+//! when it changes.
+//!
+//! Left-to-right languages only: gpui does not mirror a layout.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
+
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentResource, FluentValue};
+use unic_langid::LanguageIdentifier;
+
+pub use fluent_bundle::FluentArgs as Args;
+
+/// The `language` setting that follows the system's languages.
+pub const SYSTEM: &str = "system";
+const ENGLISH: &str = "en";
+/// The message every catalog names its language with.
+const NAME_ID: &str = "language-name";
+
+/// The languages that ship with the app, English first.
+const BUILT_IN: &[(&str, &str)] = &[("en", include_str!("../assets/languages/en.ftl"))];
+
+type Bundle = FluentBundle<FluentResource>;
+
+/// The texts of the chosen language, with what they fall back to.
+struct Catalog {
+    code: String,
+    /// The chosen language first (the user's file before the shipped one),
+    /// English last.
+    bundles: Vec<Bundle>,
+}
+
+static CATALOG: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
+
+/// A language the interface can be in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Language {
+    /// What the `language` setting takes: `uk`, `zh-CN`.
+    pub code: String,
+    /// In the language itself.
+    pub name: String,
+    /// From a file in the user's `languages` folder.
+    pub user: bool,
+}
+
+/// The text of `id` in the chosen language, with `args` filled in. Used
+/// through `t!`.
+pub fn text(id: &str, args: Option<&Args>) -> String {
+    catalog().text(id, args)
+}
+
+/// `t!("id")`, or `t!("id", name = value, count = 3)` for a text with
+/// `{ $name }` in it. A number picks the plural form.
+macro_rules! t {
+    ($id:literal) => {
+        $crate::i18n::text($id, None)
+    };
+    ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
+        let mut args = $crate::i18n::Args::new();
+        $( args.set(stringify!($name), $crate::i18n::Arg::into_value($value)); )+
+        $crate::i18n::text($id, Some(&args))
+    }};
+}
+
+/// What `t!` takes for a `{ $name }`.
+pub trait Arg {
+    fn into_value(self) -> FluentValue<'static>;
+}
+
+macro_rules! text_args {
+    ($($kind:ty),+) => {
+        $(impl Arg for $kind {
+            fn into_value(self) -> FluentValue<'static> {
+                FluentValue::String(self.to_string().into())
+            }
+        })+
+    };
+}
+text_args!(
+    &str,
+    String,
+    &String,
+    gpui::SharedString,
+    &gpui::SharedString,
+    std::path::Display<'_>
+);
+
+macro_rules! number_args {
+    ($($kind:ty),+) => {
+        $(impl Arg for $kind {
+            fn into_value(self) -> FluentValue<'static> {
+                FluentValue::from(self)
+            }
+        })+
+    };
+}
+number_args!(usize, u64, u32, i64, i32, f32, f64);
+
+fn catalog() -> Arc<Catalog> {
+    if let Some(catalog) = CATALOG.read().ok().and_then(|catalog| catalog.clone()) {
+        return catalog;
+    }
+    // Before the settings are read, and in tests: English.
+    let catalog = Arc::new(Catalog::build(ENGLISH, None).0);
+    if let Ok(mut current) = CATALOG.write() {
+        current.get_or_insert_with(|| catalog.clone());
+    }
+    catalog
+}
+
+/// Makes `setting` the language of the interface: [`SYSTEM`] or a code.
+/// Returns the code now in use and what is wrong with the files read.
+pub fn select(setting: &str, user_directory: Option<&Path>) -> (String, Vec<String>) {
+    let code = if setting.eq_ignore_ascii_case(SYSTEM) {
+        let available = languages(user_directory);
+        system_language(sys_locale::get_locales(), &available)
+    } else {
+        setting.to_string()
+    };
+    let (catalog, problems) = Catalog::build(&code, user_directory);
+    let code = catalog.code.clone();
+    if let Ok(mut current) = CATALOG.write() {
+        *current = Some(Arc::new(catalog));
+    }
+    (code, problems)
+}
+
+/// The shipped languages and the user's, by name.
+pub fn languages(user_directory: Option<&Path>) -> Vec<Language> {
+    let mut languages: Vec<Language> = BUILT_IN
+        .iter()
+        .map(|(code, source)| Language {
+            code: code.to_string(),
+            name: name_in(source).unwrap_or_else(|| code.to_string()),
+            user: false,
+        })
+        .collect();
+    for (code, path) in user_files(user_directory) {
+        // A user's file for a shipped language changes its texts, not the list.
+        if languages
+            .iter()
+            .any(|language| language.code.eq_ignore_ascii_case(&code))
+        {
+            continue;
+        }
+        let name = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|source| name_in(&source))
+            .unwrap_or_else(|| code.clone());
+        languages.push(Language {
+            code,
+            name,
+            user: true,
+        });
+    }
+    languages[1..].sort_by_key(|language| language.name.to_lowercase());
+    languages
+}
+
+/// `<code>.ftl` files of the user's folder.
+fn user_files(directory: Option<&Path>) -> Vec<(String, PathBuf)> {
+    let Some(directory) = directory else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "ftl"))
+        .filter_map(|path| Some((path.file_stem()?.to_str()?.to_string(), path)))
+        .collect();
+    files.sort();
+    files
+}
+
+/// What a catalog calls its language.
+fn name_in(source: &str) -> Option<String> {
+    let (bundle, _) = bundle(ENGLISH, source.to_string());
+    let pattern = bundle.get_message(NAME_ID)?.value()?;
+    let name = bundle.format_pattern(pattern, None, &mut Vec::new());
+    Some(name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
+/// One file's texts. A file with mistakes still gives the texts that parse;
+/// the mistakes come back as lines to show.
+fn bundle(code: &str, source: String) -> (Bundle, Vec<String>) {
+    let (resource, mut problems) = match FluentResource::try_new(source) {
+        Ok(resource) => (resource, Vec::new()),
+        Err((resource, errors)) => (
+            resource,
+            errors.iter().map(|error| error.to_string()).collect(),
+        ),
+    };
+    // The plural forms follow the language of the code; an unknown code
+    // gets English's two.
+    let language: LanguageIdentifier = code
+        .parse()
+        .unwrap_or_else(|_| ENGLISH.parse().expect("a language code"));
+    let mut bundle = Bundle::new_concurrent(vec![language]);
+    // No direction marks around the values filled in: they are invisible
+    // characters in copied text, and there is no right-to-left layout.
+    bundle.set_use_isolating(false);
+    if let Err(errors) = bundle.add_resource(resource) {
+        problems.extend(errors.iter().map(|error| error.to_string()));
+    }
+    (bundle, problems)
+}
+
+impl Catalog {
+    /// The catalog for `code`, falling back to English when there is no
+    /// such language.
+    fn build(code: &str, user_directory: Option<&Path>) -> (Self, Vec<String>) {
+        let user = user_files(user_directory);
+        let shipped = |code: &str| {
+            BUILT_IN
+                .iter()
+                .find(|(known, _)| known.eq_ignore_ascii_case(code))
+        };
+        let user_file = |code: &str| {
+            user.iter()
+                .find(|(known, _)| known.eq_ignore_ascii_case(code))
+        };
+        let known = shipped(code).is_some() || user_file(code).is_some();
+        let mut problems = Vec::new();
+        if !known && !code.eq_ignore_ascii_case(ENGLISH) {
+            problems.push(format!(
+                "No language \"{code}\": there is no {code}.ftl in the languages folder. Using English."
+            ));
+        }
+        let code = if known { code } else { ENGLISH };
+
+        let mut bundles = Vec::new();
+        let mut chain = vec![code];
+        if !code.eq_ignore_ascii_case(ENGLISH) {
+            chain.push(ENGLISH);
+        }
+        for code in chain {
+            if let Some((_, path)) = user_file(code) {
+                match std::fs::read_to_string(path) {
+                    Ok(source) => {
+                        let (bundle, errors) = bundle(code, source);
+                        let file = path.file_name().unwrap_or_default().to_string_lossy();
+                        problems.extend(errors.into_iter().map(|error| format!("{file}: {error}")));
+                        bundles.push(bundle);
+                    }
+                    Err(error) => problems.push(format!("{}: {error}", path.display())),
+                }
+            }
+            if let Some((_, source)) = shipped(code) {
+                bundles.push(bundle(code, source.to_string()).0);
+            }
+        }
+        let code = shipped(code)
+            .map(|(code, _)| code.to_string())
+            .or_else(|| user_file(code).map(|(code, _)| code.clone()))
+            .unwrap_or_else(|| ENGLISH.to_string());
+        (Self { code, bundles }, problems)
+    }
+
+    fn text(&self, id: &str, args: Option<&Args>) -> String {
+        for bundle in &self.bundles {
+            if let Some(pattern) = bundle.get_message(id).and_then(|message| message.value()) {
+                return bundle
+                    .format_pattern(pattern, args, &mut Vec::new())
+                    .into_owned();
+            }
+        }
+        // A text no catalog has shows as its id, which is easy to search for.
+        id.to_string()
+    }
+}
+
+/// The first of the system's languages that there is a catalog for. `ru-PL`
+/// takes `ru`; `zh-Hans-CN` takes `zh-CN`.
+fn system_language(locales: impl Iterator<Item = String>, available: &[Language]) -> String {
+    let parse = |code: &str| code.parse::<LanguageIdentifier>().ok();
+    for locale in locales {
+        let Some(wanted) = parse(&locale) else {
+            continue;
+        };
+        let candidates: Vec<(&Language, LanguageIdentifier)> = available
+            .iter()
+            .filter_map(|language| Some((language, parse(&language.code)?)))
+            .filter(|(_, known)| known.language == wanted.language)
+            .collect();
+        let found = candidates
+            .iter()
+            .find(|(_, known)| known.region.is_some() && known.region == wanted.region)
+            .or_else(|| candidates.first());
+        if let Some((language, _)) = found {
+            return language.code.clone();
+        }
+    }
+    ENGLISH.to_string()
+}
+
+/// The user's language files, to notice when one changes.
+pub struct UserLanguages {
+    pub directory: Option<PathBuf>,
+    /// What is wrong with the files, or with the `language` setting.
+    pub problems: Vec<String>,
+    /// The code in use.
+    pub current: String,
+    stamp: Vec<(PathBuf, Option<SystemTime>)>,
+}
+
+impl gpui::Global for UserLanguages {}
+
+impl UserLanguages {
+    pub fn new(directory: Option<PathBuf>) -> Self {
+        Self {
+            directory,
+            problems: Vec::new(),
+            current: ENGLISH.to_string(),
+            stamp: Vec::new(),
+        }
+    }
+
+    /// Whether a file was added, removed or saved since the last look.
+    pub fn changed(&mut self) -> bool {
+        let stamp: Vec<(PathBuf, Option<SystemTime>)> = user_files(self.directory.as_deref())
+            .into_iter()
+            .map(|(_, path)| {
+                let modified = std::fs::metadata(&path)
+                    .and_then(|metadata| metadata.modified())
+                    .ok();
+                (path, modified)
+            })
+            .collect();
+        let changed = stamp != self.stamp;
+        self.stamp = stamp;
+        changed
+    }
+
+    /// Applies the `language` setting with the files as they are now.
+    pub fn apply(&mut self, setting: &str) {
+        let (current, problems) = select(setting, self.directory.as_deref());
+        self.current = current;
+        self.problems = problems;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("pi-gpui-languages-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        for (file, source) in files {
+            std::fs::write(directory.join(file), source).unwrap();
+        }
+        directory
+    }
+
+    #[test]
+    fn shipped_catalogs_have_no_mistakes() {
+        for (code, source) in BUILT_IN {
+            let (_, problems) = bundle(code, source.to_string());
+            assert_eq!(problems, Vec::<String>::new(), "{code}.ftl");
+            assert!(name_in(source).is_some(), "{code}.ftl has no {NAME_ID}");
+        }
+        assert_eq!(BUILT_IN[0].0, ENGLISH);
+    }
+
+    #[test]
+    fn a_users_file_adds_a_language_and_falls_back_to_english() {
+        let directory = folder(
+            "new",
+            &[(
+                "eo.ftl",
+                "language-name = Esperanto\ngreeting = Saluton, { $name }!\n",
+            )],
+        );
+        let listed = languages(Some(&directory));
+        assert!(listed.contains(&Language {
+            code: "eo".into(),
+            name: "Esperanto".into(),
+            user: true
+        }));
+        let (catalog, problems) = Catalog::build("eo", Some(&directory));
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(catalog.code, "eo");
+        let mut args = Args::new();
+        args.set("name", "Ada");
+        assert_eq!(catalog.text("greeting", Some(&args)), "Saluton, Ada!");
+        // Not in eo.ftl: English has it.
+        assert_eq!(catalog.text(NAME_ID, None), "Esperanto");
+        assert_eq!(catalog.text("no-such-text", None), "no-such-text");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_users_file_for_a_shipped_language_replaces_single_texts() {
+        let directory = folder("override", &[("en.ftl", "language-name = Plain English\n")]);
+        let (catalog, _) = Catalog::build("en", Some(&directory));
+        assert_eq!(catalog.text(NAME_ID, None), "Plain English");
+        // Still one English in the list, under its shipped name.
+        let english: Vec<Language> = languages(Some(&directory))
+            .into_iter()
+            .filter(|language| language.code == "en")
+            .collect();
+        assert_eq!(english.len(), 1);
+        assert!(!english[0].user);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_number_picks_the_plural_form_of_the_language() {
+        let source = "sessions = { $count ->\n    [one] { $count } сессия\n    [few] { $count } сессии\n   *[many] { $count } сессий\n}\n";
+        let directory = folder("plural", &[("ru.ftl", source)]);
+        let (catalog, problems) = Catalog::build("ru", Some(&directory));
+        assert_eq!(problems, Vec::<String>::new());
+        let count = |count: usize| {
+            let mut args = Args::new();
+            args.set("count", Arg::into_value(count));
+            catalog.text("sessions", Some(&args))
+        };
+        assert_eq!(count(1), "1 сессия");
+        assert_eq!(count(3), "3 сессии");
+        assert_eq!(count(5), "5 сессий");
+        assert_eq!(count(21), "21 сессия");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_unknown_language_and_a_broken_file_are_reported() {
+        let (catalog, problems) = Catalog::build("xx", None);
+        assert_eq!(catalog.code, "en");
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("xx.ftl"), "{problems:?}");
+
+        let directory = folder(
+            "broken",
+            &[(
+                "eo.ftl",
+                "language-name = Esperanto\nthis is not fluent\nfine = Bone\n",
+            )],
+        );
+        let (catalog, problems) = Catalog::build("eo", Some(&directory));
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with("eo.ftl: ")),
+            "{problems:?}"
+        );
+        // The lines that parse still work.
+        assert_eq!(catalog.text("fine", None), "Bone");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_system_language_is_the_first_one_there_is_a_catalog_for() {
+        let available: Vec<Language> = ["en", "ru", "uk", "zh-CN", "pt-BR", "pt-PT"]
+            .into_iter()
+            .map(|code| Language {
+                code: code.into(),
+                name: code.into(),
+                user: false,
+            })
+            .collect();
+        let pick = |locales: &[&str]| {
+            system_language(locales.iter().map(|locale| locale.to_string()), &available)
+        };
+        assert_eq!(pick(&["en-US", "ru-PL", "uk-PL"]), "en");
+        assert_eq!(pick(&["ru-PL", "en-US"]), "ru");
+        assert_eq!(pick(&["de-DE", "uk-UA"]), "uk");
+        assert_eq!(pick(&["zh-Hans-CN"]), "zh-CN");
+        assert_eq!(pick(&["pt-PT"]), "pt-PT");
+        assert_eq!(pick(&["pt-AO"]), "pt-BR");
+        assert_eq!(pick(&["ja-JP"]), "en");
+        assert_eq!(pick(&[]), "en");
+    }
+
+    /// Every `t!("id")` in the source has its text in the English catalog.
+    #[test]
+    fn every_text_the_app_asks_for_is_in_english() {
+        let english = BUILT_IN[0].1;
+        let (bundle, _) = bundle(ENGLISH, english.to_string());
+        let mut missing = Vec::new();
+        let mut stack = vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                stack.extend(
+                    std::fs::read_dir(&path)
+                        .unwrap()
+                        .flatten()
+                        .map(|entry| entry.path()),
+                );
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            // This file only has the macro and examples of its use.
+            if path.ends_with("i18n.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (index, _) in source.match_indices("t!(\"") {
+                // `assert!(…)`, `format!(…)` and the like end in `t!(` too.
+                if source[..index]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|before| before.is_alphanumeric() || before == '_')
+                {
+                    continue;
+                }
+                let rest = &source[index + 4..];
+                let id = &rest[..rest.find('"').unwrap_or(0)];
+                if !bundle.has_message(id) {
+                    missing.push(format!("{id} ({})", path.display()));
+                }
+            }
+        }
+        assert_eq!(
+            missing,
+            Vec::<String>::new(),
+            "not in assets/languages/en.ftl"
+        );
+    }
+}

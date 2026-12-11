@@ -3101,9 +3101,12 @@ impl HubView {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Close \"{}\"?", sessions::one_line(&view.read(cx).title(), 60)),
-            Some("pi is still working in this session. Closing it stops the run. The session itself is kept."),
-            &["Close", "Cancel"],
+            &t!(
+                "hub-close-session",
+                title = sessions::one_line(&view.read(cx).title(), 60)
+            ),
+            Some(&t!("hub-pi-is-still-working-in-this")),
+            &[t!("hub-close").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -4930,9 +4933,9 @@ impl HubView {
             )
             .child(
                 Label::new(if no_workspaces {
-                    "Add a project folder to get started"
+                    t!("hub-add-a-project-folder-to-get")
                 } else {
-                    "Pick a session on the left or start a new one"
+                    t!("hub-pick-a-session-on-the-left")
                 })
                 .color(Color::Muted),
             )
@@ -4940,7 +4943,7 @@ impl HubView {
                 h_flex()
                     .gap(px(8.))
                     .child(
-                        Button::new("placeholder-add-workspace", "Add project")
+                        Button::new("placeholder-add-workspace", t!("hub-add-project"))
                             .icon(IconName::Plus)
                             .style(ButtonStyle::Filled)
                             .size(ButtonSize::Medium)
@@ -4953,7 +4956,7 @@ impl HubView {
                 h_flex()
                     .gap(px(6.))
                     .child(
-                        Label::new("New session")
+                        Label::new(t!("hub-new-session"))
                             .size(LabelSize::Small)
                             .color(Color::Placeholder),
                     )

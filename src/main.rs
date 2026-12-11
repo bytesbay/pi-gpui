@@ -5,6 +5,10 @@
     windows_subsystem = "windows"
 )]
 
+// First, so that every module after it can use the `t!` macro.
+#[macro_use]
+mod i18n;
+
 mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
