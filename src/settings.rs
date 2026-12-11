@@ -387,11 +387,15 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
-    pub const OPTIONS: [(Self, &'static str); 3] = [
-        (Self::System, "System"),
-        (Self::Light, "Light"),
-        (Self::Dark, "Dark"),
-    ];
+    pub const OPTIONS: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn label(self) -> String {
+        match self {
+            Self::System => t!("settings-mode-system"),
+            Self::Light => t!("settings-mode-light"),
+            Self::Dark => t!("settings-mode-dark"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -726,7 +730,7 @@ mod tests {
     #[test]
     fn builtin_palettes_round_trip_with_each_mode() {
         for (preset, _) in pi_gui_theme::presets() {
-            for (mode, _) in ThemeMode::OPTIONS {
+            for mode in ThemeMode::OPTIONS {
                 let choice = BuiltinTheme { preset, mode };
                 let ThemeChoice::Builtin(parsed) =
                     ThemeChoice::from_setting(&choice.setting(), &[])

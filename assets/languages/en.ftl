@@ -596,3 +596,45 @@ piup-updating-extensions = { $count ->
     [one] Updating { $count } extension
    *[other] Updating { $count } extensions
 }
+
+## Settings
+
+# A value typed into a setting of a plugin. { $setting } is its title.
+settings-does-not-fit = "{ $text }" does not fit { $setting }.
+settings-theme-not-loaded = Theme not loaded: { $error }
+settings-width-standard = Standard
+settings-width-wide = Wide
+settings-width-full = Full
+settings-new-theme = New theme
+settings-could-not-create-a-theme = Could not create a theme: { $error }
+settings-open-the-themes-folder = Open the themes folder
+# The buttons around a text size.
+settings-smaller = Smaller
+settings-larger = Larger
+settings-title = Settings
+settings-about = Saved in { $file }. The file is the source of truth: edit it by hand or let an agent change it, and the app applies it on save.
+settings-open-settings-json = Open settings.json
+settings-file-unreadable = settings.json could not be read, the previous settings stay in effect: { $error }
+settings-model-providers = Model providers
+settings-appearance = Appearance
+settings-theme-palette = Theme palette
+settings-theme-palette-about = Built-in colors for the interface and code.
+settings-theme-mode = Theme mode
+settings-mode-system = System
+settings-mode-light = Light
+settings-mode-dark = Dark
+settings-theme-mode-about = System follows your device’s light or dark appearance.
+settings-your-themes = Your themes
+settings-your-themes-about = JSON files in { $folder }. Six colors are enough; Zed themes work too. Edits apply on save.
+settings-chat-width = Chat width
+settings-chat-width-about = Messages and the message field are at most { $width } px wide. Another width can be set in settings.json.
+settings-chat-width-full-about = Messages and the message field use the whole width of the window.
+settings-fonts = Fonts
+settings-interface-font = Interface font
+settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.
+settings-message-size = Message size
+settings-message-size-about = Text size of your messages and the agent's answers.
+settings-code-font = Code font
+settings-code-font-about = Font family of code blocks, tool output and inline code.
+settings-code-size = Code size
+settings-code-size-about = Text size of code blocks and tool output.

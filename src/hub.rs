@@ -3593,7 +3593,11 @@ impl HubView {
                 let saved = setting.text(&current);
                 input.update(cx, |input, cx| input.set_text(saved, cx));
                 self.notice = Some((
-                    format!("\"{text}\" does not fit {}.", setting.title),
+                    t!(
+                        "settings-does-not-fit",
+                        text = text,
+                        setting = setting.title
+                    ),
                     Color::Warning,
                 ));
                 cx.notify();
@@ -3676,46 +3680,45 @@ impl HubView {
         };
 
         // A segmented control, as in Zed's settings.
-        let segmented = |key: &'static str,
-                         options: Vec<(Value, &'static str, bool)>,
-                         cx: &mut Context<Self>| {
-            h_flex()
-                .when(options.len() > 3, |this| this.flex_wrap().max_w(px(320.)))
-                .p(px(2.))
-                .gap(px(2.))
-                .rounded(px(7.))
-                .border_1()
-                .border_color(colors.border_variant)
-                .bg(colors.element_background)
-                .children(options.into_iter().map(|(value, label, selected)| {
-                    div()
-                        .id(ElementId::Name(format!("{key}-{label}").into()))
-                        .h(px(24.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(5.))
-                        .border_1()
-                        .cursor_pointer()
-                        .when(selected, |this| {
-                            this.bg(colors.elevated_surface_background)
-                                .border_color(colors.border)
-                        })
-                        .when(!selected, |this| {
-                            this.border_color(gpui::transparent_black())
-                                .hover(|style| style.bg(colors.ghost_element_hover))
-                        })
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            settings::set(cx, key, value.clone());
-                        }))
-                        .child(Label::new(label).size(LabelSize::Small).color(if selected {
-                            Color::Default
-                        } else {
-                            Color::Muted
-                        }))
-                }))
-                .into_any_element()
-        };
+        let segmented =
+            |key: &'static str, options: Vec<(Value, String, bool)>, cx: &mut Context<Self>| {
+                h_flex()
+                    .when(options.len() > 3, |this| this.flex_wrap().max_w(px(320.)))
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .bg(colors.element_background)
+                    .children(options.into_iter().map(|(value, label, selected)| {
+                        div()
+                            .id(ElementId::Name(format!("{key}-{label}").into()))
+                            .h(px(24.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(5.))
+                            .border_1()
+                            .cursor_pointer()
+                            .when(selected, |this| {
+                                this.bg(colors.elevated_surface_background)
+                                    .border_color(colors.border)
+                            })
+                            .when(!selected, |this| {
+                                this.border_color(gpui::transparent_black())
+                                    .hover(|style| style.bg(colors.ghost_element_hover))
+                            })
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                settings::set(cx, key, value.clone());
+                            }))
+                            .child(Label::new(label).size(LabelSize::Small).color(if selected {
+                                Color::Default
+                            } else {
+                                Color::Muted
+                            }))
+                    }))
+                    .into_any_element()
+            };
         let user_themes = cx.global::<settings::UserThemes>();
         let (selected_builtin, selected_custom) =
             match ThemeChoice::from_setting(&current.theme, &user_themes.themes) {
@@ -3737,7 +3740,7 @@ impl HubView {
                 user_themes
                     .errors
                     .iter()
-                    .map(|error| format!("Theme not loaded: {error}")),
+                    .map(|error| t!("settings-theme-not-loaded", error = error)),
             )
             .collect();
         let builtin = selected_builtin.unwrap_or_default();
@@ -3752,7 +3755,7 @@ impl HubView {
                     .map(|(preset, name)| {
                         let choice = BuiltinTheme { preset, ..builtin };
                         let selected = selected_builtin == Some(choice);
-                        (json!(choice.setting()), name, selected)
+                        (json!(choice.setting()), name.to_string(), selected)
                     })
                     .collect()
             },
@@ -3762,10 +3765,10 @@ impl HubView {
             "theme",
             ThemeMode::OPTIONS
                 .into_iter()
-                .map(|(mode, label)| {
+                .map(|mode| {
                     let choice = BuiltinTheme { mode, ..builtin };
                     let selected = selected_builtin == Some(choice);
-                    (json!(choice.setting()), label, selected)
+                    (json!(choice.setting()), mode.label(), selected)
                 })
                 .collect(),
             cx,
@@ -3776,17 +3779,17 @@ impl HubView {
             vec![
                 (
                     json!(settings::DEFAULT_CONTENT_WIDTH),
-                    "Standard",
+                    t!("settings-width-standard"),
                     current.content_max_width == Some(settings::DEFAULT_CONTENT_WIDTH),
                 ),
                 (
                     json!(WIDE_CONTENT_WIDTH),
-                    "Wide",
+                    t!("settings-width-wide"),
                     current.content_max_width == Some(WIDE_CONTENT_WIDTH),
                 ),
                 (
                     json!(settings::CONTENT_WIDTH_FULL),
-                    "Full",
+                    t!("settings-width-full"),
                     current.content_max_width.is_none(),
                 ),
             ],
@@ -3842,7 +3845,7 @@ impl HubView {
             .gap(px(6.))
             .children(custom_chips)
             .child(
-                Button::new("new-theme", "New theme")
+                Button::new("new-theme", t!("settings-new-theme"))
                     .icon(IconName::Plus)
                     .on_click(
                         cx.listener(|this, _, _, cx| match settings::create_theme_file() {
@@ -3852,7 +3855,7 @@ impl HubView {
                             }
                             Err(error) => {
                                 this.notice = Some((
-                                    format!("Could not create a theme: {error}"),
+                                    t!("settings-could-not-create-a-theme", error = error),
                                     Color::Warning,
                                 ));
                                 cx.notify();
@@ -3862,7 +3865,7 @@ impl HubView {
             )
             .child(
                 IconButton::new("open-themes-folder", IconName::FolderOpen)
-                    .tooltip(Tooltip::text("Open the themes folder"))
+                    .tooltip(Tooltip::text(t!("settings-open-the-themes-folder")))
                     .on_click(move |_, _, _| {
                         std::fs::create_dir_all(&themes_directory).ok();
                         platform::reveal_in_file_manager(&themes_directory);
@@ -3905,7 +3908,7 @@ impl HubView {
                         ElementId::Name(format!("{key}-down").into()),
                         IconName::Dash,
                     )
-                    .tooltip(Tooltip::text("Smaller"))
+                    .tooltip(Tooltip::text(t!("settings-smaller")))
                     .on_click(step(-1.)),
                 )
                 .child(
@@ -3917,7 +3920,7 @@ impl HubView {
                 )
                 .child(
                     IconButton::new(ElementId::Name(format!("{key}-up").into()), IconName::Plus)
-                        .tooltip(Tooltip::text("Larger"))
+                        .tooltip(Tooltip::text(t!("settings-larger")))
                         .on_click(step(1.)),
                 )
                 .into_any_element()
@@ -3968,18 +3971,16 @@ impl HubView {
                             .text_size(px(20.))
                             .line_height(px(28.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Settings"),
+                            .child(t!("settings-title")),
                     )
                     .child(
-                        Label::new(format!(
-                            "Saved in {path_label}. The file is the source of truth: edit it by hand or let an agent change it, and the app applies it on save."
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                        Label::new(t!("settings-about", file = path_label))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
                     ),
             )
             .child(
-                Button::new("open-settings-file", "Open settings.json")
+                Button::new("open-settings-file", t!("settings-open-settings-json"))
                     .icon(IconName::File)
                     .style(ButtonStyle::Filled)
                     .on_click({
@@ -3996,12 +3997,14 @@ impl HubView {
                 .py(px(8.))
                 .rounded(px(6.))
                 .bg(colors.error_background)
-                .child(Icon::new(IconName::Warning).size(IconSize::XSmall).color(Color::Error))
                 .child(
-                    Label::new(format!(
-                        "settings.json could not be read, the previous settings stay in effect: {error}"
-                    ))
-                    .size(LabelSize::Small),
+                    Icon::new(IconName::Warning)
+                        .size(IconSize::XSmall)
+                        .color(Color::Error),
+                )
+                .child(
+                    Label::new(t!("settings-file-unreadable", error = error))
+                        .size(LabelSize::Small),
                 )
         });
 
@@ -4037,58 +4040,53 @@ impl HubView {
                     .py(px(28.))
                     .child(header)
                     .children(error_banner)
-                    .child(group("Model providers".into()))
+                    .child(group(t!("settings-model-providers").into()))
                     .children(self.render_providers(cx))
-                    .child(group("Appearance".into()))
+                    .child(group(t!("settings-appearance").into()))
                     .child(row(
-                        "Theme palette".into(),
-                        "Built-in colors for the interface and code.".into(),
+                        t!("settings-theme-palette").into(),
+                        t!("settings-theme-palette-about").into(),
                         palette_control,
                     ))
                     .child(row(
-                        "Theme mode".into(),
-                        "System follows your device’s light or dark appearance.".into(),
+                        t!("settings-theme-mode").into(),
+                        t!("settings-theme-mode-about").into(),
                         mode_control,
                     ))
                     .child(row(
-                        "Your themes".into(),
-                        format!(
-                            "JSON files in {themes_label}. Six colors are enough; Zed themes work too. Edits apply on save."
-                        )
-                        .into(),
+                        t!("settings-your-themes").into(),
+                        t!("settings-your-themes-about", folder = themes_label).into(),
                         custom_control,
                     ))
                     .children(theme_banner)
                     .child(row(
-                        "Chat width".into(),
+                        t!("settings-chat-width").into(),
                         match current.content_max_width {
-                            Some(width) => format!(
-                                "Messages and the message field are at most {width} px wide. Another width can be set in settings.json."
-                            ),
-                            None => "Messages and the message field use the whole width of the window.".to_string(),
+                            Some(width) => t!("settings-chat-width-about", width = width),
+                            None => t!("settings-chat-width-full-about"),
                         }
                         .into(),
                         width_control,
                     ))
-                    .child(group("Fonts".into()))
+                    .child(group(t!("settings-fonts").into()))
                     .child(row(
-                        "Interface font".into(),
-                        "Font family of the whole interface. \".SystemUIFont\" is the system font.".into(),
+                        t!("settings-interface-font").into(),
+                        t!("settings-interface-font-about").into(),
                         field("ui_font_family", &page.ui_font, cx),
                     ))
                     .child(row(
-                        "Message size".into(),
-                        "Text size of your messages and the agent's answers.".into(),
+                        t!("settings-message-size").into(),
+                        t!("settings-message-size-about").into(),
                         stepper("agent_font_size", current.agent_font_size, cx),
                     ))
                     .child(row(
-                        "Code font".into(),
-                        "Font family of code blocks, tool output and inline code.".into(),
+                        t!("settings-code-font").into(),
+                        t!("settings-code-font-about").into(),
                         field("buffer_font_family", &page.code_font, cx),
                     ))
                     .child(row(
-                        "Code size".into(),
-                        "Text size of code blocks and tool output.".into(),
+                        t!("settings-code-size").into(),
+                        t!("settings-code-size-about").into(),
                         stepper("buffer_font_size", current.buffer_font_size, cx),
                     ))
                     .children(plugin_rows),
