@@ -26,7 +26,10 @@ const ENGLISH: &str = "en";
 const NAME_ID: &str = "language-name";
 
 /// The languages that ship with the app, English first.
-const BUILT_IN: &[(&str, &str)] = &[("en", include_str!("../assets/languages/en.ftl"))];
+const BUILT_IN: &[(&str, &str)] = &[
+    ("en", include_str!("../assets/languages/en.ftl")),
+    ("ru", include_str!("../assets/languages/ru.ftl")),
+];
 
 type Bundle = FluentBundle<FluentResource>;
 
@@ -588,6 +591,96 @@ mod tests {
         assert_eq!(pick(&["pt-AO"]), "pt-BR");
         assert_eq!(pick(&["ja-JP"]), "en");
         assert_eq!(pick(&[]), "en");
+    }
+
+    /// `id` to its text and the `{ $names }` in it, as written in a catalog.
+    fn messages(source: &str) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        for line in source.lines() {
+            let id = line.split_once(" =").map(|(id, _)| id).filter(|id| {
+                !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
+            match id {
+                Some(id) => found.push((id.to_string(), line.to_string())),
+                None if line.starts_with([' ', '}']) => {
+                    if let Some((_, text)) = found.last_mut() {
+                        text.push('\n');
+                        text.push_str(line);
+                    }
+                }
+                None => {}
+            }
+        }
+        found
+    }
+
+    fn names(text: &str) -> Vec<String> {
+        let mut names: Vec<String> = text
+            .split('$')
+            .skip(1)
+            .map(|rest| {
+                rest.chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// A shipped language has every text of English, no text of its own,
+    /// and no `{ $name }` the app does not fill in.
+    #[test]
+    fn shipped_languages_follow_english() {
+        let english = messages(BUILT_IN[0].1);
+        for (code, source) in &BUILT_IN[1..] {
+            let translated = messages(source);
+            let missing: Vec<&String> = english
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|id| !translated.iter().any(|(known, _)| known == *id))
+                .collect();
+            assert_eq!(missing, Vec::<&String>::new(), "missing in {code}.ftl");
+            for (id, text) in &translated {
+                let Some((_, original)) = english.iter().find(|(known, _)| known == id) else {
+                    panic!("{code}.ftl has {id}, which English does not");
+                };
+                let known = names(original);
+                let unknown: Vec<String> = names(text)
+                    .into_iter()
+                    .filter(|name| !known.contains(name))
+                    .collect();
+                assert_eq!(unknown, Vec::<String>::new(), "{id} in {code}.ftl");
+            }
+        }
+    }
+
+    /// Every text of every shipped language comes out without an error
+    /// when its `{ $names }` are filled in.
+    #[test]
+    fn shipped_texts_format() {
+        for (code, source) in BUILT_IN {
+            let (bundle, _) = bundle(code, source.to_string());
+            // A text may show another one, so every name gets a value.
+            let all = names(source);
+            for (id, _) in messages(source) {
+                for number in [0usize, 1, 2, 5, 21] {
+                    let mut args = Args::new();
+                    for name in &all {
+                        args.set(name.clone(), Arg::value(&number));
+                    }
+                    let pattern = bundle
+                        .get_message(&id)
+                        .and_then(|message| message.value())
+                        .unwrap_or_else(|| panic!("{id} in {code}.ftl has no text"));
+                    let mut errors = Vec::new();
+                    let shown = bundle.format_pattern(pattern, Some(&args), &mut errors);
+                    assert!(errors.is_empty(), "{id} in {code}.ftl: {errors:?}");
+                    assert!(!shown.trim().is_empty(), "{id} in {code}.ftl is empty");
+                }
+            }
+        }
     }
 
     /// Every `t!("id")` in the source has its text in the English catalog.
