@@ -832,7 +832,7 @@ impl HubView {
         let request = crate::open_url::parse(url);
         let Some(workspace) = request
             .as_ref()
-            .and_then(|request| PathBuf::from(&request.workspace).canonicalize().ok())
+            .and_then(|request| platform::canonical(Path::new(&request.workspace)).ok())
             .filter(|path| path.is_dir())
         else {
             self.notice = Some((
@@ -860,7 +860,7 @@ impl HubView {
     }
 
     fn add_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = path.canonicalize().unwrap_or(path);
+        let path = platform::canonical(&path).unwrap_or(path);
         if let Some(entry) = self.entry_mut(&path) {
             entry.expanded = true;
         } else {
@@ -1546,8 +1546,7 @@ impl HubView {
         }
         let Some(workspace) = params["workspace"]
             .as_str()
-            .map(PathBuf::from)
-            .and_then(|path| path.canonicalize().ok())
+            .and_then(|path| platform::canonical(Path::new(path)).ok())
             .filter(|path| path.is_dir())
         else {
             reply.finish(
@@ -5296,7 +5295,9 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
         .into_iter()
         .flatten()
         .filter_map(|workspace| {
-            let path = PathBuf::from(workspace["path"].as_str()?);
+            // Versions up to 0.2.21 saved Windows paths as `\\?\C:\…`, which
+            // never matched the folder pi keeps the project's sessions in.
+            let path = platform::without_verbatim_prefix(Path::new(workspace["path"].as_str()?));
             Some((path, workspace["expanded"].as_bool().unwrap_or(true)))
         })
         .collect()

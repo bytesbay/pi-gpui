@@ -734,16 +734,9 @@ fn run(command: &mut Command) -> Result<(), String> {
 /// binary a distro package put in `/usr/bin` is not one: its package manager
 /// updates it.
 fn running_bundle() -> Option<PathBuf> {
-    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
-    // PowerShell and `Move-Item` are happier without the verbatim prefix.
-    #[cfg(target_os = "windows")]
-    let executable = {
-        let text = executable.to_string_lossy();
-        match text.strip_prefix(r"\\?\") {
-            Some(rest) => PathBuf::from(rest),
-            None => executable,
-        }
-    };
+    // Without Windows' verbatim prefix, which PowerShell's `Move-Item` and
+    // `cmd.exe` do not take.
+    let executable = crate::platform::canonical(&std::env::current_exe().ok()?).ok()?;
     if !cfg!(target_os = "macos") {
         let bin = executable.parent()?;
         let prefix = bin.parent()?;

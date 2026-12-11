@@ -358,7 +358,7 @@ fn xdg_directory(variable: &str, fallback: &str) -> Option<PathBuf> {
 
 pub(crate) fn same_directory(cwd: &str, workspace: &Path) -> bool {
     let cwd = Path::new(cwd);
-    cwd == workspace || cwd.canonicalize().is_ok_and(|cwd| cwd == workspace)
+    cwd == workspace || crate::platform::canonical(cwd).is_ok_and(|cwd| cwd == workspace)
 }
 
 pub(crate) fn trim_line(line: &[u8]) -> &[u8] {
@@ -420,13 +420,18 @@ mod tests {
             encode_workspace(Path::new("/Users/me/projects/pi-gpui")),
             "--Users-me-projects-pi-gpui--"
         );
+        // Windows, with the path as `platform::canonical` gives it.
+        assert_eq!(
+            encode_workspace(Path::new(r"C:\Users\JC")),
+            "--C--Users-JC--"
+        );
     }
 
     #[test]
     fn title_prefers_latest_session_name() {
         let directory = std::env::temp_dir().join(format!("pi-gpui-test-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("temp dir");
-        let workspace = directory.canonicalize().expect("canonical");
+        let workspace = crate::platform::canonical(&directory).expect("canonical");
         let session = workspace.join("session.jsonl");
         let mut file = File::create(&session).expect("session file");
         // serde_json escapes the backslashes Windows paths contain.
