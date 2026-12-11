@@ -16,6 +16,7 @@ You need pi 1.4 or newer and either a Mac with Xcode, Linux with the build libra
 - Read [docs/APP_PRINCIPLES.md](docs/APP_PRINCIPLES.md) and [docs/GPUI_STYLE_GUIDE.md](docs/GPUI_STYLE_GUIDE.md). They explain how the app talks to pi and how views are built.
 - For a bigger change, open an issue first so we agree on the approach.
 - Plugins don't need changes in the app. See [docs/PLUGINS.md](docs/PLUGINS.md) and the [examples](examples/plugins).
+- A text the user sees goes through `t!` and into the language files, and a translation is a text file anyone can fix. See [docs/LANGUAGES.md](docs/LANGUAGES.md).
 
 ## Pull requests
 
