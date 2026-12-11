@@ -16,7 +16,6 @@
 use super::*;
 
 pub(super) const DIALOG_CONTEXT: &str = "ChatDialog";
-const ANSWER_PLACEHOLDER: &str = "Type your answer. Enter sends it, Esc cancels.";
 /// ask_user_question marks its free-text choice with this prefix.
 const FREE_TEXT_PREFIX: &str = "✎";
 
@@ -57,7 +56,7 @@ impl DialogKind {
     fn choices(&self) -> Vec<String> {
         match self {
             DialogKind::Select(options) => options.clone(),
-            DialogKind::Confirm(_) => vec!["Yes".to_string(), "No".to_string()],
+            DialogKind::Confirm(_) => vec![t!("dialog-yes"), "No".to_string()],
             DialogKind::Input | DialogKind::Editor => Vec::new(),
         }
     }
@@ -124,7 +123,7 @@ impl ChatView {
         };
         if kind.uses_composer() {
             self.composer.update(cx, |composer, cx| {
-                composer.set_placeholder(ANSWER_PLACEHOLDER, cx)
+                composer.set_placeholder(t!("dialog-answer-placeholder"), cx)
             });
         }
         // pi answers by itself when the timeout passes; close the card then.
@@ -287,7 +286,11 @@ impl ChatView {
                     ),
                     (None, None) => return Err("give confirmed: true or false".into()),
                 };
-                let label = if confirmed { "Yes" } else { "No" };
+                let label = if confirmed {
+                    t!("dialog-yes")
+                } else {
+                    t!("dialog-no")
+                };
                 self.answer_dialog(
                     json!({ "confirmed": confirmed }),
                     DialogState::Answered(label.to_string()),
@@ -472,8 +475,8 @@ impl ChatView {
         };
         let key = event.keystroke.key.as_str();
         let index = match key {
-            "y" if choices.len() == 2 && choices[0] == "Yes" => Some(0),
-            "n" if choices.len() == 2 && choices[1] == "No" => Some(1),
+            "y" if choices.len() == 2 && choices[0] == t!("dialog-yes") => Some(0),
+            "n" if choices.len() == 2 && choices[1] == t!("dialog-no") => Some(1),
             _ => key
                 .parse::<usize>()
                 .ok()
@@ -593,7 +596,7 @@ impl ChatView {
                         .color(Color::Accent),
                 )
                 .child(
-                    Label::new("Answer in the message field below")
+                    Label::new(t!("dialog-answer-below"))
                         .size(LabelSize::Small)
                         .color(Color::Accent),
                 )
@@ -612,7 +615,7 @@ impl ChatView {
                     SelectableText::new(
                         key("dialog-answer"),
                         SharedString::from(if answer.is_empty() {
-                            "(empty answer)".to_string()
+                            t!("dialog-empty-answer")
                         } else {
                             answer.clone()
                         }),
@@ -623,9 +626,9 @@ impl ChatView {
                 .into_any_element(),
             DialogState::Cancelled | DialogState::Closed => {
                 Label::new(if row.state == DialogState::Cancelled {
-                    "Cancelled"
+                    t!("dialog-cancelled")
                 } else {
-                    "No longer waiting for an answer"
+                    t!("dialog-closed")
                 })
                 .size(LabelSize::Small)
                 .color(Color::Placeholder)
@@ -634,7 +637,7 @@ impl ChatView {
         };
 
         let hints = pending.then(|| {
-            let hint = |keys: &'static str, text: &'static str| {
+            let hint = |keys: &'static str, text: String| {
                 h_flex().gap(px(4.)).child(KeyHint::new(keys)).child(
                     Label::new(text)
                         .size(LabelSize::XSmall)
@@ -644,16 +647,16 @@ impl ChatView {
             h_flex()
                 .gap(px(12.))
                 .when(!row.kind.uses_composer(), |this| {
-                    this.child(hint("↑↓", "choose"))
-                        .child(hint("Enter", "answer"))
+                    this.child(hint("↑↓", t!("dialog-key-choose")))
+                        .child(hint("Enter", t!("dialog-key-answer")))
                 })
                 .when(row.kind.uses_composer(), |this| {
-                    this.child(hint("Enter", "send"))
+                    this.child(hint("Enter", t!("dialog-key-send")))
                 })
-                .child(hint("Esc", "cancel"))
+                .child(hint("Esc", t!("dialog-key-cancel")))
                 .when(matches!(row.kind, DialogKind::Select(_)), |this| {
                     this.child(
-                        Label::new("or type the number or your own answer below")
+                        Label::new(t!("dialog-or-type"))
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder),
                     )
@@ -681,10 +684,14 @@ impl ChatView {
                             .color(if pending { Color::Accent } else { Color::Muted }),
                     )
                     .child(
-                        Label::new(if pending { "pi is asking" } else { "pi asked" })
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .weight(FontWeight::MEDIUM),
+                        Label::new(if pending {
+                            t!("dialog-pi-is-asking")
+                        } else {
+                            t!("dialog-pi-asked")
+                        })
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .weight(FontWeight::MEDIUM),
                     ),
             )
             .children(title)

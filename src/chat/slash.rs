@@ -52,7 +52,7 @@ pub(super) struct SlashCommand {
 /// The app's commands. Names follow pi's terminal UI.
 pub(super) fn builtin() -> Vec<SlashCommand> {
     let command = |name: &'static str,
-                   description: &'static str,
+                   description: String,
                    arguments: Option<&'static str>,
                    keys: Option<&'static str>| SlashCommand {
         name: name.into(),
@@ -63,38 +63,18 @@ pub(super) fn builtin() -> Vec<SlashCommand> {
         path: None,
     };
     vec![
-        command(
-            "compact",
-            "Summarize earlier history to free up context",
-            Some("[instructions]"),
-            None,
-        ),
-        command(
-            "tree",
-            "Browse the session tree and move to another point",
-            None,
-            Some("⌘⇧T"),
-        ),
-        command(
-            "fork",
-            "Fork a new session from one of your messages (opens the tree)",
-            None,
-            None,
-        ),
-        command("clone", "Copy this session into a new one", None, None),
-        command("model", "Switch the model", None, Some("⌘⇧M")),
-        command(
-            "login",
-            "Log pi in to a model provider",
-            Some("[provider]"),
-            None,
-        ),
-        command("logout", "Log pi out of a model provider", None, None),
-        command("new", "Start a new session", None, Some("⌘N")),
-        command("name", "Rename this session", Some("<name>"), None),
-        command("session", "Show session info, usage and cost", None, None),
-        command("copy", "Copy the last answer", None, None),
-        command("export", "Export the session to HTML", None, None),
+        command("compact", t!("slash-compact"), Some("[instructions]"), None),
+        command("tree", t!("slash-tree"), None, Some("⌘⇧T")),
+        command("fork", t!("slash-fork"), None, None),
+        command("clone", t!("slash-clone"), None, None),
+        command("model", t!("slash-model"), None, Some("⌘⇧M")),
+        command("login", t!("slash-login"), Some("[provider]"), None),
+        command("logout", t!("slash-logout"), None, None),
+        command("new", t!("slash-new"), None, Some("⌘N")),
+        command("name", t!("slash-name"), Some("<name>"), None),
+        command("session", t!("slash-session"), None, None),
+        command("copy", t!("slash-copy"), None, None),
+        command("export", t!("slash-export"), None, None),
     ]
 }
 
