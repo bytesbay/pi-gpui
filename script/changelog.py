@@ -50,7 +50,9 @@ def releases():
 # Subjects are lowercase (AGENTS.md); names get their case back here.
 NAMES = {"zed": "Zed", "zed's": "Zed's", "macos": "macOS", "linux": "Linux", "gpui": "GPUI",
          "doom": "DOOM", "rust": "Rust", "x11": "X11", "wayland": "Wayland", "finder": "Finder",
-         "github": "GitHub", "safari": "Safari", "json": "JSON", "jetbrains": "JetBrains"}
+         "github": "GitHub", "safari": "Safari", "json": "JSON", "jetbrains": "JetBrains",
+         "english": "English", "polish": "Polish", "russian": "Russian",
+         "ukrainian": "Ukrainian", "chinese": "Chinese"}
 
 
 def line(text):
