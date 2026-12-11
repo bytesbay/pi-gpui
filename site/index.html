@@ -124,7 +124,7 @@
       "name": "Which systems does it run on?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Macs on macOS 13 or newer, with Apple silicon or Intel (the Intel build is new and has not been tried on a real Intel Mac yet), and Linux on x86_64 and arm64 (beta; X11 and Wayland, glibc 2.35 or newer, a Vulkan driver). Windows 10 or newer on x86_64 is in beta too: the build is new, not code-signed yet, and has only been started, not used day to day. The app updates itself from GitHub releases."
+        "text": "Macs on macOS 13 or newer, with Apple silicon or Intel (the Intel build is in beta: so far it has run on one Intel machine, a Hackintosh), and Linux on x86_64 and arm64 (beta; X11 and Wayland, glibc 2.35 or newer, a Vulkan driver). Windows 10 or newer on x86_64 is in beta too: the build is new, not code-signed yet, and has only been started, not used day to day. The app updates itself from GitHub releases."
       }
     },
     {
@@ -384,7 +384,7 @@ models · tools · extensions · your files</pre>
     </details>
     <details>
       <summary>Which systems does it run on?</summary>
-      <p>macOS 13 or newer, on Apple silicon and on Intel. Mac releases are signed with a Developer ID certificate and notarized by Apple. The <a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">Intel build</a> is new: it passes its tests on an Intel machine, but nobody has run the app on a real Intel Mac yet, so <a href="https://github.com/bytesbay/pi-gpui/issues/4" rel="noopener">tell us</a> how it goes.</p>
+      <p>macOS 13 or newer, on Apple silicon and on Intel. Mac releases are signed with a Developer ID certificate and notarized by Apple. The <a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">Intel build</a> is in beta: so far it has run on one Intel machine, a Hackintosh on macOS Tahoe, where the app opens and a session starts. If you use it on an Intel Mac, <a href="https://github.com/bytesbay/pi-gpui/issues/4" rel="noopener">tell us</a> how it goes.</p>
       <p>Linux on x86_64 and arm64, on X11 and Wayland. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver. The Linux app is in beta: so far it was tested on Ubuntu 24.04 in a VM, so <a href="https://github.com/bytesbay/pi-gpui/issues/5" rel="noopener">tell us</a> how it runs on your setup. Shortcuts use Ctrl where the Mac app uses ⌘.</p>
       <p>Windows 10 or newer on x86_64, also in beta. <a data-download-windows href="https://github.com/bytesbay/pi-gpui/releases/latest">Download the zip</a>, unpack it and run <code>pi-gpui.app\bin\pi-gpui.exe</code>. The build is new and not code-signed yet, so SmartScreen warns the first time. So far the app has only been started on Windows, not used day to day, so <a href="https://github.com/bytesbay/pi-gpui/issues/new/choose" rel="noopener">tell us</a> what breaks.</p>
       <p>On all three, new versions arrive through GitHub releases, and the app offers "Restart to update" when one is ready.</p>
