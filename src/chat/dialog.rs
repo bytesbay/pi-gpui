@@ -192,7 +192,7 @@ impl ChatView {
         if let Some(Row::Dialog(row)) = self.rows.get_mut(dialog.row) {
             if row.kind.uses_composer() {
                 self.composer.update(cx, |composer, cx| {
-                    composer.set_placeholder(COMPOSER_PLACEHOLDER, cx)
+                    composer.set_placeholder(composer_placeholder(), cx)
                 });
             }
             row.state = state;

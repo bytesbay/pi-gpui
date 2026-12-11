@@ -178,7 +178,9 @@ impl ChatView {
             ToolStatus::Failed => "failed".to_string(),
         }];
         match (running, log.started, log.duration_ms) {
-            (true, Some(started), _) => facts.push(format!("{} s", started.elapsed().as_secs())),
+            (true, Some(started), _) => {
+                facts.push(t!("duration-s", seconds = started.elapsed().as_secs()))
+            }
             (false, _, Some(ms)) => facts.push(format_duration(ms)),
             _ => {}
         }

@@ -77,7 +77,10 @@ const KEY_CONTEXT: &str = "Chat";
 const MODEL_PICKER_CONTEXT: &str = "ModelPicker";
 const TREE_CONTEXT: &str = "SessionTree";
 const SLASH_CONTEXT: &str = "SlashMenu";
-const COMPOSER_PLACEHOLDER: &str = "Message pi…";
+/// What the message field says while it is empty.
+fn composer_placeholder() -> String {
+    t!("chat-message-placeholder")
+}
 /// Ignore the chip click that arrives right after a click outside closed the picker.
 const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// Upper bound of pi records applied per UI update, so a burst cannot hold
@@ -412,19 +415,20 @@ impl Speed {
     /// `48 tok/s`, or `7.4 tok/s` for a slow one.
     fn label(&self) -> String {
         let rate = self.tokens as f32 / self.seconds;
-        if rate < 10. {
-            format!("{rate:.1} tok/s")
+        let rate = if rate < 10. {
+            format!("{rate:.1}")
         } else {
-            format!("{rate:.0} tok/s")
-        }
+            format!("{rate:.0}")
+        };
+        t!("chat-speed-rate", rate = rate)
     }
 
     /// `1.2k tokens in 25.7 s`.
     fn detail(&self) -> String {
-        format!(
-            "{} tokens in {:.1} s",
-            format_tokens(self.tokens),
-            self.seconds
+        t!(
+            "chat-speed-detail",
+            tokens = format_tokens(self.tokens),
+            seconds = format!("{:.1}", self.seconds)
         )
     }
 }
@@ -571,7 +575,7 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(COMPOSER_PLACEHOLDER, cx).with_attachments());
+        let composer = cx.new(|cx| TextInput::new(composer_placeholder(), cx).with_attachments());
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
@@ -793,7 +797,11 @@ impl ChatView {
         let colors = cx.theme().colors.clone();
         let projects = cx.try_global::<KnownProjects>();
         let items = links.iter().enumerate().map(|(position, link)| {
-            let state = self.link_states.get(&link.file).cloned().unwrap_or(LinkState::Checking);
+            let state = self
+                .link_states
+                .get(&link.file)
+                .cloned()
+                .unwrap_or(LinkState::Checking);
             let shown = sessions::display_path(&link.file);
             // (label, sidebar project, short reason, tooltip)
             let (title, target, reason, tooltip_text) = match state {
@@ -801,7 +809,7 @@ impl ChatView {
                     link.label.clone().unwrap_or(shown.clone()),
                     None,
                     None,
-                    format!("Checking {shown}"),
+                    t!("chat-link-checking", session = shown),
                 ),
                 LinkState::Unavailable { short, long } => (
                     link.label.clone().unwrap_or(shown.clone()),
@@ -818,7 +826,12 @@ impl ChatView {
                         }
                     });
                     match projects.and_then(|projects| projects.find(&workspace)) {
-                        Some(project) => (label, Some(project.clone()), None, format!("Open {shown}")),
+                        Some(project) => (
+                            label,
+                            Some(project.clone()),
+                            None,
+                            t!("chat-link-open", session = shown),
+                        ),
                         None => {
                             let name = workspace
                                 .file_name()
@@ -827,10 +840,10 @@ impl ChatView {
                             (
                                 label,
                                 None,
-                                Some(format!("project {name} isn't in the sidebar")),
-                                format!(
-                                    "This session belongs to {}. Add that project to the sidebar to open it here.",
-                                    sessions::display_path(&workspace)
+                                Some(t!("chat-link-project-missing", project = name)),
+                                t!(
+                                    "chat-link-add-project",
+                                    folder = sessions::display_path(&workspace)
                                 ),
                             )
                         }
@@ -840,7 +853,7 @@ impl ChatView {
             let is_current = self.session_file.as_deref() == Some(link.file.as_path());
             let openable = target.is_some() && !is_current;
             let tooltip_text = if is_current {
-                "This is the session you're in".to_string()
+                t!("chat-link-current")
             } else {
                 tooltip_text
             };
@@ -850,7 +863,9 @@ impl ChatView {
                 .min_w(px(0.))
                 .child(
                     h_flex()
-                        .id(ElementId::Name(format!("session-link:{index}:{position}").into()))
+                        .id(ElementId::Name(
+                            format!("session-link:{index}:{position}").into(),
+                        ))
                         .flex_none()
                         .max_w(px(360.))
                         .gap(px(5.))
@@ -874,15 +889,21 @@ impl ChatView {
                         })
                         .when(!openable, |this| this.opacity(0.6))
                         .tooltip(Tooltip::text(tooltip_text))
-                        .child(
-                            Icon::new(IconName::Message)
-                                .size(IconSize::XSmall)
-                                .color(if openable { Color::Accent } else { Color::Muted }),
-                        )
+                        .child(Icon::new(IconName::Message).size(IconSize::XSmall).color(
+                            if openable {
+                                Color::Accent
+                            } else {
+                                Color::Muted
+                            },
+                        ))
                         .child(
                             Label::new(title)
                                 .size(LabelSize::XSmall)
-                                .color(if openable { Color::Default } else { Color::Muted })
+                                .color(if openable {
+                                    Color::Default
+                                } else {
+                                    Color::Muted
+                                })
                                 .truncate(),
                         ),
                 )
@@ -953,7 +974,7 @@ impl ChatView {
                 )),
                 _ => None,
             })
-            .unwrap_or_else(|| "New session".to_string())
+            .unwrap_or_else(|| t!("chat-new-session"))
     }
 
     /// Starts a fresh pi for the same session, so it picks up updated pi,
@@ -1032,9 +1053,10 @@ impl ChatView {
                 }
             }
             Err(error) => {
-                let message = format!(
-                    "Could not start {}: {error}",
-                    self.installation.executable.display()
+                let message = t!(
+                    "chat-could-not-start",
+                    program = self.installation.executable.display(),
+                    error = error
                 );
                 eprintln!("pi-gpui: {message}");
                 self.connection = Connection::Failed(message);
@@ -1047,7 +1069,7 @@ impl ChatView {
     /// Sends a command with a fresh request id and returns the id.
     fn send(&mut self, mut command: Value) -> Result<String, String> {
         let Connection::Ready(process) = &self.connection else {
-            return Err("pi is not connected".to_string());
+            return Err(t!("chat-pi-is-not-connected"));
         };
         self.next_request_id += 1;
         let id = format!("ui-{}", self.next_request_id);
@@ -1156,7 +1178,10 @@ impl ChatView {
                 }
                 JsonlMessage::Malformed(line) => self.push_notice(
                     Tone::Warning,
-                    format!("Unrecognized line from pi: {}", truncate_chars(&line, 300)),
+                    t!(
+                        "chat-unrecognized-line-from-pi",
+                        line = truncate_chars(&line, 300)
+                    ),
                 ),
                 JsonlMessage::Exited {
                     status,
@@ -1211,7 +1236,7 @@ impl ChatView {
                 self.finish_streaming(changed);
                 self.request_stats();
                 if record["aborted"].as_bool() == Some(true) {
-                    self.push_notice(Tone::Warning, "Run stopped.".into());
+                    self.push_notice(Tone::Warning, t!("chat-run-stopped").into());
                 }
             }
             "message_start" if record["message"]["role"] == "assistant" => {
@@ -1344,19 +1369,18 @@ impl ChatView {
             }
             "auto_retry_start" => self.push_notice(
                 Tone::Warning,
-                format!(
-                    "Retry {}/{}: {}",
-                    record["attempt"],
-                    record["maxAttempts"],
-                    record["errorMessage"].as_str().unwrap_or("provider error")
+                t!(
+                    "chat-retry",
+                    attempt = record["attempt"],
+                    attempts = record["maxAttempts"],
+                    error = record["errorMessage"].as_str().unwrap_or("provider error")
                 ),
             ),
             "auto_retry_end" if record["success"].as_bool() == Some(false) => self.push_notice(
                 Tone::Error,
                 record["finalError"]
                     .as_str()
-                    .unwrap_or("Retries did not help")
-                    .to_string(),
+                    .map_or_else(|| t!("chat-retries-did-not-help"), str::to_string),
             ),
             "compaction_start" => {
                 self.compacting = true;
@@ -1382,8 +1406,7 @@ impl ChatView {
                     SummaryState::Failed(
                         record["errorMessage"]
                             .as_str()
-                            .unwrap_or("Compaction failed")
-                            .to_string(),
+                            .map_or_else(|| t!("chat-compaction-failed"), str::to_string),
                     )
                 };
                 if let Some(index) = self.finish_summary(state, &record["result"]) {
@@ -1392,10 +1415,10 @@ impl ChatView {
             }
             "extension_error" => self.push_notice(
                 Tone::Error,
-                format!(
-                    "Extension error in {}: {}",
-                    record["extensionPath"].as_str().unwrap_or("?"),
-                    record["error"].as_str().unwrap_or("?")
+                t!(
+                    "chat-extension-error",
+                    extension = record["extensionPath"].as_str().unwrap_or("?"),
+                    error = record["error"].as_str().unwrap_or("?")
                 ),
             ),
             "extension_ui_request" => self.apply_extension_request(record, changed, cx),
@@ -1433,8 +1456,7 @@ impl ChatView {
                 self.compacting = false;
                 let error = record["error"]
                     .as_str()
-                    .unwrap_or("unknown error")
-                    .to_string();
+                    .map_or_else(|| t!("chat-unknown-error"), str::to_string);
                 self.finish_summary(SummaryState::Failed(error), &Value::Null);
                 return;
             }
@@ -1522,11 +1544,8 @@ impl ChatView {
                     let previous_len = self.rows.len();
                     match tree::jump_target(data, jump.kind, jump.from_end, &jump.text) {
                         Some(line) => self.navigate_to(&line, false),
-                        None => self.push_notice(
-                            Tone::Error,
-                            "Could not go there: this message is not in pi's session tree."
-                                .to_string(),
-                        ),
+                        None => self
+                            .push_notice(Tone::Error, t!("chat-go-back-not-in-tree").to_string()),
                     }
                     self.sync_list(previous_len, Vec::new());
                 }
@@ -1555,42 +1574,47 @@ impl ChatView {
                     data["contextUsage"]["tokens"].as_u64(),
                     data["contextUsage"]["contextWindow"].as_u64(),
                 ) {
-                    (Some(tokens), Some(window)) => format!(
-                        "Context: {} of {} ({}%).",
-                        format_tokens(tokens),
-                        format_tokens(window),
-                        data["contextUsage"]["percent"]
+                    (Some(tokens), Some(window)) => t!(
+                        "chat-info-context",
+                        tokens = format_tokens(tokens),
+                        window = format_tokens(window),
+                        percent = data["contextUsage"]["percent"]
                             .as_f64()
                             .unwrap_or_default()
                             .round()
                     ),
-                    _ => "Context: unknown until the next answer.".to_string(),
+                    _ => t!("chat-info-context-unknown"),
                 };
                 self.push_notice(
                     Tone::Info,
-                    format!(
-                        "Session: {}\nMessages: {} from you, {} answers, {} tool calls.\nTokens: {} in, {} out, {} cache read.\nCost: ${:.2}.\n{context}",
-                        data["sessionFile"].as_str().unwrap_or("not saved yet"),
-                        data["userMessages"],
-                        data["assistantMessages"],
-                        data["toolCalls"],
-                        format_tokens(data["tokens"]["input"].as_u64().unwrap_or_default()),
-                        format_tokens(data["tokens"]["output"].as_u64().unwrap_or_default()),
-                        format_tokens(data["tokens"]["cacheRead"].as_u64().unwrap_or_default()),
-                        data["cost"].as_f64().unwrap_or_default(),
+                    t!(
+                        "chat-info",
+                        file = data["sessionFile"]
+                            .as_str()
+                            .map_or_else(|| t!("chat-info-not-saved"), str::to_string),
+                        from_you = data["userMessages"],
+                        answers = data["assistantMessages"],
+                        tool_calls = data["toolCalls"],
+                        input = format_tokens(data["tokens"]["input"].as_u64().unwrap_or_default()),
+                        output =
+                            format_tokens(data["tokens"]["output"].as_u64().unwrap_or_default()),
+                        cache_read =
+                            format_tokens(data["tokens"]["cacheRead"].as_u64().unwrap_or_default()),
+                        cost = format!("{:.2}", data["cost"].as_f64().unwrap_or_default()),
+                        context = context
                     ),
                 );
             }
             "get_last_assistant_text" => match data["text"].as_str() {
                 Some(text) if !text.is_empty() => {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
-                    self.push_notice(Tone::Info, "Copied the last answer.".to_string());
+                    self.push_notice(Tone::Info, t!("chat-copied-the-last-answer"));
                 }
-                _ => self.push_notice(Tone::Info, "There is no answer to copy yet.".to_string()),
+                _ => self.push_notice(Tone::Info, t!("chat-nothing-to-copy")),
             },
             "export_html" => {
                 if let Some(path) = data["path"].as_str() {
-                    self.push_notice(Tone::Info, format!("Exported to {path}"));
+                    self.push_notice(Tone::Info, t!("chat-exported-to", path = path));
                     cx.open_with_system(Path::new(path));
                 }
             }
@@ -1767,7 +1791,7 @@ impl ChatView {
                         self.push_notice(Tone::Error, error);
                     }
                 } else {
-                    self.push_notice(Tone::Info, "Wait until pi is idle, then clone.".to_string());
+                    self.push_notice(Tone::Info, t!("chat-wait-to-clone"));
                 }
             }
             "model" => self.toggle_model_picker(&ToggleModelPicker, window, cx),
@@ -1777,9 +1801,7 @@ impl ChatView {
             }),
             "logout" => cx.emit(ChatEvent::Login { provider: None }),
             "new" => cx.emit(ChatEvent::NewSession),
-            "name" if arguments.is_empty() => {
-                self.push_notice(Tone::Info, "Usage: /name <new session name>".to_string())
-            }
+            "name" if arguments.is_empty() => self.push_notice(Tone::Info, t!("chat-name-usage")),
             "name" => self.send_all([json!({ "type": "set_session_name", "name": arguments })]),
             "session" => {
                 self.stats_notice = true;
@@ -1817,10 +1839,7 @@ impl ChatView {
             return;
         }
         if self.is_running() || self.loading_history {
-            self.push_notice(
-                Tone::Info,
-                "Wait until pi finishes, then compact.".to_string(),
-            );
+            self.push_notice(Tone::Info, t!("chat-wait-to-compact"));
             return;
         }
         let mut command = json!({ "type": "compact" });
@@ -2088,15 +2107,9 @@ impl ChatView {
             return;
         }
         if !self.can_fork() {
-            self.push_notice(
-                Tone::Info,
-                "Wait until pi is idle, then move in the tree.".to_string(),
-            );
+            self.push_notice(Tone::Info, t!("chat-wait-to-move"));
         } else if pi::bridge_extension().is_none() {
-            self.push_notice(
-                Tone::Error,
-                "Moving in the tree needs the app's pi extension, which could not be written to the app data folder.".to_string(),
-            );
+            self.push_notice(Tone::Error, t!("chat-move-needs-extension"));
         } else {
             let mut message = format!("/{} {}", pi::NAVIGATE_COMMAND, line.id);
             if summarize {
@@ -2279,10 +2292,7 @@ impl ChatView {
             .or_else(|| messages.iter().rev().find(|(_, candidate)| same(candidate)))
             .map(|(entry, _)| entry.to_string());
         let Some(entry) = entry else {
-            self.push_notice(
-                Tone::Error,
-                "Could not fork: pi does not list this message as a fork point.".to_string(),
-            );
+            self.push_notice(Tone::Error, t!("chat-fork-not-a-point"));
             return;
         };
         self.forking = Some(Forking::Switching { edit });
@@ -2298,10 +2308,7 @@ impl ChatView {
             return;
         };
         if data["cancelled"].as_bool() == Some(true) {
-            self.push_notice(
-                Tone::Warning,
-                "An extension cancelled the fork.".to_string(),
-            );
+            self.push_notice(Tone::Warning, t!("chat-fork-cancelled"));
             return;
         }
         let text = sessions::typed_text(data["text"].as_str().unwrap_or_default());
@@ -2360,7 +2367,7 @@ impl ChatView {
         {
             return;
         }
-        let filter = cx.new(|cx| TextInput::single_line("Search models…", cx));
+        let filter = cx.new(|cx| TextInput::single_line(t!("chat-search-models"), cx));
         let filter_subscription = cx.observe(&filter, |this, _, cx| {
             if let Some(picker) = &mut this.model_picker {
                 picker.highlighted = 0;
@@ -2593,9 +2600,8 @@ impl ChatView {
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
         self.queued_dialog_answer = None;
         self.fail_plugin_calls(cx);
-        let status =
-            status.map_or_else(|| "unknown status".to_string(), |status| status.to_string());
-        let mut text = format!("pi exited ({status}).");
+        let status = status.map_or_else(|| t!("chat-unknown-status"), |status| status.to_string());
+        let mut text = t!("chat-pi-exited", status = status);
         let stderr_tail = stderr_tail.trim();
         if !stderr_tail.is_empty() {
             text.push('\n');
@@ -2617,22 +2623,22 @@ impl ChatView {
     /// What pi is doing right now, shown above the composer.
     fn activity(&self) -> Option<String> {
         if self.forking.is_some() {
-            return Some("Forking…".to_string());
+            return Some(t!("chat-status-forking"));
         }
         if self.navigating.is_some() || self.jumping.is_some() {
-            return Some("Moving in the session tree…".to_string());
+            return Some(t!("chat-status-moving"));
         }
         if self.compacting {
-            return Some("Compacting context…".to_string());
+            return Some(t!("chat-status-compacting"));
         }
         if self.loading_history {
-            return Some("Loading history…".to_string());
+            return Some(t!("chat-status-loading"));
         }
         if !self.running {
-            return self.pending_prompt.then(|| "Sending…".to_string());
+            return self.pending_prompt.then(|| t!("chat-status-sending"));
         }
         if self.dialog.is_some() {
-            return Some("Waiting for your answer…".to_string());
+            return Some(t!("chat-status-waiting"));
         }
         let running_tool = self.rows.iter().rev().take(64).find_map(|row| match row {
             Row::Tool {
@@ -2643,17 +2649,17 @@ impl ChatView {
             _ => None,
         });
         if let Some(name) = running_tool {
-            return Some(format!("Running {name}…"));
+            return Some(t!("chat-status-running", tool = name));
         }
         let streaming = self.active_assistant.and_then(|index| self.rows.get(index));
         Some(match streaming {
-            Some(Row::Assistant { text, .. }) if !text.is_empty() => "Writing…".to_string(),
+            Some(Row::Assistant { text, .. }) if !text.is_empty() => t!("chat-status-writing"),
             Some(Row::Assistant { thinking, .. })
                 if thinking.iter().any(|block| !block.is_empty()) =>
             {
-                "Thinking…".to_string()
+                t!("chat-status-thinking")
             }
-            _ => "Working…".to_string(),
+            _ => t!("chat-status-working"),
         })
     }
 
@@ -2661,7 +2667,7 @@ impl ChatView {
         match (&self.model, &self.thinking_level) {
             (Some(model), Some(level)) => format!("{} · {level}", model.name),
             (Some(model), None) => model.name.to_string(),
-            _ => "Model".to_string(),
+            _ => t!("chat-model"),
         }
     }
 
@@ -2706,7 +2712,7 @@ impl ChatView {
                         .child(Label::new(message).size(LabelSize::Small))
                         .child(
                             h_flex().child(
-                                Button::new("restart-pi", "Restart pi")
+                                Button::new("restart-pi", t!("chat-restart-pi"))
                                     .icon(IconName::Refresh)
                                     .style(ButtonStyle::Filled)
                                     .on_click(cx.listener(|this, _, _, cx| this.start_process(cx))),
@@ -2763,7 +2769,7 @@ impl ChatView {
                                     .color(Color::Accent),
                             )
                             .child(
-                                Label::new("Steering message")
+                                Label::new(t!("chat-steering-message"))
                                     .size(LabelSize::XSmall)
                                     .color(Color::Accent),
                             ),
@@ -2912,7 +2918,11 @@ impl ChatView {
                         IconButton::new(("tool-log", index), IconName::Terminal)
                             .size(ButtonSize::Compact)
                             .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(if running { "Live log" } else { "Full log" }))
+                            .tooltip(Tooltip::text(if running {
+                                t!("chat-live-log")
+                            } else {
+                                t!("chat-full-log")
+                            }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_log(index, window, cx)
                             }))
@@ -2975,7 +2985,7 @@ impl ChatView {
                                 this.child(disclosure_button(
                                     ("tool-disclosure", index),
                                     open,
-                                    "output",
+                                    Disclosed::Output,
                                     cx.listener(move |this, _, _, cx| this.toggle_tool(index, cx)),
                                 ))
                             }),
@@ -3018,24 +3028,26 @@ impl ChatView {
                 expanded,
             } => {
                 let headline = match (kind, state) {
-                    (SummaryKind::Branch, _) => "Summary of the branch you left".to_string(),
-                    (_, SummaryState::Running) => "Compacting context…".to_string(),
-                    (_, SummaryState::Done) => "Context compacted".to_string(),
-                    (_, SummaryState::Aborted) => "Compaction stopped".to_string(),
+                    (SummaryKind::Branch, _) => t!("chat-summary-branch"),
+                    (_, SummaryState::Running) => t!("chat-status-compacting"),
+                    (_, SummaryState::Done) => t!("chat-summary-compacted"),
+                    (_, SummaryState::Aborted) => t!("chat-summary-stopped"),
                     (_, SummaryState::Failed(error)) => {
                         let reason = error.strip_prefix("Compaction failed: ").unwrap_or(error);
-                        format!("Compaction failed: {reason}")
+                        t!("chat-summary-failed", reason = reason)
                     }
                 };
                 let detail = match (tokens_before, tokens_after) {
                     (Some(before), Some(after)) => {
-                        format!(
-                            "{} → {} tokens",
-                            format_tokens(*before),
-                            format_tokens(*after)
+                        t!(
+                            "chat-summary-tokens",
+                            before = format_tokens(*before),
+                            after = format_tokens(*after)
                         )
                     }
-                    (Some(before), None) => format!("from {} tokens", format_tokens(*before)),
+                    (Some(before), None) => {
+                        t!("chat-summary-from-tokens", before = format_tokens(*before))
+                    }
                     _ => String::new(),
                 };
                 let icon = match state {
@@ -3100,7 +3112,7 @@ impl ChatView {
                                         this.child(disclosure_button(
                                             ("summary-disclosure", index),
                                             open,
-                                            "summary",
+                                            Disclosed::Summary,
                                             cx.listener(move |this, _, _, cx| {
                                                 this.toggle_summary(index, cx)
                                             }),
@@ -3153,9 +3165,9 @@ impl ChatView {
             _ => None,
         };
         let fork_tooltip = if matches!(row, Row::User { .. }) {
-            "Fork from this message"
+            t!("chat-fork-from-this-message")
         } else {
-            "Fork after this turn"
+            t!("chat-fork-after-this-turn")
         };
         // Only where a fork is possible: both need pi idle.
         let jump = self.jump_kind(index).filter(|_| forkable);
@@ -3243,9 +3255,9 @@ impl ChatView {
                                             .icon_size(IconSize::XSmall)
                                             .tooltip(Tooltip::text(
                                                 if kind == tree::NodeKind::User {
-                                                    "Go back and edit this message"
+                                                    t!("chat-go-back-to-message")
                                                 } else {
-                                                    "Go back to this answer"
+                                                    t!("chat-go-back-to-this-answer")
                                                 },
                                             ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -3320,7 +3332,7 @@ impl ChatView {
                     this.child(disclosure_button(
                         ("thought-disclosure", position),
                         open,
-                        "thought",
+                        Disclosed::Thought,
                         cx.listener(move |this, _, _, cx| this.toggle_thought(row, position, cx)),
                     ))
                 })
@@ -3412,14 +3424,14 @@ impl ChatView {
                 .px(px(10.))
                 .py(px(10.))
                 .child(Spinner::new().size(IconSize::XSmall))
-                .child(LoadingLabel::new("Loading models…").size(LabelSize::Small))
+                .child(LoadingLabel::new(t!("chat-loading-models")).size(LabelSize::Small))
                 .into_any_element()
         } else if rows.is_empty() {
             div()
                 .px(px(10.))
                 .py(px(10.))
                 .child(
-                    Label::new("No models match")
+                    Label::new(t!("chat-no-models-match"))
                         .size(LabelSize::Small)
                         .color(Color::Placeholder),
                 )
@@ -3476,7 +3488,7 @@ impl ChatView {
                         .border_color(colors.border_variant)
                         .child(
                             div().mr(px(4.)).child(
-                                Label::new("Thinking")
+                                Label::new(t!("chat-thinking-level"))
                                     .size(LabelSize::XSmall)
                                     .color(Color::Muted),
                             ),
@@ -3516,7 +3528,7 @@ impl ChatView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_model_picker(&ToggleModelPicker, window, cx)
             }))
-            .tooltip(Tooltip::with_keys("Change model", "⌘⇧M"))
+            .tooltip(Tooltip::with_keys(t!("chat-change-model"), "⌘⇧M"))
             .when(self.switching_model, |this| {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
             })
@@ -3581,7 +3593,7 @@ impl ChatView {
                     h_flex()
                         .gap(px(4.))
                         .child(
-                            Label::new("to stop")
+                            Label::new(t!("chat-to-stop"))
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder),
                         )
@@ -3590,9 +3602,9 @@ impl ChatView {
             });
 
         let send_tooltip = if self.running {
-            "Steer the run"
+            t!("chat-steer-the-run")
         } else {
-            "Send"
+            t!("chat-send")
         };
         let plugin_buttons: Vec<AnyElement> = {
             let registry = self.plugins.read(cx);
@@ -3634,7 +3646,7 @@ impl ChatView {
                         .style(ButtonStyle::Tinted(TintColor::Error))
                         .size(ButtonSize::Medium)
                         .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::with_keys("Stop", "Esc"))
+                        .tooltip(Tooltip::with_keys(t!("chat-stop"), "Esc"))
                         .on_click(cx.listener(|this, _, _, cx| this.request_abort(cx))),
                 )
             })
@@ -3721,7 +3733,7 @@ impl ChatView {
                                                     .disabled(!self.can_compact())
                                                     .loading(self.compacting)
                                                     .tooltip(Tooltip::with_keys(
-                                                        "Compact context",
+                                                        t!("chat-compact-context"),
                                                         "⌘⇧C",
                                                     ))
                                                     .on_click(cx.listener(
@@ -3770,7 +3782,7 @@ impl Render for ChatView {
                     .items_center()
                     .gap(px(10.))
                     .child(Spinner::new().size(IconSize::Large).color(Color::Muted))
-                    .child(LoadingLabel::new("Loading session history…")),
+                    .child(LoadingLabel::new(t!("chat-loading-session-history"))),
                 Connection::Ready(_) => v_flex()
                     .items_center()
                     .gap(px(8.))
@@ -3779,9 +3791,9 @@ impl Render for ChatView {
                             .size(IconSize::Large)
                             .color(Color::Placeholder),
                     )
-                    .child(Label::new("Ready").color(Color::Muted))
+                    .child(Label::new(t!("chat-ready")).color(Color::Muted))
                     .child(
-                        Label::new("Describe a task below. Enter sends it to pi.")
+                        Label::new(t!("chat-empty-hint"))
                             .size(LabelSize::Small)
                             .color(Color::Placeholder),
                     ),
@@ -3919,22 +3931,32 @@ fn now_ms() -> i64 {
 /// days (with the year when it is not this one); `full` always gives the
 /// date with seconds.
 fn format_time(at: i64, full: bool) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let at = crate::platform::local_time(at);
     let today = crate::platform::local_time(now_ms());
     let time = format!("{:02}:{:02}", at.hour, at.minute);
-    let month = MONTHS[(at.month as usize).clamp(1, 12) - 1];
+    let (day, month, year) = (at.day, at.month.clamp(1, 12), at.year.to_string());
     if full {
-        return format!("{} {month} {}, {time}:{:02}", at.day, at.year, at.second);
+        let time = format!("{time}:{:02}", at.second);
+        return t!(
+            "time-full",
+            day = day,
+            month = month,
+            year = year,
+            time = time
+        );
     }
     if (at.year, at.month, at.day) == (today.year, today.month, today.day) {
         time
     } else if at.year == today.year {
-        format!("{} {month} {time}", at.day)
+        t!("time-this-year", day = day, month = month, time = time)
     } else {
-        format!("{} {month} {} {time}", at.day, at.year)
+        t!(
+            "time-other-year",
+            day = day,
+            month = month,
+            year = year,
+            time = time
+        )
     }
 }
 
@@ -4108,10 +4130,9 @@ fn stop_error(message: &Value) -> Option<String> {
         Some("error") => Some(
             message["errorMessage"]
                 .as_str()
-                .unwrap_or("Provider error")
-                .to_string(),
+                .map_or_else(|| t!("chat-provider-error"), str::to_string),
         ),
-        Some("aborted") => Some("Response interrupted.".to_string()),
+        Some("aborted") => Some(t!("chat-response-interrupted")),
         _ => None,
     }
 }
@@ -4205,10 +4226,18 @@ fn thumbnails(row: usize, images: &[Picture], colors: &crate::ui::ThemeColors) -
 }
 
 /// A small chevron button that opens or closes a detail section.
+/// What a disclosure button opens.
+#[derive(Clone, Copy)]
+enum Disclosed {
+    Output,
+    Summary,
+    Thought,
+}
+
 fn disclosure_button(
     id: impl Into<ElementId>,
     open: bool,
-    what: &str,
+    what: Disclosed,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> IconButton {
     IconButton::new(
@@ -4221,10 +4250,13 @@ fn disclosure_button(
     )
     .size(ButtonSize::Compact)
     .icon_size(IconSize::XSmall)
-    .tooltip(Tooltip::text(if open {
-        format!("Hide {what}")
-    } else {
-        format!("Show {what}")
+    .tooltip(Tooltip::text(match (what, open) {
+        (Disclosed::Output, true) => t!("chat-hide-output"),
+        (Disclosed::Output, false) => t!("chat-show-output"),
+        (Disclosed::Summary, true) => t!("chat-hide-summary"),
+        (Disclosed::Summary, false) => t!("chat-show-summary"),
+        (Disclosed::Thought, true) => t!("chat-hide-thought"),
+        (Disclosed::Thought, false) => t!("chat-show-thought"),
     }))
     .on_click(on_click)
 }
@@ -4335,9 +4367,10 @@ fn preview_lines(text: &str) -> String {
         TOOL_OUTPUT_PREVIEW_CHARS,
     );
     if lines.len() > TOOL_OUTPUT_PREVIEW_LINES {
-        preview.push_str(&format!(
-            "\n… {} more lines",
-            lines.len() - TOOL_OUTPUT_PREVIEW_LINES
+        preview.push('\n');
+        preview.push_str(&t!(
+            "chat-more-lines",
+            count = lines.len() - TOOL_OUTPUT_PREVIEW_LINES
         ));
     }
     preview
@@ -4355,7 +4388,7 @@ fn tail_lines(text: &str) -> String {
         None => tail,
     };
     if start > 0 {
-        format!("… {start} earlier lines\n{tail}")
+        format!("{}\n{tail}", t!("chat-earlier-lines", count = start))
     } else {
         tail
     }
@@ -4368,9 +4401,13 @@ fn is_shell(tool: &str) -> bool {
 /// "850 ms", "4.2 s", "3 m 05 s".
 fn format_duration(ms: u64) -> String {
     match ms {
-        0..1_000 => format!("{ms} ms"),
-        1_000..60_000 => format!("{:.1} s", ms as f64 / 1000.),
-        _ => format!("{} m {:02} s", ms / 60_000, ms / 1000 % 60),
+        0..1_000 => t!("duration-ms", ms = ms),
+        1_000..60_000 => t!("duration-s", seconds = format!("{:.1}", ms as f64 / 1000.)),
+        _ => t!(
+            "duration-m-s",
+            minutes = ms / 60_000,
+            seconds = format!("{:02}", ms / 1000 % 60)
+        ),
     }
 }
 

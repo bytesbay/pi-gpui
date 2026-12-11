@@ -93,6 +93,11 @@ chat-subscription = Subscription
 ## Chat: the built-in slash commands
 ## What each does, as the menu after "/" shows it.
 
+# Where a command of the menu comes from, shown next to it.
+slash-source-app = app
+slash-source-extension = extension
+slash-source-prompt = prompt
+slash-source-skill = skill
 slash-compact = Summarize earlier history to free up context
 slash-tree = Browse the session tree and move to another point
 slash-fork = Fork a new session from one of your messages (opens the tree)
@@ -141,3 +146,141 @@ log-no-output = No output.
 log-copy-the-log = Copy the log
 log-open-in-editor = Open in editor
 log-close = Close
+
+## Chat
+
+chat-message-placeholder = Message pi…
+chat-link-checking = Checking { $session }
+chat-link-open = Open { $session }
+chat-link-project-missing = project { $project } isn't in the sidebar
+chat-link-add-project = This session belongs to { $folder }. Add that project to the sidebar to open it here.
+chat-link-current = This is the session you're in
+chat-new-session = New session
+chat-could-not-start = Could not start { $program }: { $error }
+chat-pi-is-not-connected = pi is not connected
+chat-unrecognized-line-from-pi = Unrecognized line from pi: { $line }
+chat-run-stopped = Run stopped.
+chat-retry = Retry { $attempt }/{ $attempts }: { $error }
+chat-retries-did-not-help = Retries did not help
+chat-compaction-failed = Compaction failed
+chat-extension-error = Extension error in { $extension }: { $error }
+chat-unknown-error = unknown error
+chat-go-back-not-in-tree = Could not go there: this message is not in pi's session tree.
+# What /session prints. { $context } is one of the two lines after this one.
+chat-info =
+    Session: { $file }
+    Messages: { $from_you } from you, { $answers } answers, { $tool_calls } tool calls.
+    Tokens: { $input } in, { $output } out, { $cache_read } cache read.
+    Cost: ${ $cost }.
+    { $context }
+chat-info-not-saved = not saved yet
+chat-info-context = Context: { $tokens } of { $window } ({ $percent }%).
+chat-info-context-unknown = Context: unknown until the next answer.
+chat-copied-the-last-answer = Copied the last answer.
+chat-nothing-to-copy = There is no answer to copy yet.
+chat-exported-to = Exported to { $path }
+chat-wait-to-clone = Wait until pi is idle, then clone.
+chat-name-usage = Usage: /name <new session name>
+chat-wait-to-compact = Wait until pi finishes, then compact.
+chat-wait-to-move = Wait until pi is idle, then move in the tree.
+chat-move-needs-extension = Moving in the tree needs the app's pi extension, which could not be written to the app data folder.
+chat-fork-not-a-point = Could not fork: pi does not list this message as a fork point.
+chat-fork-cancelled = An extension cancelled the fork.
+chat-search-models = Search models…
+chat-unknown-status = unknown status
+chat-pi-exited = pi exited ({ $status }).
+chat-status-forking = Forking…
+chat-status-moving = Moving in the session tree…
+chat-status-compacting = Compacting context…
+chat-status-loading = Loading history…
+chat-status-sending = Sending…
+chat-status-waiting = Waiting for your answer…
+chat-status-running = Running { $tool }…
+chat-status-writing = Writing…
+chat-status-thinking = Thinking…
+chat-status-working = Working…
+chat-model = Model
+chat-restart-pi = Restart pi
+chat-steering-message = Steering message
+chat-live-log = Live log
+chat-full-log = Full log
+chat-summary-branch = Summary of the branch you left
+chat-summary-compacted = Context compacted
+chat-summary-stopped = Compaction stopped
+chat-summary-failed = Compaction failed: { $reason }
+chat-summary-tokens = { $before } → { $after } tokens
+chat-summary-from-tokens = from { $before } tokens
+chat-fork-from-this-message = Fork from this message
+chat-fork-after-this-turn = Fork after this turn
+chat-go-back-to-message = Go back and edit this message
+chat-go-back-to-this-answer = Go back to this answer
+chat-loading-models = Loading models…
+chat-no-models-match = No models match
+chat-thinking-level = Thinking
+chat-change-model = Change model
+chat-to-stop = to stop
+chat-steer-the-run = Steer the run
+chat-send = Send
+chat-stop = Stop
+chat-compact-context = Compact context
+chat-loading-session-history = Loading session history…
+chat-ready = Ready
+chat-empty-hint = Describe a task below. Enter sends it to pi.
+chat-provider-error = Provider error
+chat-response-interrupted = Response interrupted.
+chat-hide-output = Hide output
+chat-show-output = Show output
+chat-hide-summary = Hide summary
+chat-show-summary = Show summary
+chat-hide-thought = Hide thought
+chat-show-thought = Show thought
+# Under the first lines of a tool's output.
+chat-more-lines = { $count ->
+    [one] … { $count } more line
+   *[other] … { $count } more lines
+}
+# Above the last lines of a tool's output.
+chat-earlier-lines = { $count ->
+    [one] … { $count } earlier line
+   *[other] … { $count } earlier lines
+}
+# How fast an answer was written: "48 tok/s", "1.2k tokens in 25.7 s".
+chat-speed-rate = { $rate } tok/s
+chat-speed-detail = { $tokens } tokens in { $seconds } s
+
+## Dates and durations
+
+# { $month } is a number from 1 to 12.
+month-short = { $month ->
+    [1] Jan
+    [2] Feb
+    [3] Mar
+    [4] Apr
+    [5] May
+    [6] Jun
+    [7] Jul
+    [8] Aug
+    [9] Sep
+    [10] Oct
+    [11] Nov
+   *[12] Dec
+}
+# When a message was sent: "12 Nov 14:05", "12 Nov 2025 14:05" and, in the
+# tooltip, "12 Nov 2025, 14:05:09".
+time-this-year = { $day } { month-short } { $time }
+time-other-year = { $day } { month-short } { $year } { $time }
+time-full = { $day } { month-short } { $year }, { $time }
+# How long a tool ran: "850 ms", "4.2 s", "3 m 05 s".
+duration-ms = { $ms } ms
+duration-s = { $seconds } s
+duration-m-s = { $minutes } m { $seconds } s
+# The time left until a limit resets or the prompt cache expires.
+until-under-a-minute = under a minute
+until-minutes = { $minutes } min
+until-hours = { $hours } hr { $minutes } min
+until-days = { $days } d { $hours } h
+# The limits of a subscription plan.
+limit-weekly = weekly limit
+limit-daily = daily limit
+limit-hours = { $hours }-hour limit
+limit-minutes = { $minutes }-minute limit

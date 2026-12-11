@@ -97,8 +97,23 @@ text_args!(
     gpui::SharedString,
     std::path::Display<'_>,
     std::borrow::Cow<'_, str>,
+    std::io::Error,
     char
 );
+
+/// A value of pi's JSON as it reads: text without its quotes.
+impl Arg for serde_json::Value {
+    fn value(&self) -> FluentValue<'static> {
+        match self {
+            serde_json::Value::String(text) => text.value(),
+            serde_json::Value::Number(number) => match number.as_f64() {
+                Some(number) => number.value(),
+                None => number.to_string().value(),
+            },
+            other => other.to_string().value(),
+        }
+    }
+}
 
 macro_rules! number_args {
     ($($kind:ty),+) => {
@@ -420,6 +435,28 @@ mod tests {
         assert_eq!(english.len(), 1);
         assert!(!english[0].user);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn english_reads_right_with_values_filled_in() {
+        assert_eq!(
+            t!(
+                "time-full",
+                day = 12u32,
+                month = 11u32,
+                year = "2025",
+                time = "14:05:09"
+            ),
+            "12 Nov 2025, 14:05:09"
+        );
+        assert_eq!(
+            t!("chat-tree-summary", entries = 1usize, branches = 0usize),
+            "1 entry, no branches"
+        );
+        assert_eq!(
+            t!("chat-tree-summary", entries = 12usize, branches = 2usize),
+            "12 entries, 2 branch points"
+        );
     }
 
     #[test]

@@ -25,12 +25,12 @@ pub(super) enum Source {
 }
 
 impl Source {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> String {
         match self {
-            Source::App => "app",
-            Source::Extension => "extension",
-            Source::Prompt => "prompt",
-            Source::Skill => "skill",
+            Source::App => t!("slash-source-app"),
+            Source::Extension => t!("slash-source-extension"),
+            Source::Prompt => t!("slash-source-prompt"),
+            Source::Skill => t!("slash-source-skill"),
         }
     }
 }
