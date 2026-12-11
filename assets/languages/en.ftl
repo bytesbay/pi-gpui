@@ -722,3 +722,33 @@ hub-close-all-question = { $count ->
     [one] pi is working in a session. Close all anyway?
    *[other] pi is working in { $count } sessions. Close all anyway?
 }
+
+## Notices and questions of the window
+
+hub-up-to-date = Pi GPUI { $version } is up to date.
+hub-update-ready = Pi GPUI { $version } is ready: use "Restart to update" in the title bar.
+hub-update-failed = Update failed: { $error }
+hub-updated = Updated to Pi GPUI { $version } (from { $previous }).
+hub-restart-question = pi is still working. Restart anyway?
+hub-restart-about = Running work stops; the sessions themselves are saved.
+hub-restart = Restart
+hub-reload = Reload
+hub-plugin-needs-session = Open a session first: the plugin has nowhere to insert text.
+# A pi-gpui:// link that points to a folder that is gone.
+hub-link-no-project = Cannot open { $url }: no such project folder.
+# The button of the folder picker.
+hub-add = Add
+hub-picker-failed = Could not open the folder picker: { $error }
+hub-project-still-running = Work is still running in "{ $project }". Stop it before removing the project.
+hub-add-a-project-first = Add a project first.
+hub-open-elsewhere = This session is open in { $holder }. Close it there first: pi does not protect a session file from two writers.
+hub-pi-being-checked = pi is still being checked, try again in a moment.
+hub-pi-not-ready-steps = pi is not ready: see the steps in the main area.
+hub-reload-question = { $count ->
+    [one] pi is working in a session. Reload anyway?
+   *[other] pi is working in { $count } sessions. Reload anyway?
+}
+hub-reloaded = { $count ->
+    [one] Reloaded { $count } session.
+   *[other] Reloaded { $count } sessions.
+}

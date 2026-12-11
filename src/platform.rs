@@ -518,7 +518,7 @@ pub fn kill_process_tree(child: &mut std::process::Child) -> std::io::Result<()>
 ///
 /// Must not be polled while gpui is mid-update: call it from a spawned task.
 #[cfg(target_os = "macos")]
-pub async fn pick_folders(prompt: &str) -> Result<Option<Vec<std::path::PathBuf>>, String> {
+pub async fn pick_folders(prompt: String) -> Result<Option<Vec<std::path::PathBuf>>, String> {
     use std::cell::{Cell, RefCell};
     use std::ffi::{CStr, CString};
 

@@ -470,16 +470,14 @@ impl HubView {
                 if let Some(result) = result {
                     let current = updater.read(cx).current_version();
                     this.notice = match result {
-                        UpdateStatus::UpToDate | UpdateStatus::Idle => Some((
-                            format!("Pi GPUI {current} is up to date."),
-                            Color::Default,
-                        )),
-                        UpdateStatus::Ready(version) => Some((
-                            format!("Pi GPUI {version} is ready: use \"Restart to update\" in the title bar."),
-                            Color::Default,
-                        )),
+                        UpdateStatus::UpToDate | UpdateStatus::Idle => {
+                            Some((t!("hub-up-to-date", version = current), Color::Default))
+                        }
+                        UpdateStatus::Ready(version) => {
+                            Some((t!("hub-update-ready", version = version), Color::Default))
+                        }
                         UpdateStatus::Failed(error) => {
-                            Some((format!("Update failed: {error}"), Color::Warning))
+                            Some((t!("hub-update-failed", error = error), Color::Warning))
                         }
                         UpdateStatus::Checking | UpdateStatus::Downloading(_) => None,
                     };
@@ -599,9 +597,10 @@ impl HubView {
             AutoUpdater::global(cx).update(cx, |updater, _| updater.take_updated_from());
         if let Some(previous) = updated_from {
             this.notice = Some((
-                format!(
-                    "Updated to Pi GPUI {} (from {previous}).",
-                    env!("CARGO_PKG_VERSION")
+                t!(
+                    "hub-updated",
+                    version = env!("CARGO_PKG_VERSION"),
+                    previous = previous
                 ),
                 Color::Default,
             ));
@@ -622,9 +621,9 @@ impl HubView {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "pi is still working. Restart anyway?",
-            Some("Running work stops; the sessions themselves are saved."),
-            &["Restart", "Cancel"],
+            &t!("hub-restart-question"),
+            Some(&t!("hub-restart-about")),
+            &[t!("hub-restart").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
         cx.spawn(async move |_, cx| {
@@ -659,15 +658,12 @@ impl HubView {
             self.restart_sessions(cx);
             return;
         }
-        let question = match running {
-            1 => "pi is working in a session. Reload anyway?".to_string(),
-            count => format!("pi is working in {count} sessions. Reload anyway?"),
-        };
+        let question = t!("hub-reload-question", count = running);
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &question,
-            Some("Running work stops; the sessions themselves are saved."),
-            &["Reload", "Cancel"],
+            Some(&t!("hub-restart-about")),
+            &[t!("hub-reload").as_str(), t!("hub-cancel").as_str()],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -701,13 +697,8 @@ impl HubView {
                         for chat in &chats {
                             chat.update(cx, |chat, cx| chat.restart(installation.clone(), cx));
                         }
-                        this.notice = Some((
-                            match chats.len() {
-                                1 => "Reloaded 1 session.".to_string(),
-                                count => format!("Reloaded {count} sessions."),
-                            },
-                            Color::Default,
-                        ));
+                        this.notice =
+                            Some((t!("hub-reloaded", count = chats.len()), Color::Default));
                         this.check_pi_updates(cx);
                     }
                     Err(error) => {
@@ -745,11 +736,8 @@ impl HubView {
                 match &self.active_chat {
                     Some(chat) => chat.update(cx, |chat, cx| chat.apply_plugin_edit(event, cx)),
                     None => {
-                        self.notice = Some((
-                            "Open a session first: the plugin has nowhere to insert text."
-                                .to_string(),
-                            Color::Warning,
-                        ));
+                        self.notice =
+                            Some((t!("hub-plugin-needs-session").to_string(), Color::Warning));
                         cx.notify();
                     }
                 }
@@ -835,10 +823,7 @@ impl HubView {
             .and_then(|request| platform::canonical(Path::new(&request.workspace)).ok())
             .filter(|path| path.is_dir())
         else {
-            self.notice = Some((
-                format!("Cannot open {url}: no such project folder."),
-                Color::Warning,
-            ));
+            self.notice = Some((t!("hub-link-no-project", url = url), Color::Warning));
             cx.notify();
             return;
         };
@@ -874,14 +859,14 @@ impl HubView {
         // On macOS our own picker reuses one panel; gpui's builds a new one each
         // time and blocks the main thread while doing it.
         #[cfg(target_os = "macos")]
-        let picker = platform::pick_folders("Add");
+        let picker = platform::pick_folders(t!("hub-add"));
         #[cfg(not(target_os = "macos"))]
         let picker = {
             let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: false,
                 directories: true,
                 multiple: true,
-                prompt: Some("Add".into()),
+                prompt: Some(t!("hub-add").into()),
             });
             async move {
                 match paths.await {
@@ -903,10 +888,8 @@ impl HubView {
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        this.notice = Some((
-                            format!("Could not open the folder picker: {error}"),
-                            Color::Warning,
-                        ));
+                        this.notice =
+                            Some((t!("hub-picker-failed", error = error), Color::Warning));
                     }
                 }
                 cx.notify();
@@ -925,9 +908,9 @@ impl HubView {
         };
         if self.workspaces[index].has_running_chat(cx) {
             self.notice = Some((
-                format!(
-                    "Work is still running in \"{}\". Stop it before removing the project.",
-                    self.workspaces[index].name
+                t!(
+                    "hub-project-still-running",
+                    project = self.workspaces[index].name
                 ),
                 Color::Warning,
             ));
@@ -1020,7 +1003,7 @@ impl HubView {
         match workspace {
             Some(workspace) => self.start_chat(&workspace, None, cx),
             None => {
-                self.notice = Some(("Add a project first.".to_string(), Color::Warning));
+                self.notice = Some((t!("hub-add-a-project-first"), Color::Warning));
                 cx.notify();
             }
         }
@@ -1053,13 +1036,12 @@ impl HubView {
             this.update(cx, |this, cx| {
                 this.opening_session = None;
                 match holder {
-                Some(holder) => {
-                    this.notice = Some((format!(
-                        "This session is open in {holder}. Close it there first: pi does not protect a session file from two writers."
-                    ), Color::Warning));
-                    cx.notify();
-                }
-                None => this.start_chat(&workspace, Some(session), cx),
+                    Some(holder) => {
+                        this.notice =
+                            Some((t!("hub-open-elsewhere", holder = holder), Color::Warning));
+                        cx.notify();
+                    }
+                    None => this.start_chat(&workspace, Some(session), cx),
                 }
             })
             .ok();
@@ -1081,18 +1063,12 @@ impl HubView {
         let installation = match &self.installation {
             InstallationState::Ready(installation) => installation.clone(),
             InstallationState::Checking => {
-                self.notice = Some((
-                    "pi is still being checked, try again in a moment.".to_string(),
-                    Color::Warning,
-                ));
+                self.notice = Some((t!("hub-pi-being-checked"), Color::Warning));
                 cx.notify();
                 return None;
             }
             InstallationState::Failed(_) => {
-                self.notice = Some((
-                    "pi is not ready: see the steps in the main area.".to_string(),
-                    Color::Warning,
-                ));
+                self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
                 return None;
             }
