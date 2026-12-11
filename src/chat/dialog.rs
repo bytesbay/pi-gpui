@@ -360,6 +360,21 @@ impl ChatView {
     }
 
     /// The pending dialog's choices when it shows them in the card.
+    /// What the message field says while it is empty: a question that
+    /// takes typed text asks for the answer there.
+    pub(super) fn placeholder_now(&self) -> String {
+        let answering = self
+            .dialog
+            .as_ref()
+            .and_then(|dialog| self.rows.get(dialog.row))
+            .is_some_and(|row| matches!(row, Row::Dialog(row) if row.kind.uses_composer()));
+        if answering {
+            t!("dialog-answer-placeholder")
+        } else {
+            composer_placeholder()
+        }
+    }
+
     fn pending_choices(&self) -> Option<Vec<String>> {
         let dialog = self.dialog.as_ref()?;
         match self.rows.get(dialog.row) {

@@ -541,7 +541,7 @@ pub struct ChatView {
     _projects_subscription: Subscription,
     _details_subscription: Subscription,
     /// Fonts and the theme change row heights and colors: re-measure.
-    _appearance_subscriptions: [Subscription; 2],
+    _appearance_subscriptions: [Subscription; 3],
     /// Parsed answer per assistant row, keyed by a hash of its text.
     markdown_cache: HashMap<usize, (u64, Rc<[Node]>)>,
     selection: Entity<TextSelection>,
@@ -614,6 +614,23 @@ impl ChatView {
                 cx.notify();
             }),
             cx.observe_global::<crate::ui::Theme>(|this, cx| {
+                this.list_state.reset(this.rows.len());
+                cx.notify();
+            }),
+            // Another language: the texts that were made once are made again.
+            cx.observe_global::<crate::i18n::UserLanguages>(|this, cx| {
+                let placeholder = this.placeholder_now();
+                this.composer
+                    .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+                let builtin = slash::builtin();
+                for command in &mut this.slash_commands {
+                    let fresh = builtin.iter().find(|fresh| {
+                        matches!(command.source, slash::Source::App) && fresh.name == command.name
+                    });
+                    if let Some(fresh) = fresh {
+                        command.description = fresh.description.clone();
+                    }
+                }
                 this.list_state.reset(this.rows.len());
                 cx.notify();
             }),
