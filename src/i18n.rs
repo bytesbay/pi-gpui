@@ -31,6 +31,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
     ("uk", include_str!("../assets/languages/uk.ftl")),
+    ("zh-CN", include_str!("../assets/languages/zh-CN.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
@@ -328,6 +329,8 @@ fn system_language(locales: impl Iterator<Item = String>, available: &[Language]
             .iter()
             .filter_map(|language| Some((language, parse(&language.code)?)))
             .filter(|(_, known)| known.language == wanted.language)
+            // Simplified Chinese is not offered to a reader of Traditional.
+            .filter(|(_, known)| traditional_chinese(known) == traditional_chinese(&wanted))
             .collect();
         let found = candidates
             .iter()
@@ -386,6 +389,17 @@ const NEW_LANGUAGE_HEADER: &str = "\
 # The name of this language, in the language itself.
 language-name = My language
 ";
+
+/// Whether a Chinese locale is written in Traditional characters.
+fn traditional_chinese(locale: &LanguageIdentifier) -> bool {
+    locale.language.as_str() == "zh"
+        && match locale.script {
+            Some(script) => script.as_str() == "Hant",
+            None => locale
+                .region
+                .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO")),
+        }
+}
 
 /// The user's language files, to notice when one changes.
 pub struct UserLanguages {
@@ -589,6 +603,9 @@ mod tests {
         assert_eq!(pick(&["ru-PL", "en-US"]), "ru");
         assert_eq!(pick(&["de-DE", "uk-UA"]), "uk");
         assert_eq!(pick(&["zh-Hans-CN"]), "zh-CN");
+        assert_eq!(pick(&["zh-SG", "en-US"]), "zh-CN");
+        assert_eq!(pick(&["zh-Hant-TW", "ru-RU"]), "ru");
+        assert_eq!(pick(&["zh-HK"]), "en");
         assert_eq!(pick(&["pt-PT"]), "pt-PT");
         assert_eq!(pick(&["pt-AO"]), "pt-BR");
         assert_eq!(pick(&["ja-JP"]), "en");
