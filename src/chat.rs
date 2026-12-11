@@ -336,6 +336,8 @@ enum Row {
         /// overriding the global default. Kept in the row so they survive
         /// scrolling the virtualized list.
         thought_overrides: BTreeMap<usize, bool>,
+        /// Measured while the answer was being written.
+        speed: Option<Speed>,
     },
     Tool {
         name: String,
@@ -368,6 +370,63 @@ enum Row {
     },
     /// A question from an extension (see `dialog`).
     Dialog(dialog::DialogRow),
+}
+
+/// How fast an answer came: the tokens the model wrote and how long that
+/// took. Known only for answers written while the session is open; pi does
+/// not record when the first token arrived.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Speed {
+    tokens: u64,
+    seconds: f32,
+}
+
+impl Speed {
+    /// Shorter than this a measurement says more about how the events were
+    /// batched than about the model.
+    const SHORTEST: Duration = Duration::from_millis(500);
+
+    /// From the first piece of output to the end of the message. A model
+    /// that reasons without showing it has been writing since the message
+    /// started, and its hidden tokens are in `output`, so then the clock
+    /// starts there.
+    fn measure(
+        output: u64,
+        hidden_reasoning: bool,
+        started: Instant,
+        first_output: Option<Instant>,
+        ended: Instant,
+    ) -> Option<Self> {
+        let from = if hidden_reasoning {
+            started
+        } else {
+            first_output?
+        };
+        let elapsed = ended.checked_duration_since(from)?;
+        (output > 0 && elapsed >= Self::SHORTEST).then_some(Self {
+            tokens: output,
+            seconds: elapsed.as_secs_f32(),
+        })
+    }
+
+    /// `48 tok/s`, or `7.4 tok/s` for a slow one.
+    fn label(&self) -> String {
+        let rate = self.tokens as f32 / self.seconds;
+        if rate < 10. {
+            format!("{rate:.1} tok/s")
+        } else {
+            format!("{rate:.0} tok/s")
+        }
+    }
+
+    /// `1.2k tokens in 25.7 s`.
+    fn detail(&self) -> String {
+        format!(
+            "{} tokens in {:.1} s",
+            format_tokens(self.tokens),
+            self.seconds
+        )
+    }
 }
 
 /// A fork in progress: pi forks only from a user message, so a fork from
@@ -444,6 +503,11 @@ pub struct ChatView {
     /// A tree navigation prompt in flight: request id and the text to put
     /// back into the composer (when moving to a user message).
     navigating: Option<(String, Option<String>)>,
+    /// For the answer being written: when its message started and when its
+    /// first output arrived (see `Speed`).
+    answer_clock: Option<(Instant, Option<Instant>)>,
+    /// The speed of the last answer measured in this session.
+    last_speed: Option<Speed>,
     usage_stats: Option<usage::Stats>,
     usage_extra: Option<usage::Extra>,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
@@ -577,6 +641,8 @@ impl ChatView {
             log_viewer: None,
             log_finished: None,
             navigating: None,
+            answer_clock: None,
+            last_speed: None,
             usage_stats: None,
             usage_extra: None,
             compaction_reserve: None,
@@ -911,6 +977,8 @@ impl ChatView {
         self.forked = false;
         self.compacting = false;
         self.navigating = None;
+        self.answer_clock = None;
+        self.last_speed = None;
         self.tree = None;
         self.log_viewer = None;
         self.model_picker = None;
@@ -1155,8 +1223,10 @@ impl ChatView {
                     streaming: true,
                     error: None,
                     thought_overrides: BTreeMap::new(),
+                    speed: None,
                 });
                 self.active_assistant = Some(self.rows.len() - 1);
+                self.answer_clock = Some((Instant::now(), None));
             }
             "message_update" => {
                 self.apply_message_update(&record["assistantMessageEvent"], changed)
@@ -2398,6 +2468,12 @@ impl ChatView {
         let Some(index) = self.active_assistant else {
             return;
         };
+        // "start" only opens the stream; anything after it is output.
+        if let Some((_, first_output @ None)) = &mut self.answer_clock
+            && event["type"] != "start"
+        {
+            *first_output = Some(Instant::now());
+        }
         let Some(Row::Assistant { text, thinking, .. }) = self.rows.get_mut(index) else {
             return;
         };
@@ -2420,17 +2496,32 @@ impl ChatView {
         let Some(index) = self.active_assistant.take() else {
             return;
         };
+        let clock = self.answer_clock.take();
         let Some(Row::Assistant {
             text,
             thinking,
             streaming,
             error,
+            speed,
             ..
         }) = self.rows.get_mut(index)
         else {
             return;
         };
         let (final_text, final_thinking) = assistant_blocks(message);
+        if let Some((started, first_output)) = clock {
+            let usage = &message["usage"];
+            *speed = Speed::measure(
+                usage["output"].as_u64().unwrap_or_default(),
+                usage["reasoning"].as_u64().unwrap_or_default() > 0 && final_thinking.is_empty(),
+                started,
+                first_output,
+                Instant::now(),
+            );
+            if speed.is_some() {
+                self.last_speed = *speed;
+            }
+        }
         if !final_text.is_empty() || message["content"].is_array() {
             *text = final_text;
         }
@@ -2443,6 +2534,7 @@ impl ChatView {
     }
 
     fn finish_streaming(&mut self, changed: &mut Vec<usize>) {
+        self.answer_clock = None;
         if let Some(index) = self.active_assistant.take()
             && let Some(Row::Assistant { streaming, .. }) = self.rows.get_mut(index)
         {
@@ -3056,6 +3148,10 @@ impl ChatView {
             Row::User { at, .. } | Row::Assistant { at, .. } => *at,
             _ => None,
         };
+        let speed = match row {
+            Row::Assistant { speed, .. } => *speed,
+            _ => None,
+        };
         let fork_tooltip = if matches!(row, Row::User { .. }) {
             "Fork from this message"
         } else {
@@ -3096,11 +3192,26 @@ impl ChatView {
                                 .bg(colors.editor_background)
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
-                                .tooltip(Tooltip::text(format_time(at, true)))
+                                // An answer also says how fast it was written.
+                                .tooltip(Tooltip::text(match speed {
+                                    Some(speed) => {
+                                        format!("{} · {}", format_time(at, true), speed.detail())
+                                    }
+                                    None => format_time(at, true),
+                                }))
                                 .child(
-                                    Label::new(format_time(at, false))
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Muted),
+                                    Label::new(match speed {
+                                        Some(speed) => {
+                                            format!(
+                                                "{} · {}",
+                                                format_time(at, false),
+                                                speed.label()
+                                            )
+                                        }
+                                        None => format_time(at, false),
+                                    })
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
                                 ),
                         )
                     })
@@ -3859,6 +3970,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         streaming: false,
                         error,
                         thought_overrides: BTreeMap::new(),
+                        speed: None,
                     });
                 }
                 for block in message["content"].as_array().into_iter().flatten() {
@@ -4304,6 +4416,33 @@ mod tests {
             assistant_blocks(&message),
             ("one\n\ntwo".to_string(), vec!["plan".to_string()])
         );
+    }
+
+    #[test]
+    fn speed_counts_from_the_first_output() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // 2 s of latency, then 120 tokens in 4 s.
+        let speed = Speed::measure(120, false, start, Some(at(2_000)), at(6_000)).unwrap();
+        assert_eq!(speed.label(), "30 tok/s");
+        assert_eq!(speed.detail(), "120 tokens in 4.0 s");
+        // Reasoning that was not shown was being written since the start.
+        let speed = Speed::measure(120, true, start, Some(at(5_000)), at(6_000)).unwrap();
+        assert_eq!(speed.label(), "20 tok/s");
+        assert_eq!(
+            Speed::measure(30, false, start, Some(at(1_000)), at(5_000)).map(|speed| speed.label()),
+            Some("7.5 tok/s".to_string())
+        );
+        // Nothing to say about an answer that came at once, or without output.
+        assert_eq!(
+            Speed::measure(40, false, start, Some(at(1_000)), at(1_200)),
+            None
+        );
+        assert_eq!(
+            Speed::measure(0, false, start, Some(at(1_000)), at(9_000)),
+            None
+        );
+        assert_eq!(Speed::measure(40, false, start, None, at(9_000)), None);
     }
 
     #[test]

@@ -701,6 +701,18 @@ impl ChatView {
             sections.push(section(children).into_any_element());
         }
 
+        // The last answer written while the session is open.
+        if let Some(speed) = self.last_speed {
+            sections.push(
+                section(vec![
+                    title("Last answer"),
+                    row("Speed".into(), speed.label()),
+                    row("Written".into(), speed.detail()),
+                ])
+                .into_any_element(),
+            );
+        }
+
         // This session.
         sections.push(
             section(vec![
