@@ -38,6 +38,11 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // "Ayu Dark", "Ayu Light", or the name of a theme in the themes folder.
   "theme": "system",
 
+  // Language of the interface: "system" follows the languages of your system,
+  // or a code: "en", "pl", "ru", "uk", "zh-CN", or that of a file in the
+  // languages folder.
+  "language": "system",
+
   // Font of the interface. ".SystemUIFont" is the system font.
   "ui_font_family": ".SystemUIFont",
 

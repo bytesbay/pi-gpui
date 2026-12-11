@@ -335,9 +335,58 @@ fn system_language(locales: impl Iterator<Item = String>, available: &[Language]
     ENGLISH.to_string()
 }
 
+/// A new file in the user's folder to write a language in: the English
+/// texts under a note on what to do with them. Returns its path and code.
+pub fn create_language_file(directory: &Path) -> Result<(PathBuf, String), String> {
+    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let (code, path) = (1..)
+        .map(|number| {
+            let code = if number == 1 {
+                "my-language".to_string()
+            } else {
+                format!("my-language-{number}")
+            };
+            let path = directory.join(format!("{code}.ftl"));
+            (code, path)
+        })
+        .find(|(_, path)| !path.exists())
+        .unwrap_or_default();
+    // Everything after the name of the language is kept as it is.
+    let english = BUILT_IN[0].1;
+    let texts = english
+        .split_once("language-name = English\n")
+        .map_or(english, |(_, texts)| texts);
+    std::fs::write(&path, format!("{NEW_LANGUAGE_HEADER}{texts}"))
+        .map_err(|error| error.to_string())?;
+    Ok((path, code))
+}
+
+const NEW_LANGUAGE_HEADER: &str = "\
+# A language for Pi GPUI. Translate the text after each \"=\"; the app shows
+# an edit as soon as this file is saved.
+#
+# Name the file after the code of the language: de.ftl, pt-BR.ftl. The code
+# decides how numbers pick a plural form, and it is what \"language\" in
+# settings.json takes. After renaming, pick the language in Settings again.
+#
+# The format is Fluent (https://projectfluent.org/fluent/guide/).
+#   id = Text with a { $name } that the app fills in.
+# Keep the ids and the { $names } as they are. A text that is missing here is
+# shown in English. Shortcuts are written the macOS way (⌘⇧R); on Linux and
+# Windows the app shows them as Ctrl+Shift+R.
+#
+# To share the language with everyone, send the file to
+# https://github.com/bytesbay/pi-gpui (see docs/LANGUAGES.md there).
+
+# The name of this language, in the language itself.
+language-name = My language
+";
+
 /// The user's language files, to notice when one changes.
 pub struct UserLanguages {
     pub directory: Option<PathBuf>,
+    /// The shipped languages and the user's.
+    pub available: Vec<Language>,
     /// What is wrong with the files, or with the `language` setting.
     pub problems: Vec<String>,
     /// The code in use.
@@ -351,6 +400,7 @@ impl UserLanguages {
     pub fn new(directory: Option<PathBuf>) -> Self {
         Self {
             directory,
+            available: Vec::new(),
             problems: Vec::new(),
             current: ENGLISH.to_string(),
             stamp: Vec::new(),
@@ -378,6 +428,7 @@ impl UserLanguages {
     /// are now. Whoever observes this global then shows them.
     pub fn apply(&mut self, setting: &str) {
         self.stamp = self.files();
+        self.available = languages(self.directory.as_deref());
         let (current, problems) = select(setting, self.directory.as_deref());
         self.current = current;
         self.problems = problems;

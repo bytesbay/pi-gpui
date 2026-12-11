@@ -26,7 +26,7 @@ pub(super) const SEARCH_CONTEXT: &str = "SessionSearch";
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
 pub(super) struct SearchPage {
-    input: Entity<TextInput>,
+    pub(super) input: Entity<TextInput>,
     case_sensitive: bool,
     whole_word: bool,
     regex: bool,

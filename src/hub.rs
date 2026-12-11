@@ -455,6 +455,21 @@ impl HubView {
         // Set when a drag of the preview in a session tree ends.
         cx.observe_global::<TreePreviewHeight>(|this: &mut Self, cx| this.save(cx))
             .detach();
+        // Another language: the fields that are open say so too.
+        cx.observe_global::<crate::i18n::UserLanguages>(|this: &mut Self, cx| {
+            if let Some(providers) = &this.providers {
+                providers.filter.update(cx, |filter, cx| {
+                    filter.set_placeholder(t!("login-filter-placeholder"), cx)
+                });
+            }
+            if let Some(search) = &this.search {
+                search.input.update(cx, |input, cx| {
+                    input.set_placeholder(t!("search-placeholder"), cx)
+                });
+            }
+            cx.notify();
+        })
+        .detach();
         let plugins = cx.new(|cx| PluginRegistry::new(KEY_CONTEXT, cx));
         let plugin_subscriptions = vec![
             cx.subscribe(&plugins, Self::on_plugin_event),
@@ -3849,6 +3864,79 @@ impl HubView {
                     }),
             )
             .into_any_element();
+        // The language of the interface: what the system has, or one of the
+        // catalogs.
+        let languages = cx.global::<crate::i18n::UserLanguages>();
+        let language_setting = current.language.clone();
+        let follows_system = language_setting.eq_ignore_ascii_case(crate::i18n::SYSTEM);
+        let language_options: Vec<(Value, String, bool)> = std::iter::once((
+            json!(crate::i18n::SYSTEM),
+            t!("settings-language-system"),
+            follows_system,
+        ))
+        .chain(languages.available.iter().map(|language| {
+            (
+                json!(language.code),
+                language.name.clone(),
+                !follows_system && language.code.eq_ignore_ascii_case(&language_setting),
+            )
+        }))
+        .collect();
+        let language_problems = languages.problems.clone();
+        let languages_directory = languages.directory.clone().unwrap_or_default();
+        let languages_label = sessions::display_path(&languages_directory);
+        let language_control = segmented("language", language_options, cx);
+        let own_languages_control = h_flex()
+            .gap(px(6.))
+            .child(
+                Button::new("new-language", t!("settings-new-language"))
+                    .icon(IconName::Plus)
+                    .on_click(cx.listener({
+                        let directory = languages_directory.clone();
+                        move |this, _, _, cx| match crate::i18n::create_language_file(&directory) {
+                            Ok((path, code)) => {
+                                settings::set(cx, "language", json!(code));
+                                open_in_editor(&path);
+                            }
+                            Err(error) => {
+                                this.notice = Some((
+                                    t!("settings-could-not-create-a-language", error = error),
+                                    Color::Warning,
+                                ));
+                                cx.notify();
+                            }
+                        }
+                    })),
+            )
+            .child(
+                IconButton::new("open-languages-folder", IconName::FolderOpen)
+                    .tooltip(Tooltip::text(t!("settings-open-the-languages-folder")))
+                    .on_click(move |_, _, _| {
+                        std::fs::create_dir_all(&languages_directory).ok();
+                        platform::reveal_in_file_manager(&languages_directory);
+                    }),
+            )
+            .into_any_element();
+        let language_banner = (!language_problems.is_empty()).then(|| {
+            v_flex()
+                .mt(px(8.))
+                .gap(px(4.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .bg(colors.warning_background)
+                .children(language_problems.into_iter().map(|problem| {
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::XSmall)
+                                .color(Color::Warning),
+                        )
+                        .child(Label::new(problem).size(LabelSize::Small))
+                }))
+        });
+
         let themes_label = sessions::display_path(&settings::themes_directory());
         let theme_banner = (!theme_problems.is_empty()).then(|| {
             v_flex()
@@ -4019,6 +4107,18 @@ impl HubView {
                     .children(error_banner)
                     .child(group(t!("settings-model-providers").into()))
                     .children(self.render_providers(cx))
+                    .child(group(t!("settings-language").into()))
+                    .child(row(
+                        t!("settings-language").into(),
+                        t!("settings-language-about").into(),
+                        language_control,
+                    ))
+                    .child(row(
+                        t!("settings-your-languages").into(),
+                        t!("settings-your-languages-about", folder = languages_label).into(),
+                        own_languages_control,
+                    ))
+                    .children(language_banner)
                     .child(group(t!("settings-appearance").into()))
                     .child(row(
                         t!("settings-theme-palette").into(),

@@ -20,7 +20,7 @@ const SHOWN_PROVIDERS: usize = 24;
 pub(super) struct Providers {
     /// `None` while pi lists them.
     list: Option<Result<Vec<ProviderStatus>, String>>,
-    filter: Entity<TextInput>,
+    pub(super) filter: Entity<TextInput>,
     login: Option<Login>,
     /// A logout in flight.
     logging_out: Option<String>,
