@@ -98,13 +98,15 @@ impl ChatView {
                     .py(px(6.))
                     .border_t_1()
                     .border_color(colors.border_variant)
-                    .child(hint("↑↓", "Select"))
+                    .child(hint("↑↓", t!("chat-select")))
                     .when(!in_text, |this| {
-                        this.child(hint("Tab", "Complete"))
-                            .child(hint("Enter", "Run"))
+                        this.child(hint("Tab", t!("chat-complete")))
+                            .child(hint("Enter", t!("chat-run")))
                     })
-                    .when(in_text, |this| this.child(hint("Enter", "Add the skill")))
-                    .child(hint("Esc", "Close")),
+                    .when(in_text, |this| {
+                        this.child(hint("Enter", t!("chat-add-the-skill")))
+                    })
+                    .child(hint("Esc", t!("chat-close"))),
             )
             .into_any_element()
     }
@@ -118,14 +120,16 @@ impl ChatView {
                 .py(px(40.))
                 .gap(px(8.))
                 .child(Spinner::new().size(IconSize::Small).color(Color::Muted))
-                .child(LoadingLabel::new("Loading the session tree…").size(LabelSize::Small))
+                .child(
+                    LoadingLabel::new(t!("chat-loading-the-session-tree")).size(LabelSize::Small),
+                )
                 .into_any_element(),
             Some(lines) if lines.is_empty() => h_flex()
                 .flex_1()
                 .justify_center()
                 .py(px(40.))
                 .child(
-                    Label::new("Nothing here yet: send a message first.")
+                    Label::new(t!("chat-tree-empty"))
                         .size(LabelSize::Small)
                         .color(Color::Placeholder),
                 )
@@ -148,18 +152,18 @@ impl ChatView {
             .iter()
             .filter(|line| line.gutter.last() == Some(&Gutter::Corner))
             .count();
-        let subtitle = match branch_points {
-            0 => format!("{} entries, no branches", lines.len()),
-            1 => format!("{} entries, 1 branch point", lines.len()),
-            count => format!("{} entries, {count} branch points", lines.len()),
-        };
+        let subtitle = t!(
+            "chat-tree-summary",
+            entries = lines.len(),
+            branches = branch_points
+        );
         let selected = lines.get(view.selected);
         let preview = selected.map(|line| {
             let (title, text) = match line.kind {
-                NodeKind::User => ("Your message", sessions::typed_text(&line.text)),
-                NodeKind::Assistant => ("Answer", line.text.clone()),
-                NodeKind::Compaction => ("Compaction summary", line.text.clone()),
-                NodeKind::BranchSummary => ("Branch summary", line.text.clone()),
+                NodeKind::User => (t!("chat-your-message"), sessions::typed_text(&line.text)),
+                NodeKind::Assistant => (t!("chat-answer"), line.text.clone()),
+                NodeKind::Compaction => (t!("chat-compaction-summary"), line.text.clone()),
+                NodeKind::BranchSummary => (t!("chat-branch-summary"), line.text.clone()),
             };
             let text = v_flex()
                 .id("tree-preview")
@@ -279,7 +283,7 @@ impl ChatView {
                                     .size(IconSize::Small)
                                     .color(Color::Muted),
                             )
-                            .child(Label::new("Session tree").weight(FontWeight::MEDIUM))
+                            .child(Label::new(t!("chat-session-tree")).weight(FontWeight::MEDIUM))
                             .child(
                                 Label::new(subtitle)
                                     .size(LabelSize::Small)
@@ -300,14 +304,14 @@ impl ChatView {
                             .py(px(8.))
                             .border_t_1()
                             .border_color(colors.border_variant)
-                            .child(hint("↑↓", "Move"))
-                            .child(hint("←→", "Branches"))
-                            .child(hint("Enter", "Go here"))
-                            .child(hint("⌥Enter", "Go here, summarize the branch you leave"))
+                            .child(hint("↑↓", t!("chat-move")))
+                            .child(hint("←→", t!("chat-branches")))
+                            .child(hint("Enter", t!("chat-go-here")))
+                            .child(hint("⌥Enter", t!("chat-go-here-summarize")))
                             .when(can_fork, |this| {
-                                this.child(hint("⌘Enter", "Fork into a new session"))
+                                this.child(hint("⌘Enter", t!("chat-fork-into-a-new-session")))
                             })
-                            .child(hint("Esc", "Close")),
+                            .child(hint("Esc", t!("chat-close"))),
                     ),
             )
             .into_any_element()
@@ -346,9 +350,12 @@ impl ChatView {
         let text = match line.kind {
             NodeKind::User => sessions::one_line(&sessions::typed_text(&line.text), 200),
             NodeKind::Assistant => sessions::one_line(&line.text, 200),
-            NodeKind::Compaction => "Context compacted".to_string(),
+            NodeKind::Compaction => t!("chat-context-compacted"),
             NodeKind::BranchSummary => {
-                format!("Branch summary: {}", sessions::one_line(&line.text, 160))
+                t!(
+                    "chat-branch-summary-of",
+                    text = sessions::one_line(&line.text, 160)
+                )
             }
         };
         let text_color = match (line.active, line.kind) {
@@ -384,7 +391,7 @@ impl ChatView {
             .when(line.kind == NodeKind::User, |this| {
                 this.child(
                     div().flex_none().mr(px(6.)).child(
-                        Label::new("You")
+                        Label::new(t!("chat-tree-you"))
                             .size(LabelSize::XSmall)
                             .color(if line.active {
                                 Color::Accent
@@ -426,7 +433,7 @@ impl ChatView {
                         .rounded(px(4.))
                         .bg(colors.info_background)
                         .child(
-                            Label::new("current")
+                            Label::new(t!("chat-tree-current"))
                                 .size(LabelSize::XSmall)
                                 .color(Color::Accent),
                         ),
@@ -473,7 +480,7 @@ fn gutter_cell(cell: Gutter, color: Hsla) -> AnyElement {
     .into_any_element()
 }
 
-fn hint(keys: &'static str, label: &'static str) -> AnyElement {
+fn hint(keys: &'static str, label: String) -> AnyElement {
     h_flex()
         .gap(px(4.))
         .child(KeyHint::new(keys))
@@ -547,8 +554,11 @@ impl ChatView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_usage(cx)))
             .when(!self.usage_open, |this| {
                 this.tooltip(Tooltip::text(match stats.context_fraction() {
-                    Some(fraction) => format!("Context {:.0}% used", fraction * 100.),
-                    None => "Context usage".to_string(),
+                    Some(fraction) => t!(
+                        "chat-context-used",
+                        percent = format!("{:.0}", fraction * 100.)
+                    ),
+                    None => t!("chat-context-usage"),
                 }))
             })
             .child(ring);
@@ -589,7 +599,7 @@ impl ChatView {
         let extra = self.usage_extra.clone().unwrap_or_default();
         let now = usage::now_ms();
 
-        let title = |text: &'static str| {
+        let title = |text: String| {
             Label::new(text)
                 .size(LabelSize::Small)
                 .color(Color::Placeholder)
@@ -610,28 +620,28 @@ impl ChatView {
 
         // Context window.
         let headline = match (stats.context_tokens, stats.context_window) {
-            (Some(tokens), Some(window)) => format!(
-                "{:.0}% used · {} / {} tokens",
-                stats.context_fraction().unwrap_or(0.) * 100.,
-                format_tokens(tokens),
-                format_tokens(window)
+            (Some(tokens), Some(window)) => t!(
+                "chat-context-used-of",
+                percent = format!("{:.0}", stats.context_fraction().unwrap_or(0.) * 100.),
+                tokens = format_tokens(tokens),
+                window = format_tokens(window)
             ),
-            (None, Some(window)) => format!(
-                "Known after the next answer · {} tokens",
-                format_tokens(window)
-            ),
-            _ => "Unknown for this model".to_string(),
+            (None, Some(window)) => t!("chat-context-known-later", window = format_tokens(window)),
+            _ => t!("chat-unknown-for-this-model"),
         };
         let compaction = match self.compact_at_fraction() {
-            Some(at) => format!("Compacts automatically at {:.0}%", at * 100.),
+            Some(at) => t!(
+                "chat-compacts-automatically-at",
+                percent = format!("{:.0}", at * 100.)
+            ),
             None if self.compaction_reserve.is_none() && stats.context_window.is_some() => {
-                "Automatic compaction is off".to_string()
+                t!("chat-automatic-compaction-is-off")
             }
             None => String::new(),
         };
         sections.push(
             section(vec![
-                title("Context window"),
+                title(t!("chat-context-window")),
                 Label::new(headline)
                     .weight(FontWeight::MEDIUM)
                     .into_any_element(),
@@ -654,46 +664,49 @@ impl ChatView {
             .and_then(usage::Turn::cached_fraction)
         {
             cache_rows.push(row(
-                "Last turn".into(),
-                format!("{:.0}% cached", fraction * 100.),
+                t!("chat-last-turn").into(),
+                t!(
+                    "chat-cache-share",
+                    percent = format!("{:.0}", fraction * 100.)
+                ),
             ));
         }
         if let Some(left) = extra.cache_left(now) {
             cache_rows.push(row(
-                "Expires in".into(),
+                t!("chat-expires-in").into(),
                 if left.is_zero() {
-                    "expired".to_string()
+                    t!("chat-cache-expired")
                 } else {
                     usage::format_countdown(left)
                 },
             ));
         }
         if !cache_rows.is_empty() {
-            let mut children = vec![title("Prompt cache")];
+            let mut children = vec![title(t!("chat-prompt-cache"))];
             children.extend(cache_rows);
             sections.push(section(children).into_any_element());
         }
 
         // Plan limits.
         if !extra.limits.is_empty() {
-            let mut children = vec![title("Plan limits")];
+            let mut children = vec![title(t!("chat-plan-limits"))];
             for limit in &extra.limits {
                 let resets = limit
                     .resets_at
                     .map(|at| {
-                        format!(
-                            "resets in {}",
-                            usage::format_until(std::time::Duration::from_millis(
+                        t!(
+                            "chat-resets-in",
+                            time = usage::format_until(std::time::Duration::from_millis(
                                 at.saturating_sub(now)
                             ))
                         )
                     })
                     .unwrap_or_default();
                 children.push(row(
-                    format!(
-                        "{:.0}% of {}",
-                        limit.used_percent,
-                        usage::limit_name(limit.window_minutes)
+                    t!(
+                        "chat-limit-used",
+                        percent = format!("{:.0}", limit.used_percent),
+                        limit = usage::limit_name(limit.window_minutes)
                     ),
                     resets,
                 ));
@@ -705,9 +718,9 @@ impl ChatView {
         if let Some(speed) = self.last_speed {
             sections.push(
                 section(vec![
-                    title("Last answer"),
-                    row("Speed".into(), speed.label()),
-                    row("Written".into(), speed.detail()),
+                    title(t!("chat-last-answer")),
+                    row(t!("chat-speed").into(), speed.label()),
+                    row(t!("chat-written").into(), speed.detail()),
                 ])
                 .into_any_element(),
             );
@@ -716,9 +729,9 @@ impl ChatView {
         // This session.
         sections.push(
             section(vec![
-                title("This session"),
+                title(t!("chat-this-session")),
                 row(
-                    "Input / Output".into(),
+                    t!("chat-input-output").into(),
                     format!(
                         "{} / {}",
                         format_tokens(stats.input),
@@ -726,7 +739,7 @@ impl ChatView {
                     ),
                 ),
                 row(
-                    "Cache read / write".into(),
+                    t!("chat-cache-read-write").into(),
                     format!(
                         "{} / {}",
                         format_tokens(stats.cache_read),
@@ -734,9 +747,9 @@ impl ChatView {
                     ),
                 ),
                 row(
-                    "Cost".into(),
+                    t!("chat-cost").into(),
                     if extra.subscription {
-                        "Subscription".to_string()
+                        t!("chat-subscription")
                     } else {
                         format!("${:.2}", stats.cost)
                     },

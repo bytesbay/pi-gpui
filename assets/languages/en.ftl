@@ -27,3 +27,65 @@ hub-close-session = Close "{ $title }"?
 hub-pi-is-still-working-in-this = pi is still working in this session. Closing it stops the run. The session itself is kept.
 hub-close = Close
 hub-cancel = Cancel
+
+## Chat: the command menu, the session tree and the context ring
+
+chat-select = Select
+chat-complete = Complete
+chat-run = Run
+chat-add-the-skill = Add the skill
+chat-close = Close
+chat-loading-the-session-tree = Loading the session tree…
+chat-tree-empty = Nothing here yet: send a message first.
+chat-your-message = Your message
+chat-answer = Answer
+chat-compaction-summary = Compaction summary
+chat-branch-summary = Branch summary
+chat-session-tree = Session tree
+# Under the title: "12 entries, 2 branch points".
+chat-tree-summary = { $entries ->
+    [one] { $entries } entry
+   *[other] { $entries } entries
+}, { $branches ->
+    [0] no branches
+    [one] { $branches } branch point
+   *[other] { $branches } branch points
+}
+chat-move = Move
+chat-branches = Branches
+chat-go-here = Go here
+chat-go-here-summarize = Go here, summarize the branch you leave
+chat-fork-into-a-new-session = Fork into a new session
+chat-context-compacted = Context compacted
+chat-branch-summary-of = Branch summary: { $text }
+# Who wrote an entry of the tree.
+chat-tree-you = You
+# A mark on the entry of the tree the session is at.
+chat-tree-current = current
+chat-context-used = Context { $percent }% used
+chat-context-usage = Context usage
+chat-context-used-of = { $percent }% used · { $tokens } / { $window } tokens
+chat-context-known-later = Known after the next answer · { $window } tokens
+chat-unknown-for-this-model = Unknown for this model
+chat-compacts-automatically-at = Compacts automatically at { $percent }%
+chat-automatic-compaction-is-off = Automatic compaction is off
+chat-context-window = Context window
+chat-last-turn = Last turn
+chat-cache-share = { $percent }% cached
+chat-expires-in = Expires in
+# Instead of the time left, in "Expires in".
+chat-cache-expired = expired
+chat-prompt-cache = Prompt cache
+chat-plan-limits = Plan limits
+# { $time } is a duration: "2h 10m".
+chat-resets-in = resets in { $time }
+# { $limit } is the name of a plan limit: "5 hours", "week".
+chat-limit-used = { $percent }% of { $limit }
+chat-last-answer = Last answer
+chat-speed = Speed
+chat-written = Written
+chat-this-session = This session
+chat-input-output = Input / Output
+chat-cache-read-write = Cache read / write
+chat-cost = Cost
+chat-subscription = Subscription

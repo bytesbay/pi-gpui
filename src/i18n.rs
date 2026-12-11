@@ -65,39 +65,46 @@ macro_rules! t {
     };
     ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
         let mut args = $crate::i18n::Args::new();
-        $( args.set(stringify!($name), $crate::i18n::Arg::into_value($value)); )+
+        $( args.set(stringify!($name), $crate::i18n::Arg::value(&$value)); )+
         $crate::i18n::text($id, Some(&args))
     }};
 }
 
-/// What `t!` takes for a `{ $name }`.
+/// What `t!` takes for a `{ $name }`: text, or a number, which also picks
+/// the plural form. `t!` borrows the value, so nothing is moved into it.
 pub trait Arg {
-    fn into_value(self) -> FluentValue<'static>;
+    fn value(&self) -> FluentValue<'static>;
+}
+
+impl<T: Arg + ?Sized> Arg for &T {
+    fn value(&self) -> FluentValue<'static> {
+        (**self).value()
+    }
 }
 
 macro_rules! text_args {
     ($($kind:ty),+) => {
         $(impl Arg for $kind {
-            fn into_value(self) -> FluentValue<'static> {
+            fn value(&self) -> FluentValue<'static> {
                 FluentValue::String(self.to_string().into())
             }
         })+
     };
 }
 text_args!(
-    &str,
+    str,
     String,
-    &String,
     gpui::SharedString,
-    &gpui::SharedString,
-    std::path::Display<'_>
+    std::path::Display<'_>,
+    std::borrow::Cow<'_, str>,
+    char
 );
 
 macro_rules! number_args {
     ($($kind:ty),+) => {
         $(impl Arg for $kind {
-            fn into_value(self) -> FluentValue<'static> {
-                FluentValue::from(self)
+            fn value(&self) -> FluentValue<'static> {
+                FluentValue::from(*self)
             }
         })+
     };
@@ -423,7 +430,7 @@ mod tests {
         assert_eq!(problems, Vec::<String>::new());
         let count = |count: usize| {
             let mut args = Args::new();
-            args.set("count", Arg::into_value(count));
+            args.set("count", Arg::value(&count));
             catalog.text("sessions", Some(&args))
         };
         assert_eq!(count(1), "1 сессия");
