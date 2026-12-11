@@ -9,148 +9,202 @@
 #       [one] { $count } session
 #      *[other] { $count } sessions
 #   }
-# Keep the ids, the { $names } and the order of the lines as they are.
+# Keep the ids and the { $names } as they are. Shortcuts are written the macOS
+# way (⌘⇧R); on Linux and Windows the app shows them as Ctrl+Shift+R.
+#
+# Not here, and always in English: what pi, the model and plugins write, and
+# the errors a plugin gets back from the app.
 
 # The name of this language, in the language itself.
 language-name = English
 
-## The window without an open session
+## The menu bar
+
+menu-about = About Pi GPUI
+menu-check-for-updates = Check for Updates…
+menu-settings = Settings…
+menu-services = Services
+menu-hide = Hide Pi GPUI
+menu-hide-others = Hide Others
+menu-show-all = Show All
+menu-quit = Quit Pi GPUI
+menu-file = File
+menu-new-session = New Session
+menu-close-session = Close Session
+menu-reload-all-sessions = Reload All Sessions
+menu-add-project = Add Project…
+menu-search-sessions = Search Sessions…
+menu-edit = Edit
+menu-undo = Undo
+menu-redo = Redo
+menu-cut = Cut
+menu-copy = Copy
+menu-paste = Paste
+menu-select-all = Select All
+menu-view = View
+menu-left-panel = Left Panel
+menu-right-panel = Right Panel
+menu-files = Files
+menu-changes = Changes
+menu-session-tree = Session Tree
+menu-change-model = Change Model
+menu-toggle-details = Expand or Collapse Step Details
+menu-enter-full-screen = Enter Full Screen
+menu-window = Window
+menu-minimize = Minimize
+menu-zoom = Zoom
+
+## The title bar
+
+titlebar-working = Working
+titlebar-ready = Ready
+titlebar-stopped = Stopped
+titlebar-settings = Settings
+titlebar-search = Search
+titlebar-reload = Reload all open sessions
+titlebar-session-tree = Session tree
+titlebar-collapse-step-details = Collapse step details
+titlebar-expand-step-details = Expand step details
+titlebar-settings-and-more = Settings and more
+titlebar-left-panel = Left panel
+titlebar-right-panel = Right panel
+titlebar-downloading = Downloading { $version }
+titlebar-restart-to-update = Restart to update
+titlebar-downloaded = Pi GPUI { $version } is downloaded
+titlebar-dismiss = Dismiss
+titlebar-minimize = Minimize
+titlebar-restore = Restore
+titlebar-maximize = Maximize
+titlebar-close = Close
+
+## The side panels
+
+panel-projects = Projects
+panel-files = Files
+panel-changes = Changes
+
+## Tabs and the sidebar
 
 hub-empty-no-projects = Add a project folder to get started
 hub-empty-no-session = Pick a session on the left or start a new one
 hub-add-project = Add project
 hub-new-session = New session
-
-## Closing a session that is still working
-
 hub-close-question = Close "{ $title }"?
 hub-close-about = pi is still working in this session. Closing it stops the run. The session itself is kept.
 hub-close = Close
 hub-cancel = Cancel
-
-## Chat: the command menu, the session tree and the context ring
-
-chat-select = Select
-chat-complete = Complete
-chat-run = Run
-chat-add-the-skill = Add the skill
-chat-close = Close
-chat-loading-the-session-tree = Loading the session tree…
-chat-tree-empty = Nothing here yet: send a message first.
-chat-your-message = Your message
-chat-answer = Answer
-chat-compaction-summary = Compaction summary
-chat-branch-summary = Branch summary
-chat-session-tree = Session tree
-# Under the title: "12 entries, 2 branch points".
-chat-tree-summary = { $entries ->
-    [one] { $entries } entry
-   *[other] { $entries } entries
-}, { $branches ->
-    [0] no branches
-    [one] { $branches } branch point
-   *[other] { $branches } branch points
+hub-projects-not-saved = Could not save the project list: { $error }
+hub-close-all-sessions = Close all sessions
+hub-settings = Settings
+hub-close-settings = Close settings
+hub-close-session = Close session
+hub-search-sessions = Search sessions
+# The menu of a side panel.
+hub-move-to-the-left = Move to the left
+hub-move-to-the-right = Move to the right
+hub-hide-panel = Hide panel
+hub-check-for-updates = Check for Updates
+hub-about = About Pi GPUI
+hub-quit = Quit
+hub-remove-while-running = Work is running: stop it first
+hub-remove-project = Remove from list
+hub-hide-hidden-sessions = Hide hidden sessions
+hub-no-sessions-yet = No sessions yet
+hub-loading-sessions = Loading sessions…
+# The "…" button on a session of the sidebar.
+hub-more = More
+# The eye button on a session of the sidebar.
+hub-show-hidden-toggle = Show
+hub-hide-toggle = Hide
+hub-move-to-trash = Move to Trash
+hub-rename = Rename
+hub-show-session = Show session
+hub-hide-session = Hide session
+hub-delete-menu = Delete…
+hub-session-name = Session name
+hub-pi-not-ready = pi is not ready yet; try again in a moment.
+# { $holder } is the name of another program, or the text of hub-another-app.
+hub-rename-open-elsewhere = This session is open in { $holder }. Rename it there or close it first.
+hub-could-not-rename = Could not rename the session: { $error }
+hub-close-all-about = Closing stops the runs. The sessions themselves are kept.
+hub-close-all = Close All
+hub-delete-question = Delete "{ $title }"?
+hub-delete-about = The session file moves to the Trash, so it can still be restored from there.
+hub-delete-confirm = Delete
+hub-delete-open-elsewhere = This session is open in { $holder }. Close it there first.
+hub-could-not-delete = Could not delete the session: { $error }
+hub-hidden-sessions = { $count ->
+    [one] { $count } hidden session
+   *[other] { $count } hidden sessions
 }
-chat-move = Move
-chat-branches = Branches
-chat-go-here = Go here
-chat-go-here-summarize = Go here, summarize the branch you leave
-chat-fork-into-a-new-session = Fork into a new session
-chat-context-compacted = Context compacted
-chat-branch-summary-of = Branch summary: { $text }
-# Who wrote an entry of the tree.
-chat-tree-you = You
-# A mark on the entry of the tree the session is at.
-chat-tree-current = current
-chat-context-used = Context { $percent }% used
-chat-context-usage = Context usage
-chat-context-used-of = { $percent }% used · { $tokens } / { $window } tokens
-chat-context-known-later = Known after the next answer · { $window } tokens
-chat-unknown-for-this-model = Unknown for this model
-chat-compacts-automatically-at = Compacts automatically at { $percent }%
-chat-automatic-compaction-is-off = Automatic compaction is off
-chat-context-window = Context window
-chat-last-turn = Last turn
-chat-cache-share = { $percent }% cached
-chat-expires-in = Expires in
-# Instead of the time left, in "Expires in".
-chat-cache-expired = expired
-chat-prompt-cache = Prompt cache
-chat-plan-limits = Plan limits
-# { $time } is a duration: "2h 10m".
-chat-resets-in = resets in { $time }
-# { $limit } is the name of a plan limit: "5 hours", "week".
-chat-limit-used = { $percent }% of { $limit }
-chat-last-answer = Last answer
-chat-speed = Speed
-chat-written = Written
-chat-this-session = This session
-chat-input-output = Input / Output
-chat-cache-read-write = Cache read / write
-chat-cost = Cost
-chat-subscription = Subscription
-
-## Chat: the built-in slash commands
-## What each does, as the menu after "/" shows it.
-
-# Where a command of the menu comes from, shown next to it.
-slash-source-app = app
-slash-source-extension = extension
-slash-source-prompt = prompt
-slash-source-skill = skill
-# What a command takes after its name: square brackets when it also runs
-# without it.
-slash-arguments-instructions = [instructions]
-slash-arguments-provider = [provider]
-slash-arguments-name = <name>
-slash-compact = Summarize earlier history to free up context
-slash-tree = Browse the session tree and move to another point
-slash-fork = Fork a new session from one of your messages (opens the tree)
-slash-clone = Copy this session into a new one
-slash-model = Switch the model
-slash-login = Log pi in to a model provider
-slash-logout = Log pi out of a model provider
-slash-new = Start a new session
-slash-name = Rename this session
-slash-session = Show session info, usage and cost
-slash-copy = Copy the last answer
-slash-export = Export the session to HTML
-
-## Chat: a question from pi or a plugin
-
-# In the message field while a question waits for typed text.
-dialog-answer-placeholder = Type your answer. Enter sends it, Esc cancels.
-dialog-yes = Yes
-dialog-no = No
-dialog-answer-below = Answer in the message field below
-dialog-empty-answer = (empty answer)
-dialog-cancelled = Cancelled
-dialog-closed = No longer waiting for an answer
-# What the keys under a question do: "↑↓ choose", "Enter answer", "Esc cancel".
-dialog-key-choose = choose
-dialog-key-answer = answer
-dialog-key-send = send
-dialog-key-cancel = cancel
-dialog-or-type = or type the number or your own answer below
-dialog-pi-is-asking = pi is asking
-dialog-pi-asked = pi asked
-
-## Chat: the full output of a command
-
-log-lines = { $count ->
-    [one] { $count } line
-   *[other] { $count } lines
+hub-close-all-question = { $count ->
+    [one] pi is working in a session. Close all anyway?
+   *[other] pi is working in { $count } sessions. Close all anyway?
 }
-log-loading = Loading the full log…
-log-file-gone = The full log is gone ({ $error }); this is what pi reported.
-log-showing-the-end = Showing the last 16 MB; { $megabytes } MB more are in the log file.
-log-live = Live: the newest output (pi sends up to 2,000 lines or 50 KB). The full log opens here when the command ends.
-log-cut-and-gone = pi cut this output, and its full log file is gone.
-log-no-output-yet = No output yet…
-log-no-output = No output.
-log-copy-the-log = Copy the log
-log-open-in-editor = Open in editor
-log-close = Close
+
+## Notices and questions of the window
+
+hub-up-to-date = Pi GPUI { $version } is up to date.
+hub-update-ready = Pi GPUI { $version } is ready: use "Restart to update" in the title bar.
+hub-update-failed = Update failed: { $error }
+hub-updated = Updated to Pi GPUI { $version } (from { $previous }).
+hub-restart-question = pi is still working. Restart anyway?
+hub-restart-about = Running work stops; the sessions themselves are saved.
+hub-restart = Restart
+hub-reload = Reload
+hub-plugin-needs-session = Open a session first: the plugin has nowhere to insert text.
+# A pi-gpui:// link that points to a folder that is gone.
+hub-link-no-project = Cannot open { $url }: no such project folder.
+# The button of the folder picker.
+hub-add = Add
+hub-picker-failed = Could not open the folder picker: { $error }
+hub-project-still-running = Work is still running in "{ $project }". Stop it before removing the project.
+hub-add-a-project-first = Add a project first.
+hub-another-app = another app
+hub-open-elsewhere = This session is open in { $holder }. Close it there first: pi does not protect a session file from two writers.
+hub-pi-being-checked = pi is still being checked, try again in a moment.
+hub-pi-not-ready-steps = pi is not ready: see the steps in the main area.
+hub-reload-question = { $count ->
+    [one] pi is working in a session. Reload anyway?
+   *[other] pi is working in { $count } sessions. Reload anyway?
+}
+hub-reloaded = { $count ->
+    [one] Reloaded { $count } session.
+   *[other] Reloaded { $count } sessions.
+}
+
+## When pi is missing, too old or too new
+
+setup-checking-pi = Checking pi…
+# The chip at the bottom of the sidebar.
+setup-chip-not-installed = pi not installed
+setup-chip-did-not-start = pi did not start
+setup-chip-update-needed = pi { $version } · update needed
+setup-chip-not-supported = pi { $version } · not supported yet
+setup-install-title = Install pi to get started
+setup-install-about = Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.
+setup-update-title = Update pi
+setup-update-about = pi { $version } is installed. This app needs pi { $needed } or newer.
+setup-newer-title = pi { $major }.{ $minor } is newer than this app
+setup-newer-about = This version of Pi GPUI supports pi { $major }.x. A newer app version may support pi { $installed }.
+setup-failed-title = Could not start pi
+setup-failed-about = pi was found, but `pi --version` did not answer.
+setup-copy = Copy
+setup-check-again = Check again
+setup-checks-on-return = Also checks again when you return to the app
+# Above a command to copy.
+setup-installer = Installer
+setup-npm = Or with npm (Node.js 22.19+)
+setup-pi-documentation = pi documentation
+setup-unusual-place = Installed somewhere unusual? Set PI_EXECUTABLE to its path and reopen the app.
+setup-run-in-a-terminal = Run in a terminal
+setup-update-with-npm = Installed with npm? Run the npm install command again instead.
+setup-found = Found { $program }
+setup-check-for-updates = Check for Updates
+setup-check-pi-again = Check pi again
+setup-found-version = Found pi { $version } at { $program }
+setup-error = Error
+setup-needs-node = pi needs Node.js 22.19 or newer on the same PATH.
 
 ## Chat
 
@@ -254,51 +308,145 @@ chat-earlier-lines = { $count ->
 # How fast an answer was written: "48 tok/s", "1.2k tokens in 25.7 s".
 chat-speed-rate = { $rate } tok/s
 chat-speed-detail = { $tokens } tokens in { $seconds } s
+chat-copy-code = Copy Code
+# Inside "Retry 2/3: …" when pi gives no reason.
+chat-provider-error-short = provider error
 
-## Dates and durations
+## Chat: the command menu, the session tree and the context ring
 
-# { $month } is a number from 1 to 12.
-month-short = { $month ->
-    [1] Jan
-    [2] Feb
-    [3] Mar
-    [4] Apr
-    [5] May
-    [6] Jun
-    [7] Jul
-    [8] Aug
-    [9] Sep
-    [10] Oct
-    [11] Nov
-   *[12] Dec
+chat-select = Select
+chat-complete = Complete
+chat-run = Run
+chat-add-the-skill = Add the skill
+chat-close = Close
+chat-loading-the-session-tree = Loading the session tree…
+chat-tree-empty = Nothing here yet: send a message first.
+chat-your-message = Your message
+chat-answer = Answer
+chat-compaction-summary = Compaction summary
+chat-branch-summary = Branch summary
+chat-session-tree = Session tree
+# Under the title: "12 entries, 2 branch points".
+chat-tree-summary = { $entries ->
+    [one] { $entries } entry
+   *[other] { $entries } entries
+}, { $branches ->
+    [0] no branches
+    [one] { $branches } branch point
+   *[other] { $branches } branch points
 }
-# When a message was sent: "12 Nov 14:05", "12 Nov 2025 14:05" and, in the
-# tooltip, "12 Nov 2025, 14:05:09".
-time-this-year = { $day } { month-short } { $time }
-time-other-year = { $day } { month-short } { $year } { $time }
-time-full = { $day } { month-short } { $year }, { $time }
-# How long ago a session was used, next to it in the sidebar: "now", "5m",
-# "2h", "3d". Keep it short.
-age-now = now
-age-minutes = { $count }m
-age-hours = { $count }h
-age-days = { $count }d
-# How long a tool ran: "850 ms", "4.2 s", "3 m 05 s".
-duration-ms = { $ms } ms
-duration-s = { $seconds } s
-duration-m-s = { $minutes } m { $seconds } s
-# The time left until a limit resets or the prompt cache expires.
-until-under-a-minute = under a minute
-until-minutes = { $minutes } min
-until-hours = { $hours } hr { $minutes } min
-until-days = { $days } d { $hours } h
-# The limits of a subscription plan.
-limit-weekly = weekly limit
-limit-daily = daily limit
-limit-hours = { $hours }-hour limit
-limit-minutes = { $minutes }-minute limit
+chat-move = Move
+chat-branches = Branches
+chat-go-here = Go here
+chat-go-here-summarize = Go here, summarize the branch you leave
+chat-fork-into-a-new-session = Fork into a new session
+chat-context-compacted = Context compacted
+chat-branch-summary-of = Branch summary: { $text }
+# Who wrote an entry of the tree.
+chat-tree-you = You
+# A mark on the entry of the tree the session is at.
+chat-tree-current = current
+chat-context-used = Context { $percent }% used
+chat-context-usage = Context usage
+chat-context-used-of = { $percent }% used · { $tokens } / { $window } tokens
+chat-context-known-later = Known after the next answer · { $window } tokens
+chat-unknown-for-this-model = Unknown for this model
+chat-compacts-automatically-at = Compacts automatically at { $percent }%
+chat-automatic-compaction-is-off = Automatic compaction is off
+chat-context-window = Context window
+chat-last-turn = Last turn
+chat-cache-share = { $percent }% cached
+chat-expires-in = Expires in
+# Instead of the time left, in "Expires in".
+chat-cache-expired = expired
+chat-prompt-cache = Prompt cache
+chat-plan-limits = Plan limits
+# { $time } is one of the "until" texts below: "3 hr 25 min".
+chat-resets-in = resets in { $time }
+# { $limit } is one of the "limit" texts below: "weekly limit".
+chat-limit-used = { $percent }% of { $limit }
+chat-last-answer = Last answer
+chat-speed = Speed
+chat-written = Written
+chat-this-session = This session
+chat-input-output = Input / Output
+chat-cache-read-write = Cache read / write
+chat-cost = Cost
+chat-subscription = Subscription
 
-## Plugins: what a plugin asks and shows in the chat
+## Chat: the commands after "/"
+
+# Where a command of the menu comes from, shown next to it.
+slash-source-app = app
+slash-source-extension = extension
+slash-source-prompt = prompt
+slash-source-skill = skill
+# What a command takes after its name: square brackets when it also runs
+# without it.
+slash-arguments-instructions = [instructions]
+slash-arguments-provider = [provider]
+slash-arguments-name = <name>
+slash-compact = Summarize earlier history to free up context
+slash-tree = Browse the session tree and move to another point
+slash-fork = Fork a new session from one of your messages (opens the tree)
+slash-clone = Copy this session into a new one
+slash-model = Switch the model
+slash-login = Log pi in to a model provider
+slash-logout = Log pi out of a model provider
+slash-new = Start a new session
+slash-name = Rename this session
+slash-session = Show session info, usage and cost
+slash-copy = Copy the last answer
+slash-export = Export the session to HTML
+
+## Chat: a question from pi or a plugin
+
+# In the message field while a question waits for typed text.
+dialog-answer-placeholder = Type your answer. Enter sends it, Esc cancels.
+dialog-yes = Yes
+dialog-no = No
+dialog-answer-below = Answer in the message field below
+dialog-empty-answer = (empty answer)
+dialog-cancelled = Cancelled
+dialog-closed = No longer waiting for an answer
+# What the keys under a question do: "↑↓ choose", "Enter answer", "Esc cancel".
+dialog-key-choose = choose
+dialog-key-answer = answer
+dialog-key-send = send
+dialog-key-cancel = cancel
+dialog-or-type = or type the number or your own answer below
+dialog-pi-is-asking = pi is asking
+dialog-pi-asked = pi asked
+
+## Chat: the full output of a command
+
+log-lines = { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
+log-loading = Loading the full log…
+log-file-gone = The full log is gone ({ $error }); this is what pi reported.
+log-showing-the-end = Showing the last 16 MB; { $megabytes } MB more are in the log file.
+log-live = Live: the newest output (pi sends up to 2,000 lines or 50 KB). The full log opens here when the command ends.
+log-cut-and-gone = pi cut this output, and its full log file is gone.
+log-no-output-yet = No output yet…
+log-no-output = No output.
+log-copy-the-log = Copy the log
+log-open-in-editor = Open in editor
+log-close = Close
+
+## Chat: links to other sessions in a tool call
+
+# A short reason next to a link that cannot be opened, then the long one for
+# its tooltip.
+link-file-not-found = file not found
+link-file-not-found-long = { $file } doesn't exist.
+link-unreadable = can't be read
+link-unreadable-long = { $file } can't be read: { $error }.
+link-not-a-session = not a pi session
+link-not-a-session-long = { $file } isn't a pi session file.
+
+## Plugins
 
 plugin-show = Show
 plugin-hide = Hide
@@ -321,9 +469,6 @@ plugin-click-to-play = Click to play
 plugin-starting = Starting { $title }…
 plugin-type-your-answer = Type your answer
 plugin-other = Other
-
-## Plugins: loading and running
-
 plugin-already-loaded = Plugin { $id } is already loaded; skipped the copy in { $folder }.
 plugin-not-loaded = Plugins not loaded: { $errors }
 plugin-input = Input
@@ -333,45 +478,6 @@ plugin-unavailable = Plugin "{ $name }" is unavailable: { $error }
 plugin-no-messages = Plugin "{ $name }" does not accept messages: { $error }
 plugin-could-not-start = Could not start plugin "{ $name }": { $error }
 plugin-stopped = Plugin "{ $name }" stopped with an error. { $details }
-
-## Settings: logging pi in to a model provider
-
-login-filter-placeholder = Find a provider…
-login-pi-is-not-ready-yet = pi is not ready yet.
-login-your-answer = Your answer
-login-could-not-start-pi = Could not start pi: { $error }
-login-done = pi can use { $provider } now.
-login-done-reloaded = pi can use { $provider } now. Open sessions were reloaded.
-login-done-reload-later = pi can use { $provider } now. Reload sessions (⌘⇧R) when the work is done, so they use it too.
-login-could-not-answer-pi = Could not answer pi: { $error }
-login-logged-out = Logged out of { $provider }. Open sessions keep using it until they reload (⌘⇧R).
-login-about = Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in ~/.pi/agent/auth.json; the app never reads them.
-login-asking-pi-about-providers = Asking pi about providers
-login-could-not-list-providers = Could not list providers: { $error }
-# How a provider that is ready got its credentials.
-login-how-account = account
-login-how-api-key = API key
-login-how-stored = stored credentials
-login-how-environment = environment or models.json
-login-no-provider-yet = pi has no provider set up yet.
-login-ready = Ready
-# Before the row of provider buttons.
-login-log-in-to = Log in to
-login-more-providers = and { $count } more: type to find them
-login-no-provider-matches = No provider matches. pi lists the ones it can log in to.
-login-logging-in-to = Logging in to { $provider }
-login-logged-in-to = Logged in to { $provider }
-login-cancelled = Login to { $provider } cancelled
-login-did-not-finish = Login to { $provider } did not finish
-login-open-in-the-browser = Open in the browser
-login-log-out = Log out
-login-send = Send
-login-use-an-api-key-instead = Use an API key instead
-login-cancel = Cancel
-login-close = Close
-login-could-not-run-pi = could not run pi: { $error }
-login-no-provider-list = pi did not list its providers
-login-logout-failed = pi auth logout failed
 
 ## Search in sessions
 
@@ -402,64 +508,8 @@ search-more-lines = More lines match in this session; open it to see them.
 # The title of the search.
 search-title = Search sessions
 search-close-search = Close search
-
-## Updating the app
-
-update-not-in-dev-build = updates work in the installed app, not in a development build
-update-download-gone = the downloaded update is gone; it will be downloaded again
-update-could-not-restart = could not restart to update: { $error }
-update-app-not-found = could not find the app to relaunch: { $error }
-update-could-not-relaunch = could not relaunch: { $error }; open the app again
-update-unexpected-answer = unexpected answer from GitHub: { $error }
-update-could-not-run-curl = could not run curl: { $error }
-update-github-did-not-answer = GitHub did not answer: { $error }
-update-no-home = no home directory
-update-no-app-inside = the download has no app inside
-update-wrong-app = the download is not Pi GPUI { $version } ({ $identifier } { $found })
-update-cannot-write-move = could not write next to the app in { $folder } ({ $error }); move the app to a folder you can write to
-update-app-does-not-run = the download has no working app: { $error }
-update-wrong-version = the download is not Pi GPUI { $version } ({ $found })
-update-cannot-write = could not write next to the app in { $folder } ({ $error })
-update-could-not-replace = could not replace the app: { $error }
-update-could-not-install = could not install the update: { $error }
-update-app-has-no-name = the app has no name
-update-missing-key = the download has no { $key }
-
-## The menu bar
-
-menu-about = About Pi GPUI
-menu-check-for-updates = Check for Updates…
-menu-settings = Settings…
-menu-services = Services
-menu-hide = Hide Pi GPUI
-menu-hide-others = Hide Others
-menu-show-all = Show All
-menu-quit = Quit Pi GPUI
-menu-file = File
-menu-new-session = New Session
-menu-close-session = Close Session
-menu-reload-all-sessions = Reload All Sessions
-menu-add-project = Add Project…
-menu-search-sessions = Search Sessions…
-menu-edit = Edit
-menu-undo = Undo
-menu-redo = Redo
-menu-cut = Cut
-menu-copy = Copy
-menu-paste = Paste
-menu-select-all = Select All
-menu-view = View
-menu-left-panel = Left Panel
-menu-right-panel = Right Panel
-menu-files = Files
-menu-changes = Changes
-menu-session-tree = Session Tree
-menu-change-model = Change Model
-menu-toggle-details = Expand or Collapse Step Details
-menu-enter-full-screen = Enter Full Screen
-menu-window = Window
-menu-minimize = Minimize
-menu-zoom = Zoom
+search-regex-too-big = the regular expression is too big
+search-untitled-session = Untitled session
 
 ## The Changes panel
 
@@ -468,8 +518,7 @@ changes-added = Added
 changes-deleted = Deleted
 changes-renamed = Renamed
 changes-untracked = Untracked
-# { $status } is one of the five words above.
-changes-renamed-from = { $status } from { $path }
+changes-renamed-from = Renamed from { $path }
 # Above the list: "3 files  +12 −4".
 changes-files = { $count ->
     [one] { $count } file
@@ -499,120 +548,17 @@ files-no-session = Open a session to see its project's files.
 files-could-not-read = Could not read the folder: { $error }
 files-empty = This folder is empty.
 files-refresh = Refresh
+files-open-in-editor = Open in editor
+files-add-to-message = Add to message
+files-copy-relative-path = Copy relative path
 
-## The side panels
-
-panel-projects = Projects
-panel-files = Files
-panel-changes = Changes
-
-## Chat: a code block
-
-chat-copy-code = Copy Code
-
-## Links to other sessions in a tool call
-
-# A short reason next to a link that cannot be opened, then the long one for
-# its tooltip.
-link-file-not-found = file not found
-link-file-not-found-long = { $file } doesn't exist.
-link-unreadable = can't be read
-link-unreadable-long = { $file } can't be read: { $error }.
-link-not-a-session = not a pi session
-link-not-a-session-long = { $file } isn't a pi session file.
-search-regex-too-big = the regular expression is too big
-search-untitled-session = Untitled session
-
-## Deleting a file
-
-trash-failed = the file could not be moved to the Trash
-trash-failed-recycle-bin = the file could not be moved to the Recycle Bin
-trash-no-tool = no trash tool found (install gio, kioclient or trash-cli)
-
-## Running pi
-
-pi-not-found = pi was not found. Install pi or set its path in PI_EXECUTABLE.
-pi-version-unreadable = Could not read the version of { $program }: { $details }
-pi-too-old = Installed pi { $version } ({ $program }) is too old: this app needs pi { $needed } or newer. Update pi, then reopen the app.
-pi-too-new = Installed pi { $version } ({ $program }) is a new major version: this app supports pi { $major }.x. Check for app updates.
-pi-could-not-run-pi = could not run pi: { $error }
-pi-update-failed = pi update failed
-pi-unexpected-output = unexpected output `{ $output }`
-pi-exited-with = exited with { $status }
-pi-timed-out = timed out and could not be stopped: { $error }
-pi-no-answer = no answer within { $seconds } s
-pi-exited-before-rename = pi exited before renaming the session
-pi-rename-failed = rename failed
-pi-process-stopped = the process has stopped
-pi-process-no-input = the process does not accept input
-
-## Settings: the settings file and themes
+## Settings
 
 settings-no-such-theme = No theme "{ $name }" in the themes folder; following the system appearance.
 settings-could-not-save = could not save: { $error }
 settings-not-an-object = the file must contain one JSON object
 settings-theme-file-empty = "themes" has no themes
 settings-theme-needs-background = needs a "background" color (or "style": {"{"}"editor.background"{"}"})
-files-open-in-editor = Open in editor
-files-add-to-message = Add to message
-files-copy-relative-path = Copy relative path
-# Inside "Retry 2/3: …" when pi gives no reason.
-chat-provider-error-short = provider error
-
-## The title bar
-
-titlebar-working = Working
-titlebar-ready = Ready
-titlebar-stopped = Stopped
-titlebar-settings = Settings
-titlebar-search = Search
-titlebar-reload = Reload all open sessions
-titlebar-session-tree = Session tree
-titlebar-collapse-step-details = Collapse step details
-titlebar-expand-step-details = Expand step details
-titlebar-settings-and-more = Settings and more
-titlebar-left-panel = Left panel
-titlebar-right-panel = Right panel
-titlebar-downloading = Downloading { $version }
-titlebar-restart-to-update = Restart to update
-titlebar-downloaded = Pi GPUI { $version } is downloaded
-titlebar-dismiss = Dismiss
-titlebar-minimize = Minimize
-titlebar-restore = Restore
-titlebar-maximize = Maximize
-titlebar-close = Close
-
-## Settings and the title bar: pi's version and updates of pi and its extensions
-
-piup-not-tested-chip = pi { $version } · not tested yet
-piup-not-tested-tooltip = This app was tested with pi up to { $major }.{ $minor }.x. It should work; check for app updates.
-piup-works = Works with this version of Pi GPUI.
-piup-not-tested = Not tested with this app yet (tested up to { $major }.{ $minor }.x). It should work; if something breaks, check for app updates.
-piup-too-new = This app supports pi { $major }.x. Update Pi GPUI first, or wait for a version that supports pi { $latest }.
-piup-title = pi update
-piup-update-pi = Update pi
-piup-updating-pi-to = Updating pi to { $latest }
-piup-check-for-app-updates = Check for app updates
-piup-updating-package = Updating { $package }
-piup-update = Update
-piup-extension-updates = Extension updates
-# After an update. { $label } is one of the "Updating …" texts above.
-piup-done = { $label }: done.
-piup-done-reload = { $label }: done. Open sessions keep the previous version until you reload them (⌘⇧R).
-piup-failed = { $label } failed: { $error }
-# In the title bar, when extensions have updates.
-piup-extensions = { $count ->
-    [one] { $count } extension
-   *[other] { $count } extensions
-}
-piup-update-all = Update all { $count }
-piup-updating-extensions = { $count ->
-    [one] Updating { $count } extension
-   *[other] Updating { $count } extensions
-}
-
-## Settings
-
 # A value typed into a setting of a plugin. { $setting } is its title.
 settings-does-not-fit = "{ $text }" does not fit { $setting }.
 settings-theme-not-loaded = Theme not loaded: { $error }
@@ -662,117 +608,158 @@ settings-code-font-about = Font family of code blocks, tool output and inline co
 settings-code-size = Code size
 settings-code-size-about = Text size of code blocks and tool output.
 
-## When pi is missing, too old or too new
+## Settings: logging pi in to a model provider
 
-setup-checking-pi = Checking pi…
-# The chip at the bottom of the sidebar.
-setup-chip-not-installed = pi not installed
-setup-chip-did-not-start = pi did not start
-setup-chip-update-needed = pi { $version } · update needed
-setup-chip-not-supported = pi { $version } · not supported yet
-setup-install-title = Install pi to get started
-setup-install-about = Pi GPUI is a window for the pi coding agent. Install pi once; your models, extensions and sessions are shared with the terminal.
-setup-update-title = Update pi
-setup-update-about = pi { $version } is installed. This app needs pi { $needed } or newer.
-setup-newer-title = pi { $major }.{ $minor } is newer than this app
-setup-newer-about = This version of Pi GPUI supports pi { $major }.x. A newer app version may support pi { $installed }.
-setup-failed-title = Could not start pi
-setup-failed-about = pi was found, but `pi --version` did not answer.
-setup-copy = Copy
-setup-check-again = Check again
-setup-checks-on-return = Also checks again when you return to the app
-# Above a command to copy.
-setup-installer = Installer
-setup-npm = Or with npm (Node.js 22.19+)
-setup-pi-documentation = pi documentation
-setup-unusual-place = Installed somewhere unusual? Set PI_EXECUTABLE to its path and reopen the app.
-setup-run-in-a-terminal = Run in a terminal
-setup-update-with-npm = Installed with npm? Run the npm install command again instead.
-setup-found = Found { $program }
-setup-check-for-updates = Check for Updates
-setup-check-pi-again = Check pi again
-setup-found-version = Found pi { $version } at { $program }
-setup-error = Error
-setup-needs-node = pi needs Node.js 22.19 or newer on the same PATH.
+login-filter-placeholder = Find a provider…
+login-pi-is-not-ready-yet = pi is not ready yet.
+login-your-answer = Your answer
+login-could-not-start-pi = Could not start pi: { $error }
+login-done = pi can use { $provider } now.
+login-done-reloaded = pi can use { $provider } now. Open sessions were reloaded.
+login-done-reload-later = pi can use { $provider } now. Reload sessions (⌘⇧R) when the work is done, so they use it too.
+login-could-not-answer-pi = Could not answer pi: { $error }
+login-logged-out = Logged out of { $provider }. Open sessions keep using it until they reload (⌘⇧R).
+login-about = Log pi in to a provider with an account or an API key, like /login in pi's terminal. pi does the sign-in and keeps the credentials in ~/.pi/agent/auth.json; the app never reads them.
+login-asking-pi-about-providers = Asking pi about providers
+login-could-not-list-providers = Could not list providers: { $error }
+# How a provider that is ready got its credentials.
+login-how-account = account
+login-how-api-key = API key
+login-how-stored = stored credentials
+login-how-environment = environment or models.json
+login-no-provider-yet = pi has no provider set up yet.
+login-ready = Ready
+# Before the row of provider buttons.
+login-log-in-to = Log in to
+login-more-providers = and { $count } more: type to find them
+login-no-provider-matches = No provider matches. pi lists the ones it can log in to.
+login-logging-in-to = Logging in to { $provider }
+login-logged-in-to = Logged in to { $provider }
+login-cancelled = Login to { $provider } cancelled
+login-did-not-finish = Login to { $provider } did not finish
+login-open-in-the-browser = Open in the browser
+login-log-out = Log out
+login-send = Send
+login-use-an-api-key-instead = Use an API key instead
+login-cancel = Cancel
+login-close = Close
+login-could-not-run-pi = could not run pi: { $error }
+login-no-provider-list = pi did not list its providers
+login-logout-failed = pi auth logout failed
 
-## Tabs and the sidebar
+## pi's version, and updates of pi and its extensions
 
-hub-projects-not-saved = Could not save the project list: { $error }
-hub-close-all-sessions = Close all sessions
-hub-settings = Settings
-hub-close-settings = Close settings
-hub-close-session = Close session
-hub-search-sessions = Search sessions
-# The menu of a side panel.
-hub-move-to-the-left = Move to the left
-hub-move-to-the-right = Move to the right
-hub-hide-panel = Hide panel
-hub-check-for-updates = Check for Updates
-hub-about = About Pi GPUI
-hub-quit = Quit
-hub-remove-while-running = Work is running: stop it first
-hub-remove-project = Remove from list
-hub-hide-hidden-sessions = Hide hidden sessions
-hub-no-sessions-yet = No sessions yet
-hub-loading-sessions = Loading sessions…
-# The "…" button on a session of the sidebar.
-hub-more = More
-# The eye button on a session of the sidebar.
-hub-show-hidden-toggle = Show
-hub-hide-toggle = Hide
-hub-move-to-trash = Move to Trash
-hub-rename = Rename
-hub-show-session = Show session
-hub-hide-session = Hide session
-hub-delete-menu = Delete…
-hub-session-name = Session name
-hub-pi-not-ready = pi is not ready yet; try again in a moment.
-# { $holder } is the name of another program, or the text of hub-another-app.
-hub-rename-open-elsewhere = This session is open in { $holder }. Rename it there or close it first.
-hub-could-not-rename = Could not rename the session: { $error }
-hub-close-all-about = Closing stops the runs. The sessions themselves are kept.
-hub-close-all = Close All
-hub-delete-question = Delete "{ $title }"?
-hub-delete-about = The session file moves to the Trash, so it can still be restored from there.
-hub-delete-confirm = Delete
-hub-delete-open-elsewhere = This session is open in { $holder }. Close it there first.
-hub-could-not-delete = Could not delete the session: { $error }
-hub-hidden-sessions = { $count ->
-    [one] { $count } hidden session
-   *[other] { $count } hidden sessions
+piup-not-tested-chip = pi { $version } · not tested yet
+piup-not-tested-tooltip = This app was tested with pi up to { $major }.{ $minor }.x. It should work; check for app updates.
+piup-works = Works with this version of Pi GPUI.
+piup-not-tested = Not tested with this app yet (tested up to { $major }.{ $minor }.x). It should work; if something breaks, check for app updates.
+piup-too-new = This app supports pi { $major }.x. Update Pi GPUI first, or wait for a version that supports pi { $latest }.
+piup-title = pi update
+piup-update-pi = Update pi
+piup-updating-pi-to = Updating pi to { $latest }
+piup-check-for-app-updates = Check for app updates
+piup-updating-package = Updating { $package }
+piup-update = Update
+piup-extension-updates = Extension updates
+# After an update. { $label } is one of the "Updating …" texts above.
+piup-done = { $label }: done.
+piup-done-reload = { $label }: done. Open sessions keep the previous version until you reload them (⌘⇧R).
+piup-failed = { $label } failed: { $error }
+# In the title bar, when extensions have updates.
+piup-extensions = { $count ->
+    [one] { $count } extension
+   *[other] { $count } extensions
 }
-hub-close-all-question = { $count ->
-    [one] pi is working in a session. Close all anyway?
-   *[other] pi is working in { $count } sessions. Close all anyway?
+piup-update-all = Update all { $count }
+piup-updating-extensions = { $count ->
+    [one] Updating { $count } extension
+   *[other] Updating { $count } extensions
 }
 
-## Notices and questions of the window
+## Running pi
 
-hub-up-to-date = Pi GPUI { $version } is up to date.
-hub-update-ready = Pi GPUI { $version } is ready: use "Restart to update" in the title bar.
-hub-update-failed = Update failed: { $error }
-hub-updated = Updated to Pi GPUI { $version } (from { $previous }).
-hub-restart-question = pi is still working. Restart anyway?
-hub-restart-about = Running work stops; the sessions themselves are saved.
-hub-restart = Restart
-hub-reload = Reload
-hub-plugin-needs-session = Open a session first: the plugin has nowhere to insert text.
-# A pi-gpui:// link that points to a folder that is gone.
-hub-link-no-project = Cannot open { $url }: no such project folder.
-# The button of the folder picker.
-hub-add = Add
-hub-picker-failed = Could not open the folder picker: { $error }
-hub-project-still-running = Work is still running in "{ $project }". Stop it before removing the project.
-hub-add-a-project-first = Add a project first.
-hub-another-app = another app
-hub-open-elsewhere = This session is open in { $holder }. Close it there first: pi does not protect a session file from two writers.
-hub-pi-being-checked = pi is still being checked, try again in a moment.
-hub-pi-not-ready-steps = pi is not ready: see the steps in the main area.
-hub-reload-question = { $count ->
-    [one] pi is working in a session. Reload anyway?
-   *[other] pi is working in { $count } sessions. Reload anyway?
+pi-not-found = pi was not found. Install pi or set its path in PI_EXECUTABLE.
+pi-version-unreadable = Could not read the version of { $program }: { $details }
+pi-too-old = Installed pi { $version } ({ $program }) is too old: this app needs pi { $needed } or newer. Update pi, then reopen the app.
+pi-too-new = Installed pi { $version } ({ $program }) is a new major version: this app supports pi { $major }.x. Check for app updates.
+pi-could-not-run-pi = could not run pi: { $error }
+pi-update-failed = pi update failed
+pi-unexpected-output = unexpected output `{ $output }`
+pi-exited-with = exited with { $status }
+pi-timed-out = timed out and could not be stopped: { $error }
+pi-no-answer = no answer within { $seconds } s
+pi-exited-before-rename = pi exited before renaming the session
+pi-rename-failed = rename failed
+pi-process-stopped = the process has stopped
+pi-process-no-input = the process does not accept input
+
+## Updating the app
+
+update-not-in-dev-build = updates work in the installed app, not in a development build
+update-download-gone = the downloaded update is gone; it will be downloaded again
+update-could-not-restart = could not restart to update: { $error }
+update-app-not-found = could not find the app to relaunch: { $error }
+update-could-not-relaunch = could not relaunch: { $error }; open the app again
+update-unexpected-answer = unexpected answer from GitHub: { $error }
+update-could-not-run-curl = could not run curl: { $error }
+update-github-did-not-answer = GitHub did not answer: { $error }
+update-no-home = no home directory
+update-no-app-inside = the download has no app inside
+update-wrong-app = the download is not Pi GPUI { $version } ({ $identifier } { $found })
+update-cannot-write-move = could not write next to the app in { $folder } ({ $error }); move the app to a folder you can write to
+update-app-does-not-run = the download has no working app: { $error }
+update-wrong-version = the download is not Pi GPUI { $version } ({ $found })
+update-cannot-write = could not write next to the app in { $folder } ({ $error })
+update-could-not-replace = could not replace the app: { $error }
+update-could-not-install = could not install the update: { $error }
+update-app-has-no-name = the app has no name
+update-missing-key = the download has no { $key }
+
+## Deleting a session file
+
+trash-failed = the file could not be moved to the Trash
+trash-failed-recycle-bin = the file could not be moved to the Recycle Bin
+trash-no-tool = no trash tool found (install gio, kioclient or trash-cli)
+
+## Dates and durations
+
+# { $month } is a number from 1 to 12.
+month-short = { $month ->
+    [1] Jan
+    [2] Feb
+    [3] Mar
+    [4] Apr
+    [5] May
+    [6] Jun
+    [7] Jul
+    [8] Aug
+    [9] Sep
+    [10] Oct
+    [11] Nov
+   *[12] Dec
 }
-hub-reloaded = { $count ->
-    [one] Reloaded { $count } session.
-   *[other] Reloaded { $count } sessions.
-}
+# When a message was sent: "12 Nov 14:05", "12 Nov 2025 14:05" and, in the
+# tooltip, "12 Nov 2025, 14:05:09".
+time-this-year = { $day } { month-short } { $time }
+time-other-year = { $day } { month-short } { $year } { $time }
+time-full = { $day } { month-short } { $year }, { $time }
+# How long ago a session was used, next to it in the sidebar: "now", "5m",
+# "2h", "3d". Keep it short.
+age-now = now
+age-minutes = { $count }m
+age-hours = { $count }h
+age-days = { $count }d
+# How long a tool ran: "850 ms", "4.2 s", "3 m 05 s".
+duration-ms = { $ms } ms
+duration-s = { $seconds } s
+duration-m-s = { $minutes } m { $seconds } s
+# The time left until a limit resets or the prompt cache expires.
+until-under-a-minute = under a minute
+until-minutes = { $minutes } min
+until-hours = { $hours } hr { $minutes } min
+until-days = { $days } d { $hours } h
+# The limits of a subscription plan.
+limit-weekly = weekly limit
+limit-daily = daily limit
+limit-hours = { $hours }-hour limit
+limit-minutes = { $minutes }-minute limit

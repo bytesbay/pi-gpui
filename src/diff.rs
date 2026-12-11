@@ -222,11 +222,7 @@ impl DiffPanel {
         let path = file.path.clone();
         let full_path = root.join(&file.path);
         let tooltip = match &file.old_path {
-            Some(old_path) => t!(
-                "changes-renamed-from",
-                status = file.status.description(),
-                path = old_path
-            ),
+            Some(old_path) => t!("changes-renamed-from", path = old_path),
             None => format!(
                 "{}: {}",
                 file.status.description(),
