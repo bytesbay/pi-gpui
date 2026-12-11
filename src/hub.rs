@@ -4269,13 +4269,6 @@ impl HubView {
             this.update(cx, |this, cx| {
                 this.pi_updating = None;
                 let open_sessions = this.workspaces.iter().any(|entry| !entry.chats.is_empty());
-                let reopen = if open_sessions {
-                    crate::keys::in_text(
-                        " Open sessions keep the previous version until you reload them (⌘⇧R).",
-                    )
-                } else {
-                    String::new()
-                };
                 if result.is_ok() {
                     // Drop what was just updated right away; the re-check
                     // below takes a few seconds (npm, `pi list`).
@@ -4289,8 +4282,14 @@ impl HubView {
                     }
                 }
                 this.notice = Some(match result {
-                    Ok(_) => (format!("{label}: done.{reopen}"), Color::Default),
-                    Err(error) => (format!("{label} failed: {error}"), Color::Warning),
+                    Ok(_) if open_sessions => {
+                        (t!("piup-done-reload", label = label), Color::Default)
+                    }
+                    Ok(_) => (t!("piup-done", label = label), Color::Default),
+                    Err(error) => (
+                        t!("piup-failed", label = label, error = error),
+                        Color::Warning,
+                    ),
                 });
                 if updates_pi {
                     // The version gate runs again and then looks for updates.
@@ -4317,7 +4316,7 @@ impl HubView {
             }))
             .child(
                 Label::new(if untested {
-                    format!("pi {} · not tested yet", installation.version)
+                    t!("piup-not-tested-chip", version = installation.version)
                 } else {
                     format!("pi {}", installation.version)
                 })
@@ -4325,10 +4324,10 @@ impl HubView {
                 .color(Color::Muted),
             )
             .when(untested, |this| {
-                this.tooltip(Tooltip::text(format!(
-                    "This app was tested with pi up to {}.{}.x. It should work; check for app updates.",
-                    pi::TESTED_PI.major,
-                    pi::TESTED_PI.minor
+                this.tooltip(Tooltip::text(t!(
+                    "piup-not-tested-tooltip",
+                    major = pi::TESTED_PI.major,
+                    minor = pi::TESTED_PI.minor
                 )))
             })
             .into_any_element()
@@ -4398,11 +4397,7 @@ impl HubView {
         }
         let count = self.pi_updates.packages.len();
         if count > 0 {
-            let text = if count == 1 {
-                "1 extension".to_string()
-            } else {
-                format!("{count} extensions")
-            };
+            let text = t!("piup-extensions", count = count);
             let element = chip(
                 "extension-updates",
                 text,
@@ -4470,25 +4465,21 @@ impl HubView {
             _ => "?".to_string(),
         };
         let (note, color, allowed) = match pi_updates::compatibility(latest) {
-            pi_updates::PiCompatibility::Supported => (
-                "Works with this version of Pi GPUI.".to_string(),
-                Color::Success,
-                true,
-            ),
+            pi_updates::PiCompatibility::Supported => (t!("piup-works"), Color::Success, true),
             pi_updates::PiCompatibility::Untested => (
-                format!(
-                    "Not tested with this app yet (tested up to {}.{}.x). It should work; if something breaks, check for app updates.",
-                    pi::TESTED_PI.major,
-                    pi::TESTED_PI.minor
+                t!(
+                    "piup-not-tested",
+                    major = pi::TESTED_PI.major,
+                    minor = pi::TESTED_PI.minor
                 ),
                 Color::Warning,
                 true,
             ),
             pi_updates::PiCompatibility::NeedsAppUpdate => (
-                format!(
-                    "This app supports pi {}.x. Update Pi GPUI first, or wait for a version that supports pi {}.",
-                    pi::MIN_PI.major,
-                    latest.major
+                t!(
+                    "piup-too-new",
+                    major = pi::MIN_PI.major,
+                    latest = latest.major
                 ),
                 Color::Error,
                 false,
@@ -4496,7 +4487,7 @@ impl HubView {
         };
         self.update_popover_frame(cx)
             .child(
-                Label::new("pi update")
+                Label::new(t!("piup-title"))
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),
             )
@@ -4506,12 +4497,12 @@ impl HubView {
                 h_flex()
                     .gap(px(8.))
                     .child(
-                        Button::new("run-pi-update", "Update pi")
+                        Button::new("run-pi-update", t!("piup-update-pi"))
                             .style(ButtonStyle::Tinted(TintColor::Accent))
                             .disabled(!allowed)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_pi_update(
-                                    format!("Updating pi to {latest}"),
+                                    t!("piup-updating-pi-to", latest = latest),
                                     Vec::new(),
                                     cx,
                                 )
@@ -4519,12 +4510,11 @@ impl HubView {
                     )
                     .when(!allowed, |this| {
                         this.child(
-                            Button::new("pi-update-app", "Check for app updates").on_click(
-                                |_, _, cx| {
+                            Button::new("pi-update-app", t!("piup-check-for-app-updates"))
+                                .on_click(|_, _, cx| {
                                     AutoUpdater::global(cx)
                                         .update(cx, |updater, cx| updater.check(true, cx))
-                                },
-                            ),
+                                }),
                         )
                     }),
             )
@@ -4538,7 +4528,7 @@ impl HubView {
             .enumerate()
             .map(|(index, package)| {
                 let source = package.source.clone();
-                let label = format!("Updating {}", package.name);
+                let label = t!("piup-updating-package", package = package.name);
                 h_flex()
                     .gap(px(8.))
                     .child(
@@ -4555,7 +4545,7 @@ impl HubView {
                     .child(
                         Button::new(
                             ElementId::Name(format!("update-extension-{index}").into()),
-                            "Update",
+                            t!("piup-update"),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.run_pi_update(label.clone(), vec![source.clone()], cx)
@@ -4567,7 +4557,7 @@ impl HubView {
         let count = packages.len();
         self.update_popover_frame(cx)
             .child(
-                Label::new("Extension updates")
+                Label::new(t!("piup-extension-updates"))
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),
             )
@@ -4575,15 +4565,18 @@ impl HubView {
             .when(count > 1, |this| {
                 this.child(
                     h_flex().child(
-                        Button::new("update-all-extensions", format!("Update all {count}"))
-                            .style(ButtonStyle::Tinted(TintColor::Accent))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_pi_update(
-                                    format!("Updating {count} extensions"),
-                                    vec!["--extensions".to_string()],
-                                    cx,
-                                )
-                            })),
+                        Button::new(
+                            "update-all-extensions",
+                            t!("piup-update-all", count = count),
+                        )
+                        .style(ButtonStyle::Tinted(TintColor::Accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_pi_update(
+                                t!("piup-updating-extensions", count = count),
+                                vec!["--extensions".to_string()],
+                                cx,
+                            )
+                        })),
                     ),
                 )
             })

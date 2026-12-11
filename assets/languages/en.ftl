@@ -567,3 +567,32 @@ titlebar-minimize = Minimize
 titlebar-restore = Restore
 titlebar-maximize = Maximize
 titlebar-close = Close
+
+## Settings and the title bar: pi's version and updates of pi and its extensions
+
+piup-not-tested-chip = pi { $version } · not tested yet
+piup-not-tested-tooltip = This app was tested with pi up to { $major }.{ $minor }.x. It should work; check for app updates.
+piup-works = Works with this version of Pi GPUI.
+piup-not-tested = Not tested with this app yet (tested up to { $major }.{ $minor }.x). It should work; if something breaks, check for app updates.
+piup-too-new = This app supports pi { $major }.x. Update Pi GPUI first, or wait for a version that supports pi { $latest }.
+piup-title = pi update
+piup-update-pi = Update pi
+piup-updating-pi-to = Updating pi to { $latest }
+piup-check-for-app-updates = Check for app updates
+piup-updating-package = Updating { $package }
+piup-update = Update
+piup-extension-updates = Extension updates
+# After an update. { $label } is one of the "Updating …" texts above.
+piup-done = { $label }: done.
+piup-done-reload = { $label }: done. Open sessions keep the previous version until you reload them (⌘⇧R).
+piup-failed = { $label } failed: { $error }
+# In the title bar, when extensions have updates.
+piup-extensions = { $count ->
+    [one] { $count } extension
+   *[other] { $count } extensions
+}
+piup-update-all = Update all { $count }
+piup-updating-extensions = { $count ->
+    [one] Updating { $count } extension
+   *[other] Updating { $count } extensions
+}

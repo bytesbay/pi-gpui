@@ -92,7 +92,8 @@ fn linux_text(text: &str) -> String {
         }
         let mut shortcut = String::from(character);
         while let Some(&next) = characters.peek() {
-            if is_modifier(next) || next.is_alphanumeric() || next == '↩' || next == ',' {
+            // Latin letters only: in Chinese the sentence goes on without a space.
+            if is_modifier(next) || next.is_ascii_alphanumeric() || next == '↩' || next == ',' {
                 shortcut.push(next);
                 characters.next();
             } else {

@@ -225,7 +225,7 @@ impl HubView {
             self.restart_sessions(cx);
             t!("login-done-reloaded", provider = provider)
         } else {
-            crate::keys::in_text(&t!("login-done-reload-later", provider = provider))
+            t!("login-done-reload-later", provider = provider)
         };
         if let Some(providers) = &mut self.providers {
             providers.message = Some((message, Color::Success));
@@ -306,10 +306,7 @@ impl HubView {
                 if let Some(providers) = &mut this.providers {
                     providers.logging_out = None;
                     providers.message = Some(match result {
-                        Ok(()) => (
-                            crate::keys::in_text(&t!("login-logged-out", provider = provider)),
-                            Color::Muted,
-                        ),
+                        Ok(()) => (t!("login-logged-out", provider = provider), Color::Muted),
                         Err(error) => (error, Color::Error),
                     });
                 }

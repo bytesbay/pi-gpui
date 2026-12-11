@@ -54,7 +54,14 @@ pub struct Language {
 /// The text of `id` in the chosen language, with `args` filled in. Used
 /// through `t!`.
 pub fn text(id: &str, args: Option<&Args>) -> String {
-    catalog().text(id, args)
+    let text = catalog().text(id, args);
+    // A catalog writes shortcuts the macOS way, "⌘⇧R"; on Linux and Windows
+    // that reads "Ctrl+Shift+R".
+    if cfg!(target_os = "macos") || !text.contains(['⌘', '⌃', '⌥', '⇧']) {
+        text
+    } else {
+        crate::keys::in_text(&text)
+    }
 }
 
 /// `t!("id")`, or `t!("id", name = value, count = 3)` for a text with
