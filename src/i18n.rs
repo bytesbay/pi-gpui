@@ -29,6 +29,7 @@ const NAME_ID: &str = "language-name";
 const BUILT_IN: &[(&str, &str)] = &[
     ("en", include_str!("../assets/languages/en.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
+    ("uk", include_str!("../assets/languages/uk.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
