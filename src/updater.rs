@@ -156,12 +156,7 @@ impl AutoUpdater {
         }
         let Some(bundle) = self.bundle.clone() else {
             if manual {
-                self.report(
-                    UpdateStatus::Failed(
-                        "updates work in the installed app, not in a development build".to_string(),
-                    ),
-                    cx,
-                );
+                self.report(UpdateStatus::Failed(t!("update-not-in-dev-build")), cx);
             }
             return;
         };
@@ -263,9 +258,7 @@ impl AutoUpdater {
             Ok(staged) if staged.is_dir() => staged,
             Ok(_) => {
                 self.status = UpdateStatus::Idle;
-                self.manual_result = Some(UpdateStatus::Failed(
-                    "the downloaded update is gone; it will be downloaded again".to_string(),
-                ));
+                self.manual_result = Some(UpdateStatus::Failed(t!("update-download-gone")));
                 cx.notify();
                 return;
             }
@@ -310,8 +303,9 @@ impl AutoUpdater {
         );
         if let Err(error) = run_powershell(&script) {
             self.status = UpdateStatus::Idle;
-            self.manual_result = Some(UpdateStatus::Failed(format!(
-                "could not restart to update: {error}"
+            self.manual_result = Some(UpdateStatus::Failed(t!(
+                "update-could-not-restart",
+                error = error
             )));
             cx.notify();
             return;
@@ -329,8 +323,9 @@ impl AutoUpdater {
             None => match std::env::current_exe() {
                 Ok(executable) => format!("exec {}", shell_quote(&executable)),
                 Err(error) => {
-                    self.manual_result = Some(UpdateStatus::Failed(format!(
-                        "could not find the app to relaunch: {error}"
+                    self.manual_result = Some(UpdateStatus::Failed(t!(
+                        "update-app-not-found",
+                        error = error
                     )));
                     cx.notify();
                     return;
@@ -350,8 +345,9 @@ impl AutoUpdater {
             .spawn();
         if let Err(error) = spawned {
             self.status = UpdateStatus::Idle;
-            self.manual_result = Some(UpdateStatus::Failed(format!(
-                "could not relaunch: {error}; open the app again"
+            self.manual_result = Some(UpdateStatus::Failed(t!(
+                "update-could-not-relaunch",
+                error = error
             )));
             cx.notify();
             return;
@@ -368,8 +364,9 @@ impl AutoUpdater {
             None => match std::env::current_exe() {
                 Ok(executable) => executable,
                 Err(error) => {
-                    self.manual_result = Some(UpdateStatus::Failed(format!(
-                        "could not find the app to relaunch: {error}"
+                    self.manual_result = Some(UpdateStatus::Failed(t!(
+                        "update-app-not-found",
+                        error = error
                     )));
                     cx.notify();
                     return;
@@ -384,8 +381,9 @@ impl AutoUpdater {
         );
         if let Err(error) = run_powershell(&script) {
             self.status = UpdateStatus::Idle;
-            self.manual_result = Some(UpdateStatus::Failed(format!(
-                "could not relaunch: {error}; open the app again"
+            self.manual_result = Some(UpdateStatus::Failed(t!(
+                "update-could-not-relaunch",
+                error = error
             )));
             cx.notify();
             return;
@@ -409,7 +407,7 @@ const RELEASES_TRIED: usize = 5;
 fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Release>, String> {
     let url = format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=30");
     let releases: Value = serde_json::from_slice(&fetch(&url, current)?)
-        .map_err(|error| format!("unexpected answer from GitHub: {error}"))?;
+        .map_err(|error| t!("update-unexpected-answer", error = error))?;
     for release in newer_releases(&releases, current, &asset_suffix(std::env::consts::ARCH))
         .into_iter()
         .take(RELEASES_TRIED)
@@ -443,13 +441,13 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
     crate::platform::hide_console(&mut command);
     let output = command
         .output()
-        .map_err(|error| format!("could not run curl: {error}"))?;
+        .map_err(|error| t!("update-could-not-run-curl", error = error))?;
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        Err(format!(
-            "GitHub did not answer: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+        Err(t!(
+            "update-github-did-not-answer",
+            error = String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
 }
@@ -521,7 +519,7 @@ fn release_supports(compat: &Value, pi: Version) -> bool {
 /// running app (same volume, so the restart is two renames).
 fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     let cache = crate::sessions::app_cache_directory()
-        .ok_or("no home directory")?
+        .ok_or(t!("update-no-home"))?
         .join("updates")
         .join(release.version.to_string());
     let _ = std::fs::remove_dir_all(&cache);
@@ -548,24 +546,29 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
         .flatten()
         .map(|entry| entry.path())
         .find(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .ok_or("the download has no app inside")?;
+        .ok_or(t!("update-no-app-inside"))?;
 
     let plist = app.join("Contents/Info.plist");
     let identifier = plist_value(&plist, "CFBundleIdentifier")?;
     let version = plist_value(&plist, "CFBundleShortVersionString")?;
     if identifier != BUNDLE_ID || Version::find_in(&version) != Some(release.version) {
-        return Err(format!(
-            "the download is not Pi GPUI {} ({identifier} {version})",
-            release.version
+        return Err(t!(
+            "update-wrong-app",
+            version = release.version,
+            identifier = identifier,
+            found = version
         ));
     }
 
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
     run(Command::new("ditto").arg(&app).arg(&staged)).map_err(|error| {
-        format!(
-            "could not write next to the app in {} ({error}); move the app to a folder you can write to",
-            bundle.parent().map_or_else(String::new, |parent| parent.display().to_string())
+        t!(
+            "update-cannot-write-move",
+            folder = bundle
+                .parent()
+                .map_or_else(String::new, |parent| parent.display().to_string()),
+            error = error
         )
     })?;
     let _ = std::fs::remove_dir_all(&cache);
@@ -592,23 +595,24 @@ fn stage_linux(
     let output = Command::new(&binary)
         .arg("--version")
         .output()
-        .map_err(|error| format!("the download has no working app: {error}"))?;
+        .map_err(|error| t!("update-app-does-not-run", error = error))?;
     let reported = String::from_utf8_lossy(&output.stdout);
     if Version::find_in(&reported) != Some(release.version) {
-        return Err(format!(
-            "the download is not Pi GPUI {} ({})",
-            release.version,
-            reported.trim()
+        return Err(t!(
+            "update-wrong-version",
+            version = release.version,
+            found = reported.trim()
         ));
     }
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
     run(Command::new("cp").arg("-a").arg(&app).arg(&staged)).map_err(|error| {
-        format!(
-            "could not write next to the app in {} ({error})",
-            bundle
+        t!(
+            "update-cannot-write",
+            folder = bundle
                 .parent()
-                .map_or_else(String::new, |parent| parent.display().to_string())
+                .map_or_else(String::new, |parent| parent.display().to_string()),
+            error = error
         )
     })?;
     let _ = std::fs::remove_dir_all(cache);
@@ -636,23 +640,24 @@ fn stage_windows(
     let output = Command::new(&binary)
         .arg("--version")
         .output()
-        .map_err(|error| format!("the download has no working app: {error}"))?;
+        .map_err(|error| t!("update-app-does-not-run", error = error))?;
     let reported = String::from_utf8_lossy(&output.stdout);
     if Version::find_in(&reported) != Some(release.version) {
-        return Err(format!(
-            "the download is not Pi GPUI {} ({})",
-            release.version,
-            reported.trim()
+        return Err(t!(
+            "update-wrong-version",
+            version = release.version,
+            found = reported.trim()
         ));
     }
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
     copy_directory(&app, &staged).map_err(|error| {
-        format!(
-            "could not write next to the app in {} ({error})",
-            bundle
+        t!(
+            "update-cannot-write",
+            folder = bundle
                 .parent()
-                .map_or_else(String::new, |parent| parent.display().to_string())
+                .map_or_else(String::new, |parent| parent.display().to_string()),
+            error = error
         )
     })?;
     let _ = std::fs::remove_dir_all(cache);
@@ -681,7 +686,7 @@ fn copy_directory(from: &Path, to: &Path) -> std::io::Result<()> {
 fn swap_in_staged(bundle: &Path) -> Result<PathBuf, String> {
     let staged = staged_path(bundle)?;
     if !staged.is_dir() {
-        return Err("the downloaded update is gone; it will be downloaded again".to_string());
+        return Err(t!("update-download-gone"));
     }
     let old = bundle.with_file_name(format!(
         ".{}.old",
@@ -691,10 +696,10 @@ fn swap_in_staged(bundle: &Path) -> Result<PathBuf, String> {
             .unwrap_or("app")
     ));
     let _ = std::fs::remove_dir_all(&old);
-    std::fs::rename(bundle, &old).map_err(|error| format!("could not replace the app: {error}"))?;
+    std::fs::rename(bundle, &old).map_err(|error| t!("update-could-not-replace", error = error))?;
     if let Err(error) = std::fs::rename(&staged, bundle) {
         let _ = std::fs::rename(&old, bundle);
-        return Err(format!("could not install the update: {error}"));
+        return Err(t!("update-could-not-install", error = error));
     }
     Ok(old)
 }
@@ -703,7 +708,7 @@ fn staged_path(bundle: &Path) -> Result<PathBuf, String> {
     let name = bundle
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or("the app has no name")?;
+        .ok_or(t!("update-app-has-no-name"))?;
     Ok(bundle.with_file_name(format!(".{name}.update")))
 }
 
@@ -714,7 +719,7 @@ fn plist_value(plist: &Path, key: &str) -> Result<String, String> {
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!("the download has no {key}"));
+        return Err(t!("update-missing-key", key = key));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }

@@ -98,6 +98,8 @@ text_args!(
     std::path::Display<'_>,
     std::borrow::Cow<'_, str>,
     std::io::Error,
+    serde_json::Error,
+    crate::pi::Version,
     char
 );
 

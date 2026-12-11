@@ -388,3 +388,25 @@ search-more-lines = More lines match in this session; open it to see them.
 # The title of the search.
 search-title = Search sessions
 search-close-search = Close search
+
+## Updating the app
+
+update-not-in-dev-build = updates work in the installed app, not in a development build
+update-download-gone = the downloaded update is gone; it will be downloaded again
+update-could-not-restart = could not restart to update: { $error }
+update-app-not-found = could not find the app to relaunch: { $error }
+update-could-not-relaunch = could not relaunch: { $error }; open the app again
+update-unexpected-answer = unexpected answer from GitHub: { $error }
+update-could-not-run-curl = could not run curl: { $error }
+update-github-did-not-answer = GitHub did not answer: { $error }
+update-no-home = no home directory
+update-no-app-inside = the download has no app inside
+update-wrong-app = the download is not Pi GPUI { $version } ({ $identifier } { $found })
+update-cannot-write-move = could not write next to the app in { $folder } ({ $error }); move the app to a folder you can write to
+update-app-does-not-run = the download has no working app: { $error }
+update-wrong-version = the download is not Pi GPUI { $version } ({ $found })
+update-cannot-write = could not write next to the app in { $folder } ({ $error })
+update-could-not-replace = could not replace the app: { $error }
+update-could-not-install = could not install the update: { $error }
+update-app-has-no-name = the app has no name
+update-missing-key = the download has no { $key }
