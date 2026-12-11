@@ -736,7 +736,11 @@ fn run(command: &mut Command) -> Result<(), String> {
 fn running_bundle() -> Option<PathBuf> {
     // Without Windows' verbatim prefix, which PowerShell's `Move-Item` and
     // `cmd.exe` do not take.
-    let executable = crate::platform::canonical(&std::env::current_exe().ok()?).ok()?;
+    bundle_of(&crate::platform::canonical(&std::env::current_exe().ok()?).ok()?)
+}
+
+/// The bundle `executable` belongs to, if it is one the app updates.
+fn bundle_of(executable: &Path) -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         let bin = executable.parent()?;
         let prefix = bin.parent()?;
@@ -745,8 +749,13 @@ fn running_bundle() -> Option<PathBuf> {
     }
     let contents = executable.parent()?.parent()?;
     let bundle = contents.parent()?;
-    (contents.file_name()? == "Contents" && bundle.extension()? == "app")
-        .then(|| bundle.to_path_buf())
+    if contents.file_name()? != "Contents" || bundle.extension()? != "app" {
+        return None;
+    }
+    // A local build is another app ("Pi GPUI Dev", see script/bundle.sh): a
+    // release put in its place would be the release under the wrong name.
+    let identifier = plist_value(&contents.join("Info.plist"), "CFBundleIdentifier").ok()?;
+    (identifier == BUNDLE_ID).then(|| bundle.to_path_buf())
 }
 
 /// Testing aid: `PI_GPUI_PRETEND_VERSION=1.4.0` makes the app believe it is
@@ -862,6 +871,40 @@ mod tests {
                 .collect();
             assert_eq!(taken, [os]);
         }
+    }
+
+    /// Only the release bundle updates itself; a local "Pi GPUI Dev" build
+    /// and a bare binary do not.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_release_bundle_is_updated() {
+        let root = std::env::temp_dir().join(format!("pi-gpui-bundles-{}", std::process::id()));
+        let bundle = |name: &str, identifier: Option<&str>| {
+            let contents = root.join(name).join("Contents");
+            std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+            if let Some(identifier) = identifier {
+                std::fs::write(
+                    contents.join("Info.plist"),
+                    format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+                         <key>CFBundleIdentifier</key><string>{identifier}</string></dict></plist>"
+                    ),
+                )
+                .unwrap();
+            }
+            contents.join("MacOS/pi-gpui")
+        };
+        assert_eq!(
+            bundle_of(&bundle("Pi GPUI.app", Some(BUNDLE_ID))),
+            Some(root.join("Pi GPUI.app"))
+        );
+        assert_eq!(
+            bundle_of(&bundle("Pi GPUI Dev.app", Some("dev.pi-gpui.dev"))),
+            None
+        );
+        assert_eq!(bundle_of(&bundle("Broken.app", None)), None);
+        assert_eq!(bundle_of(&root.join("target/release/pi-gpui")), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

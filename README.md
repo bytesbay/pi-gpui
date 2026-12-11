@@ -183,13 +183,15 @@ So far the app was only started on Windows 10 and Windows 11; nobody has gone th
 ```sh
 cargo run [-- /path/to/project]
 cargo test && cargo clippy --all-targets
-script/bundle.sh          # macOS: target/release/Pi GPUI.app
+script/bundle.sh          # macOS: target/release/Pi GPUI Dev.app
 script/bundle-linux.sh    # Linux: target/release/pi-gpui.app and the release tarball
 script/bundle-windows.ps1 # Windows: target/release/pi-gpui.app and the release zip
 script/release.sh       # tag the Cargo.toml version; CI builds and publishes the release
 ```
 
 Rust 1.90 (pinned). On macOS you need Xcode; shaders compile at startup, so the Metal Toolchain is not needed. On Debian and Ubuntu `script/linux-deps.sh` installs the libraries the build needs (xkbcommon, Wayland, XCB, fontconfig, freetype); other distributions have the same ones under their own names. On Windows the "Desktop development with C++" workload of Visual Studio Build Tools and the Windows SDK are enough; release builds compile the HLSL shaders with the SDK's `fxc.exe`. The bundle scripts write `THIRD_PARTY_LICENSES.txt` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`); without it they skip that file outside CI. Set `PI_GPUI_PRETEND_VERSION=<older>` to try the update flow against a real release.
+
+On macOS a local build is its own app, `Pi GPUI Dev.app` with the id `dev.pi-gpui.dev`: it does not update itself, does not take `pi-gpui://` links, and keeps its own macOS permissions. macOS ties a permission such as Accessibility to the app's id and signature, and a local build has a new ad-hoc signature every time, so under the release's id it would break the installed app's permissions. Only a build signed with `SIGN_IDENTITY` (the release workflow) is `Pi GPUI.app`.
 
 Working on the Linux app from a Mac: [docs/LINUX_VM.md](docs/LINUX_VM.md) describes a local VM with a desktop that can be built in, clicked and screenshotted from the command line.
 

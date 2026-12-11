@@ -43,7 +43,8 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           arch=$(uname -m | sed 's/arm64/aarch64/')
           asset="target/release/Pi-GPUI-$version-$arch.zip"
-          ditto -c -k --sequesterRsrc --keepParent "target/release/Pi GPUI.app" "$asset"
+          # Without a signing identity the bundle is "Pi GPUI Dev.app".
+          ditto -c -k --sequesterRsrc --keepParent "target/release/Pi GPUI Dev.app" "$asset"
 
       - uses: actions/upload-artifact@v4
         with:
