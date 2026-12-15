@@ -153,7 +153,7 @@ hub-add = Hinzufügen
 hub-picker-failed = Die Ordnerauswahl konnte nicht geöffnet werden: { $error }
 hub-project-still-running = In „{ $project }“ läuft noch Arbeit. Vor dem Entfernen des Projekts stoppen.
 hub-add-a-project-first = Zuerst ein Projekt hinzufügen.
-hub-another-app = eine andere App
+hub-another-app = einer anderen App
 hub-open-elsewhere = Diese Sitzung ist in { $holder } geöffnet. Dort zuerst schließen: pi schützt eine Sitzungsdatei nicht vor zwei Schreibern.
 hub-pi-being-checked = pi wird noch geprüft, in einem Moment erneut versuchen.
 hub-pi-not-ready-steps = pi ist nicht bereit: siehe die Schritte im Hauptbereich.
@@ -336,7 +336,7 @@ chat-fork-into-a-new-session = In eine neue Sitzung forken
 chat-context-compacted = Kontext komprimiert
 chat-branch-summary-of = Branch-Zusammenfassung: { $text }
 # Who wrote an entry of the tree.
-chat-tree-you = Eigene Nachricht
+chat-tree-you = Du
 # A mark on the entry of the tree the session is at.
 chat-tree-current = aktuell
 chat-context-used = Kontext zu { $percent }% belegt
@@ -357,7 +357,7 @@ chat-plan-limits = Tariflimits
 # { $time } is one of the "until" texts below: "3 hr 25 min".
 chat-resets-in = zurückgesetzt in { $time }
 # { $limit } is one of the "limit" texts below: "weekly limit".
-chat-limit-used = { $percent }% von { $limit }
+chat-limit-used = { $percent }% ausgeschöpft ({ $limit })
 chat-last-answer = Letzte Antwort
 chat-speed = Geschwindigkeit
 chat-written = Geschrieben
@@ -497,7 +497,7 @@ search-matches = { $matches ->
    *[other] { $shown } Treffer
 }
 search-searching = Wird gesucht
-search-more-lines = In dieser Sitzung passen weitere Zeilen; Sitzung öffnen, um sie zu sehen.
+search-more-lines = In dieser Sitzung gibt es weitere Treffer; Sitzung öffnen, um sie zu sehen.
 # The title of the search.
 search-title = Sitzungen durchsuchen
 search-close-search = Suche schließen
@@ -615,7 +615,7 @@ login-could-not-start-pi = pi konnte nicht gestartet werden: { $error }
 login-done = pi kann jetzt { $provider } nutzen.
 login-done-reloaded = pi kann jetzt { $provider } nutzen. Geöffnete Sitzungen wurden neu geladen.
 login-done-reload-later = pi kann jetzt { $provider } nutzen. Sitzungen neu laden (⌘⇧R), wenn die Arbeit fertig ist, damit sie es auch nutzen.
-login-could-not-answer-pi = pi konnte nicht geantwortet werden: { $error }
+login-could-not-answer-pi = Die Antwort an pi konnte nicht gesendet werden: { $error }
 login-logged-out = Von { $provider } abgemeldet. Geöffnete Sitzungen nutzen es weiter, bis sie neu geladen werden (⌘⇧R).
 login-about = pi bei einem Provider mit einem Konto oder einem API-Schlüssel anmelden, wie /login im Terminal von pi. pi führt die Anmeldung aus und bewahrt die Zugangsdaten in { $file } auf; die App liest sie nie.
 login-asking-pi-about-providers = pi wird nach Providern gefragt
@@ -654,12 +654,12 @@ piup-not-tested = Mit dieser App noch nicht getestet (getestet bis { $major }.{ 
 piup-too-new = Diese App unterstützt pi { $major }.x. Zuerst Pi GPUI aktualisieren oder auf eine Version warten, die pi { $latest } unterstützt.
 piup-title = pi-Update
 piup-update-pi = pi aktualisieren
-piup-updating-pi-to = pi wird auf { $latest } aktualisiert
+piup-updating-pi-to = Aktualisierung von pi auf { $latest }
 piup-check-for-app-updates = Nach App-Updates suchen
-piup-updating-package = { $package } wird aktualisiert
+piup-updating-package = Aktualisierung von { $package }
 piup-update = Aktualisieren
 piup-extension-updates = Erweiterungs-Updates
-# After an update. { $label } is one of the "Updating …" texts above.
+# After an update. { $label } is one of the update labels above.
 piup-done = { $label }: fertig.
 piup-done-reloaded = { $label }: fertig. Geöffnete Sitzungen wurden neu geladen.
 # Some sessions were reloaded; these were not, because pi is working in them.
@@ -672,8 +672,8 @@ piup-extensions = { $count ->
 }
 piup-update-all = Alle { $count } aktualisieren
 piup-updating-extensions = { $count ->
-    [one] { $count } Erweiterung wird aktualisiert
-   *[other] { $count } Erweiterungen werden aktualisiert
+    [one] Aktualisierung von { $count } Erweiterung
+   *[other] Aktualisierung von { $count } Erweiterungen
 }
 
 ## Running pi
@@ -741,11 +741,11 @@ month-short = { $month ->
     [11] Nov
    *[12] Dez
 }
-# When a message was sent: "12 Nov 14:05", "12 Nov 2025 14:05" and, in the
-# tooltip, "12 Nov 2025, 14:05:09".
-time-this-year = { $day } { month-short } { $time }
-time-other-year = { $day } { month-short } { $year } { $time }
-time-full = { $day } { month-short } { $year }, { $time }
+# When a message was sent: "12. Nov 14:05", "12. Nov 2025 14:05" and, in the
+# tooltip, "12. Nov 2025, 14:05:09".
+time-this-year = { $day }. { month-short } { $time }
+time-other-year = { $day }. { month-short } { $year } { $time }
+time-full = { $day }. { month-short } { $year }, { $time }
 # How long ago a session was used, next to it in the sidebar: "now", "5m",
 # "2h", "3d". Keep it short.
 age-now = jetzt
@@ -760,7 +760,7 @@ duration-m-s = { $minutes } Min. { $seconds } s
 until-under-a-minute = unter einer Minute
 until-minutes = { $minutes } Min.
 until-hours = { $hours } Std. { $minutes } Min.
-until-days = { $days } T { $hours } Std.
+until-days = { $days } T. { $hours } Std.
 # The limits of a subscription plan.
 limit-weekly = Wochenlimit
 limit-daily = Tageslimit
