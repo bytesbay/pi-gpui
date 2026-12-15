@@ -483,8 +483,8 @@ impl HubView {
                         .child(
                             div().w(px(26.)).flex_none().pt(px(1.)).child(
                                 Label::new(match hit.role {
-                                    Role::User => "you",
-                                    Role::Assistant => "pi",
+                                    Role::User => t!("chat-tree-you"),
+                                    Role::Assistant => "pi".into(),
                                 })
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder),
