@@ -704,6 +704,7 @@ update-app-not-found = Die App zum Neustarten konnte nicht gefunden werden: { $e
 update-could-not-relaunch = Neustart nicht möglich: { $error }; die App erneut öffnen
 update-unexpected-answer = unerwartete Antwort von GitHub: { $error }
 update-could-not-run-curl = curl konnte nicht ausgeführt werden: { $error }
+update-rate-limited = GitHub begrenzt Update-Prüfungen aus diesem Netzwerk gerade. Die App versucht es später von selbst erneut.
 update-github-did-not-answer = GitHub hat nicht geantwortet: { $error }
 update-no-home = kein Home-Verzeichnis
 update-no-app-inside = der Download enthält keine App
