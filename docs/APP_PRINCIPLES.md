@@ -56,7 +56,7 @@ untested(pi)  = (pi.major, pi.minor) > (TESTED_PI.major, TESTED_PI.minor)
 |---|---|---|
 | 1.4.0 / 1.4 | 1.3.9 | Refused: update pi |
 | 1.4.0 / 1.4 | 1.4.7 | Supported |
-| 1.4.0 / 1.4 | 1.6.0 | Runs, marked "not tested yet" |
+| 1.4.0 / 1.4 | 1.11.0 | Runs, marked "not tested yet" |
 | 1.4.0 / 1.4 | 2.0.0 | Refused: check for app updates |
 
 This is common practice for clients of tools made by others (compare kubectl's version skew or the `engines` range of VS Code extensions): a new pi minor does not break the app, and the app version describes the app.
