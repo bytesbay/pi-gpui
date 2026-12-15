@@ -14,7 +14,7 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection,
+    Pixels, Point, ScrollHandle, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection,
     UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
@@ -346,6 +346,8 @@ pub struct TextInput {
     /// Painted chip rectangles (window coordinates) and their attachment.
     chip_bounds: Vec<(Bounds<Pixels>, usize)>,
     hovered_chip: Option<usize>,
+    /// The running paste; a new paste cancels the previous one.
+    _paste_task: Task<()>,
 }
 
 impl TextInput {
@@ -375,6 +377,7 @@ impl TextInput {
             attachments: Vec::new(),
             chip_bounds: Vec::new(),
             hovered_chip: None,
+            _paste_task: Task::ready(()),
         }
     }
 
@@ -1048,30 +1051,45 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if self.attachments_enabled {
-            // Like pi's terminal UI: copied files first, then an image, then text.
-            let files = crate::platform::clipboard_file_paths();
-            if !files.is_empty() {
-                self.attach_paths(&files, cx);
-                return;
-            }
-            let image = cx.read_from_clipboard().and_then(|item| {
-                item.entries().iter().find_map(|entry| match entry {
-                    gpui::ClipboardEntry::Image(image) => Some(image.clone()),
-                    _ => None,
-                })
-            });
-            if let Some(image) = image {
-                match attachments::save_clipboard_image(&image) {
-                    Ok(path) => {
-                        let label = self.image_label();
-                        self.insert_attachment(label, path, AttachmentKind::Image, cx);
-                    }
-                    Err(error) => eprintln!("pi-gpui: could not save the pasted image: {error}"),
-                }
-                return;
-            }
+        if !self.attachments_enabled {
+            self.paste_text(cx);
+            return;
         }
+        // Like pi's terminal UI: copied files first, then an image, then text.
+        let files = crate::platform::clipboard_file_paths_task(cx);
+        self._paste_task = cx.spawn(async move |this, cx| {
+            let files = files.await;
+            this.update(cx, |this, cx| {
+                if !files.is_empty() {
+                    this.attach_paths(&files, cx);
+                    return;
+                }
+                let image = cx.read_from_clipboard().and_then(|item| {
+                    item.entries().iter().find_map(|entry| match entry {
+                        gpui::ClipboardEntry::Image(image) => Some(image.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(image) = image {
+                    match attachments::save_clipboard_image(&image) {
+                        Ok(path) => {
+                            let label = this.image_label();
+                            this.insert_attachment(label, path, AttachmentKind::Image, cx);
+                        }
+                        Err(error) => {
+                            eprintln!("pi-gpui: could not save the pasted image: {error}")
+                        }
+                    }
+                    return;
+                }
+                this.paste_text(cx);
+            })
+            .ok();
+        });
+    }
+
+    /// Puts the clipboard's text at the cursor.
+    fn paste_text(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let text = self.normalize(&text);
             self.record_undo(EditKind::Other);

@@ -431,6 +431,20 @@ pub fn clipboard_file_paths() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
+/// Files copied in a file manager, read off the UI thread on Linux.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn clipboard_file_paths_task(cx: &gpui::App) -> gpui::Task<Vec<std::path::PathBuf>> {
+    use gpui::AppContext as _;
+
+    cx.background_spawn(async { clipboard_file_paths() })
+}
+
+/// Finder and Explorer pasteboards are only read on the main thread.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn clipboard_file_paths_task(_cx: &gpui::App) -> gpui::Task<Vec<std::path::PathBuf>> {
+    gpui::Task::ready(clipboard_file_paths())
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 const MAX_URI_LIST_BYTES: usize = 1024 * 1024;
 
@@ -488,9 +502,11 @@ fn command_stdout(program: &str, args: &[&str], timeout: std::time::Duration) ->
 /// and without duplicates. Other URLs and malformed lines are skipped.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn parse_uri_list(bytes: &[u8]) -> Vec<std::path::PathBuf> {
+    use std::collections::HashSet;
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt as _;
 
+    let mut seen = HashSet::new();
     let mut paths = Vec::new();
     for line in bytes.split(|&byte| byte == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -501,7 +517,7 @@ fn parse_uri_list(bytes: &[u8]) -> Vec<std::path::PathBuf> {
             continue;
         };
         let path = std::path::PathBuf::from(OsString::from_vec(decoded));
-        if !paths.contains(&path) {
+        if seen.insert(path.clone()) {
             paths.push(path);
         }
     }
@@ -833,6 +849,19 @@ mod tests {
                 b"/tmp/\xFF.txt".to_vec()
             ))]
         );
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn uri_list_dedupes_a_large_list() {
+        let mut list = String::new();
+        for index in (0..10_000).chain((0..10_000).rev()) {
+            list.push_str(&format!("file:///tmp/{index}.txt\n"));
+        }
+        let paths = parse_uri_list(list.as_bytes());
+        assert_eq!(paths.len(), 10_000);
+        assert_eq!(paths[0], std::path::PathBuf::from("/tmp/0.txt"));
+        assert_eq!(paths[9_999], std::path::PathBuf::from("/tmp/9999.txt"));
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
