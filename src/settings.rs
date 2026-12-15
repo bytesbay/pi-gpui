@@ -44,7 +44,7 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   "theme": "system",
 
   // Language of the interface: "system" follows the languages of your system,
-  // or a code: "en", "zh-CN", "uk", "be", "pl", "ru", or that of a file in the
+  // or a code: "en", "zh-CN", "uk", "be", "pl", "ru", "de", or that of a file in the
   // languages folder.
   "language": "system",
 

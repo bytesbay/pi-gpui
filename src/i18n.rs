@@ -34,6 +34,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("be", include_str!("../assets/languages/be.ftl")),
     ("pl", include_str!("../assets/languages/pl.ftl")),
     ("ru", include_str!("../assets/languages/ru.ftl")),
+    ("de", include_str!("../assets/languages/de.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
@@ -491,7 +492,8 @@ mod tests {
                 "Українська",
                 "Беларуская",
                 "Polski",
-                "Русский"
+                "Русский",
+                "Deutsch"
             ]
         );
     }
@@ -573,6 +575,20 @@ mod tests {
         assert_eq!(lines(3), "3 радкі");
         assert_eq!(lines(5), "5 радкоў");
         assert_eq!(lines(21), "21 радок");
+    }
+
+    #[test]
+    fn german_picks_its_plural_forms() {
+        let (catalog, problems) = Catalog::build("de", None);
+        assert_eq!(problems, Vec::<String>::new());
+        let lines = |count: usize| {
+            let mut args = Args::new();
+            args.set("count", Arg::value(&count));
+            catalog.text("log-lines", Some(&args))
+        };
+        assert_eq!(lines(1), "1 Zeile");
+        assert_eq!(lines(3), "3 Zeilen");
+        assert_eq!(lines(21), "21 Zeilen");
     }
 
     #[test]
