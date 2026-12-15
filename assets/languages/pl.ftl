@@ -715,6 +715,7 @@ update-app-not-found = nie udało się znaleźć aplikacji do ponownego uruchomi
 update-could-not-relaunch = nie udało się uruchomić ponownie: { $error }; otwórz aplikację jeszcze raz
 update-unexpected-answer = nieoczekiwana odpowiedź GitHuba: { $error }
 update-could-not-run-curl = nie udało się uruchomić curl: { $error }
+update-rate-limited = GitHub na razie ogranicza sprawdzanie uaktualnień z tej sieci. Aplikacja spróbuje ponownie sama.
 update-github-did-not-answer = GitHub nie odpowiedział: { $error }
 update-no-home = brak katalogu domowego
 update-no-app-inside = w pobranym pliku nie ma aplikacji

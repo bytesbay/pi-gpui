@@ -715,6 +715,7 @@ update-app-not-found = could not find the app to relaunch: { $error }
 update-could-not-relaunch = could not relaunch: { $error }; open the app again
 update-unexpected-answer = unexpected answer from GitHub: { $error }
 update-could-not-run-curl = could not run curl: { $error }
+update-rate-limited = GitHub limits update checks from this network for now. The app tries again later by itself.
 update-github-did-not-answer = GitHub did not answer: { $error }
 update-no-home = no home directory
 update-no-app-inside = the download has no app inside

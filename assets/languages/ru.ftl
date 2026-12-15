@@ -716,6 +716,7 @@ update-app-not-found = не удалось найти приложение дл�
 update-could-not-relaunch = не удалось перезапуститься: { $error }; откройте приложение снова
 update-unexpected-answer = неожиданный ответ GitHub: { $error }
 update-could-not-run-curl = не удалось запустить curl: { $error }
+update-rate-limited = GitHub пока ограничивает проверку обновлений из этой сети. Приложение попробует снова само.
 update-github-did-not-answer = GitHub не ответил: { $error }
 update-no-home = нет домашней папки
 update-no-app-inside = в загруженном архиве нет приложения

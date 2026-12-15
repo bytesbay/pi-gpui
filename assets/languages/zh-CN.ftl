@@ -660,6 +660,7 @@ update-app-not-found = 找不到要重新启动的应用：{ $error }
 update-could-not-relaunch = 无法重新启动：{ $error }；请再次打开应用
 update-unexpected-answer = GitHub 返回了意外的内容：{ $error }
 update-could-not-run-curl = 无法运行 curl：{ $error }
+update-rate-limited = GitHub 暂时限制了来自这个网络的更新检查。应用稍后会自动重试。
 update-github-did-not-answer = GitHub 没有响应：{ $error }
 update-no-home = 没有主目录
 update-no-app-inside = 下载的文件中没有应用

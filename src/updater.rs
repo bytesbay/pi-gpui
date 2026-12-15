@@ -404,7 +404,92 @@ struct Release {
 const RELEASES_TRIED: usize = 5;
 
 /// The newest release that is newer than `current` and supports `pi`.
+///
+/// The latest release is found through github.com's own pages, not the API:
+/// the API answers 60 requests an hour per address without a login, and an
+/// office, a VPN or a whole country can share one address. Only when the
+/// latest release does not support the installed pi does the API list the
+/// older ones.
 fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Release>, String> {
+    let Some(tag) = latest_tag(current)? else {
+        return Ok(None);
+    };
+    let Some(version) = Version::find_in(&tag).filter(|version| *version > current) else {
+        return Ok(None);
+    };
+    let base = format!("https://github.com/{REPOSITORY}/releases/download/{tag}");
+    let release = Release {
+        version,
+        url: format!(
+            "{base}/{}",
+            asset_name(std::env::consts::OS, version, std::env::consts::ARCH)
+        ),
+        compat_url: Some(format!("{base}/pi-compat.json")),
+    };
+    // The release is built one system at a time; this one may not be up yet.
+    if !exists(&release.url, current) {
+        return Ok(None);
+    }
+    let Some(pi) = pi else {
+        return Ok(Some(release));
+    };
+    let compat = release
+        .compat_url
+        .as_deref()
+        .and_then(|url| fetch(url, current).ok())
+        .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
+    match compat {
+        Some(compat) if !release_supports(&compat, pi) => older_supported_release(current, pi),
+        // No or unreadable pi-compat.json does not block updates.
+        _ => Ok(Some(release)),
+    }
+}
+
+/// The tag of the latest published release: github.com redirects
+/// `releases/latest` to it. `None` while the repository has no release.
+fn latest_tag(current: Version) -> Result<Option<String>, String> {
+    let mut command = Command::new("curl");
+    command
+        .args(["-sS", "-o", NULL_DEVICE, "-w", "%{redirect_url}"])
+        .args(["--max-time", "30"])
+        .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
+        .arg(format!("https://github.com/{REPOSITORY}/releases/latest"));
+    crate::platform::hide_console(&mut command);
+    let output = command
+        .output()
+        .map_err(|error| t!("update-could-not-run-curl", error = error))?;
+    if !output.status.success() {
+        return Err(t!(
+            "update-github-did-not-answer",
+            error = String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let location = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(location
+        .rsplit_once("/releases/tag/")
+        .map(|(_, tag)| tag.to_string())
+        .filter(|tag| !tag.is_empty()))
+}
+
+/// Whether a file of a release can be downloaded yet.
+fn exists(url: &str, current: Version) -> bool {
+    let mut command = Command::new("curl");
+    command
+        .args(["-sfIL", "-o", NULL_DEVICE, "--max-time", "30"])
+        .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
+        .arg(url);
+    crate::platform::hide_console(&mut command);
+    command.status().is_ok_and(|status| status.success())
+}
+
+#[cfg(target_os = "windows")]
+const NULL_DEVICE: &str = "NUL";
+#[cfg(not(target_os = "windows"))]
+const NULL_DEVICE: &str = "/dev/null";
+
+/// The newest release newer than `current` that supports `pi`, from the
+/// API's list of releases.
+fn older_supported_release(current: Version, pi: Version) -> Result<Option<Release>, String> {
     let url = format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=30");
     let releases: Value = serde_json::from_slice(&fetch(&url, current)?)
         .map_err(|error| t!("update-unexpected-answer", error = error))?;
@@ -412,7 +497,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
         .into_iter()
         .take(RELEASES_TRIED)
     {
-        let (Some(pi), Some(compat_url)) = (pi, &release.compat_url) else {
+        let Some(compat_url) = &release.compat_url else {
             return Ok(Some(release));
         };
         let compat: Value = match fetch(compat_url, current)
@@ -443,13 +528,21 @@ fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
         .output()
         .map_err(|error| t!("update-could-not-run-curl", error = error))?;
     if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(t!(
-            "update-github-did-not-answer",
-            error = String::from_utf8_lossy(&output.stderr).trim()
-        ))
+        return Ok(output.stdout);
     }
+    let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    // The API's limit for requests without a login.
+    if url.contains("api.github.com") && (error.contains(" 403") || error.contains(" 429")) {
+        return Err(t!("update-rate-limited"));
+    }
+    Err(t!("update-github-did-not-answer", error = error))
+}
+
+/// The release asset of `version` for this system, named as the release
+/// workflow names it.
+fn asset_name(os: &str, version: Version, arch: &str) -> String {
+    let name = if os == "macos" { "Pi-GPUI" } else { "pi-gpui" };
+    format!("{name}-{version}{}", asset_suffix_for(os, arch))
 }
 
 /// The end of this platform's release asset name.
@@ -927,6 +1020,40 @@ mod tests {
         );
         assert!(newer_releases(&releases(), version("0.1.0"), "-x86_64.zip").is_empty());
         assert!(newer_releases(&releases(), version("0.2.1"), "-aarch64.zip").is_empty());
+    }
+
+    /// Asks github.com for real; run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn finds_the_latest_release_without_the_api() {
+        let found = latest_release(version("0.2.20"), Some(version("1.10.0")))
+            .expect("an answer")
+            .expect("a newer release");
+        assert!(found.version > version("0.2.20"));
+        assert!(exists(&found.url, version("0.2.20")), "{}", found.url);
+        assert!(latest_release(found.version, None).unwrap().is_none());
+    }
+
+    /// The names the release workflow gives its assets.
+    #[test]
+    fn asset_names_match_the_release() {
+        let version = version("0.2.28");
+        assert_eq!(
+            asset_name("macos", version, "aarch64"),
+            "Pi-GPUI-0.2.28-aarch64.zip"
+        );
+        assert_eq!(
+            asset_name("macos", version, "x86_64"),
+            "Pi-GPUI-0.2.28-x86_64.zip"
+        );
+        assert_eq!(
+            asset_name("linux", version, "x86_64"),
+            "pi-gpui-0.2.28-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name("windows", version, "x86_64"),
+            "pi-gpui-0.2.28-x86_64-windows.zip"
+        );
     }
 
     #[test]

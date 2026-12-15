@@ -716,6 +716,7 @@ update-app-not-found = не ўдалося знайсці праграму дл�
 update-could-not-relaunch = не ўдалося перазапусціцца: { $error }; адкрыйце праграму зноў
 update-unexpected-answer = нечаканы адказ GitHub: { $error }
 update-could-not-run-curl = не ўдалося запусціць curl: { $error }
+update-rate-limited = GitHub пакуль абмяжоўвае праверку абнаўленняў з гэтай сеткі. Праграма паспрабуе зноў сама.
 update-github-did-not-answer = GitHub не адказаў: { $error }
 update-no-home = няма хатняй тэчкі
 update-no-app-inside = у спампаваным архіве няма праграмы
