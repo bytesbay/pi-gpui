@@ -202,6 +202,7 @@ The Linux app is the same code as the Mac app. What differs:
 - Shortcuts use `Ctrl` (see [Keys](#keys)); text fields follow the usual Linux keys (`Ctrl+←/→` by word, `Home`/`End`, `Ctrl+Backspace`).
 - Settings, projects and plugins live in `~/.config/pi-gpui` (or `$XDG_CONFIG_HOME/pi-gpui`).
 - Deleted sessions go to the Trash through `gio`, `kioclient` or `trash-put`; without any of them nothing is deleted.
+- Pasting files copied in a file manager needs `wl-clipboard` (`wl-paste`) on Wayland or `xclip` on X11; without them only text and images paste.
 - Only one app runs per user: starting `pi-gpui` again, with a folder or a `pi-gpui://` link, hands it to the running app.
 - A copy that was not installed into a `pi-gpui.app` folder (a distro package, a `cargo build`) does not update itself.
 

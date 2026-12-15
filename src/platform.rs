@@ -399,9 +399,161 @@ pub fn clipboard_file_paths() -> Vec<std::path::PathBuf> {
     paths
 }
 
+/// Files copied in a Linux file manager (`text/uri-list` on the clipboard).
+/// Needs `wl-paste` on Wayland or `xclip` on X11.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn clipboard_file_paths() -> Vec<std::path::PathBuf> {
+    use std::time::Duration;
+
+    let attempts: [(&str, &str, &[&str]); 2] = [
+        ("WAYLAND_DISPLAY", "wl-paste", &["--type", "text/uri-list"]),
+        (
+            "DISPLAY",
+            "xclip",
+            &["-selection", "clipboard", "-t", "text/uri-list", "-o"],
+        ),
+    ];
+    for (display_var, program, args) in attempts {
+        if std::env::var_os(display_var).is_none_or(|value| value.is_empty()) {
+            continue;
+        }
+        let Some(bytes) = command_stdout(program, args, Duration::from_millis(500)) else {
+            continue;
+        };
+        let paths: Vec<std::path::PathBuf> = parse_uri_list(&bytes)
+            .into_iter()
+            .filter(|path| std::fs::symlink_metadata(path).is_ok())
+            .collect();
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
     Vec::new()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const MAX_URI_LIST_BYTES: usize = 1024 * 1024;
+
+/// Runs `program` with `args` and returns its stdout when it finishes within
+/// `timeout` and succeeds. Output larger than `MAX_URI_LIST_BYTES` is dropped.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn command_stdout(program: &str, args: &[&str], timeout: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        // One byte past the limit tells us the list is too large to be a copy.
+        stdout
+            .by_ref()
+            .take(MAX_URI_LIST_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() <= MAX_URI_LIST_BYTES).then_some(bytes)
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    };
+    let bytes = reader.join().ok().flatten()?;
+    status.success().then_some(bytes)
+}
+
+/// The local `file://` paths in a `text/uri-list` clipboard payload, in order
+/// and without duplicates. Other URLs and malformed lines are skipped.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn parse_uri_list(bytes: &[u8]) -> Vec<std::path::PathBuf> {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let mut paths = Vec::new();
+    for line in bytes.split(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() || line.starts_with(b"#") {
+            continue;
+        }
+        let Some(decoded) = parse_file_uri(line) else {
+            continue;
+        };
+        let path = std::path::PathBuf::from(OsString::from_vec(decoded));
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// `file:///tmp/a%20b` → `/tmp/a b` as raw bytes. Rejects remote hosts,
+/// queries, fragments and invalid percent escapes.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn parse_file_uri(uri: &[u8]) -> Option<Vec<u8>> {
+    if !uri.get(..7)?.eq_ignore_ascii_case(b"file://") {
+        return None;
+    }
+    let rest = &uri[7..];
+    let slash = rest.iter().position(|&byte| byte == b'/')?;
+    let (authority, path) = rest.split_at(slash);
+    if !authority.is_empty() && !authority.eq_ignore_ascii_case(b"localhost") {
+        return None;
+    }
+    if path.contains(&b'?') || path.contains(&b'#') {
+        return None;
+    }
+
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut index = 0;
+    while index < path.len() {
+        if path[index] == b'%' {
+            let high = hex_value(*path.get(index + 1)?)?;
+            let low = hex_value(*path.get(index + 2)?)?;
+            let byte = high << 4 | low;
+            // A NUL ends the path in C APIs; drop the line instead.
+            if byte == 0 {
+                return None;
+            }
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(path[index]);
+            index += 1;
+        }
+    }
+    Some(decoded)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// A timestamp as the local clock shows it.
@@ -652,5 +804,51 @@ mod tests {
         let path = canonical(&std::env::temp_dir()).unwrap();
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
         assert!(path.is_dir());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn uri_list_keeps_local_file_paths_in_order() {
+        let list = b"# a comment\r\n\r\nfile:///tmp/a%20b.txt\r\n\
+                     FILE://localhost/tmp/caf%C3%A9.txt\n\
+                     file:///tmp/a%20b.txt\n";
+        assert_eq!(
+            parse_uri_list(list),
+            [
+                std::path::PathBuf::from("/tmp/a b.txt"),
+                std::path::PathBuf::from("/tmp/caf\u{e9}.txt"),
+            ]
+        );
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn uri_list_keeps_non_utf8_file_names() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        assert_eq!(
+            parse_uri_list(b"file:///tmp/%FF.txt\n"),
+            [std::path::PathBuf::from(OsString::from_vec(
+                b"/tmp/\xFF.txt".to_vec()
+            ))]
+        );
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn uri_list_skips_remote_malformed_and_non_file_lines() {
+        let list = b"\
+            file://remote/tmp/a.txt\n\
+            https://example.com/a.txt\n\
+            file:///tmp/%00.txt\n\
+            file:///tmp/%2\n\
+            file:///tmp/%GG.txt\n\
+            file:///tmp/a?b.txt\n\
+            file:///tmp/a#b.txt\n\
+            file:relative.txt\n\
+            file://\n\
+            /tmp/plain.txt\n";
+        assert!(parse_uri_list(list).is_empty());
     }
 }
