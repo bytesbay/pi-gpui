@@ -1,6 +1,6 @@
 # Languages
 
-The interface comes in English, Simplified Chinese, Ukrainian, Belarusian, Polish and Russian. **Settings → Language** picks one, or follows the languages of your system. In `settings.json` it is the `language` key: `"system"`, or a code such as `"pl"`, `"ru"`, `"uk"`, `"zh-CN"`.
+The interface comes in English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian and German. **Settings → Language** picks one, or follows the languages of your system. In `settings.json` it is the `language` key: `"system"`, or a code such as `"pl"`, `"ru"`, `"uk"`, `"zh-CN"`.
 
 What pi, the model and plugins write is not translated: answers, tool output, pi's own error messages, the titles a plugin gives its buttons. Right-to-left languages are not supported, because the layout does not mirror.
 
@@ -27,7 +27,7 @@ A text that a file does not have is shown in English. A mistake in a file is lis
 Rules of the format that matter here:
 
 - Keep the id on the left and every `{ $name }` as they are. The app fills the names in.
-- A number picks a form with `{ $count -> … }`. The forms a language has are its [CLDR plural categories](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html): `one` and `other` in English, `one`, `few` and `many` in Belarusian, Polish, Russian and Ukrainian, only `other` in Chinese. One form is marked with `*` as the default.
+- A number picks a form with `{ $count -> … }`. The forms a language has are its [CLDR plural categories](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html): `one` and `other` in English and German, `one`, `few` and `many` in Belarusian, Polish, Russian and Ukrainian, only `other` in Chinese. One form is marked with `*` as the default.
 - Write shortcuts the macOS way, `⌘⇧R`. On Linux and Windows the app shows `Ctrl+Shift+R`.
 
 ## Send a translation
