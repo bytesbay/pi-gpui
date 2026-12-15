@@ -427,7 +427,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
         compat_url: Some(format!("{base}/pi-compat.json")),
     };
     // The release is built one system at a time; this one may not be up yet.
-    if !exists(&release.url, current) {
+    if !exists(&release.url, current)? {
         return Ok(None);
     }
     let Some(pi) = pi else {
@@ -450,7 +450,13 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
 fn latest_tag(current: Version) -> Result<Option<String>, String> {
     let mut command = Command::new("curl");
     command
-        .args(["-sS", "-o", NULL_DEVICE, "-w", "%{redirect_url}"])
+        .args([
+            "-sS",
+            "-o",
+            NULL_DEVICE,
+            "-w",
+            "%{http_code} %{redirect_url}",
+        ])
         .args(["--max-time", "30"])
         .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
         .arg(format!("https://github.com/{REPOSITORY}/releases/latest"));
@@ -464,22 +470,70 @@ fn latest_tag(current: Version) -> Result<Option<String>, String> {
             error = String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let location = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(location
-        .rsplit_once("/releases/tag/")
-        .map(|(_, tag)| tag.to_string())
-        .filter(|tag| !tag.is_empty()))
+    parse_latest_tag(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// `releases/latest` answers 301 or 302 to the release page; 404 means the
+/// repository has no release.
+fn parse_latest_tag(output: &str) -> Result<Option<String>, String> {
+    let output = output.trim();
+    let (code, redirect) = output.split_once(' ').unwrap_or((output, ""));
+    match code {
+        "404" => Ok(None),
+        "403" | "429" => Err(t!("update-rate-limited")),
+        "301" | "302" => {
+            let prefix = format!("https://github.com/{REPOSITORY}/releases/tag/");
+            let tag = redirect.strip_prefix(prefix.as_str()).unwrap_or_default();
+            if tag.is_empty() || tag.contains('/') {
+                let error = if redirect.is_empty() {
+                    format!("HTTP {code}")
+                } else {
+                    format!("HTTP {code} {redirect}")
+                };
+                return Err(t!("update-unexpected-answer", error = error));
+            }
+            Ok(Some(tag.to_string()))
+        }
+        code => Err(t!(
+            "update-unexpected-answer",
+            error = format!("HTTP {code}")
+        )),
+    }
 }
 
 /// Whether a file of a release can be downloaded yet.
-fn exists(url: &str, current: Version) -> bool {
+fn exists(url: &str, current: Version) -> Result<bool, String> {
     let mut command = Command::new("curl");
     command
-        .args(["-sfIL", "-o", NULL_DEVICE, "--max-time", "30"])
+        .args(["-sS", "-o", NULL_DEVICE, "-w", "%{http_code}"])
+        .args(["-IL", "--max-time", "30"])
         .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
         .arg(url);
     crate::platform::hide_console(&mut command);
-    command.status().is_ok_and(|status| status.success())
+    let output = command
+        .output()
+        .map_err(|error| t!("update-could-not-run-curl", error = error))?;
+    if !output.status.success() {
+        return Err(t!(
+            "update-github-did-not-answer",
+            error = String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    status_is_found(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// 200 means the file is there, 404 that it is not yet; anything else is an
+/// answer that says nothing about the file.
+fn status_is_found(output: &str) -> Result<bool, String> {
+    match output.trim() {
+        "200" => Ok(true),
+        "404" => Ok(false),
+        "403" | "429" => Err(t!("update-rate-limited")),
+        code => Err(t!(
+            "update-github-did-not-answer",
+            error = format!("HTTP {code}")
+        )),
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1030,8 +1084,51 @@ mod tests {
             .expect("an answer")
             .expect("a newer release");
         assert!(found.version > version("0.2.20"));
-        assert!(exists(&found.url, version("0.2.20")), "{}", found.url);
+        assert!(
+            exists(&found.url, version("0.2.20")).unwrap(),
+            "{}",
+            found.url
+        );
         assert!(latest_release(found.version, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn asset_check_reads_the_http_status() {
+        assert_eq!(status_is_found("200\n"), Ok(true));
+        assert_eq!(status_is_found("404"), Ok(false));
+        assert_eq!(status_is_found("403"), Err(t!("update-rate-limited")));
+        assert_eq!(status_is_found("429"), Err(t!("update-rate-limited")));
+        assert_eq!(
+            status_is_found("500"),
+            Err(t!("update-github-did-not-answer", error = "HTTP 500"))
+        );
+    }
+
+    #[test]
+    fn latest_tag_comes_only_from_a_release_redirect() {
+        let release = "302 https://github.com/bytesbay/pi-gpui/releases/tag/v0.2.30";
+        assert_eq!(parse_latest_tag(release), Ok(Some("v0.2.30".into())));
+        assert_eq!(
+            parse_latest_tag(&release.replacen("302", "301", 1)),
+            Ok(Some("v0.2.30".into()))
+        );
+        assert_eq!(parse_latest_tag("404"), Ok(None));
+        assert_eq!(parse_latest_tag("403"), Err(t!("update-rate-limited")));
+        assert_eq!(parse_latest_tag("429"), Err(t!("update-rate-limited")));
+        assert_eq!(
+            parse_latest_tag("302"),
+            Err(t!("update-unexpected-answer", error = "HTTP 302"))
+        );
+        for answer in [
+            "302 https://github.com/other/repo/releases/tag/v0.2.30",
+            "302 https://github.com/bytesbay/pi-gpui/releases",
+            "302 https://github.com/bytesbay/pi-gpui/releases/tag/",
+            "302 https://github.com/bytesbay/pi-gpui/releases/tag/a/b",
+            "200 ",
+            "500",
+        ] {
+            assert!(parse_latest_tag(answer).is_err(), "{answer}");
+        }
     }
 
     /// The names the release workflow gives its assets.
