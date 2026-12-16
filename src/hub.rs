@@ -222,6 +222,14 @@ enum SessionsState {
     Loaded,
 }
 
+/// The tab on screen in the main area.
+enum ShownTab {
+    Settings,
+    Search,
+    Chat(Entity<ChatView>),
+    None,
+}
+
 /// One session line in the sidebar.
 #[derive(Clone)]
 struct SessionRow {
@@ -1979,6 +1987,19 @@ impl HubView {
         self.settings_active && self.settings_page.is_some()
     }
 
+    /// The tab on screen in the main area.
+    fn shown_tab(&self) -> ShownTab {
+        if self.showing_settings() {
+            ShownTab::Settings
+        } else if self.search_open {
+            ShownTab::Search
+        } else if let Some(chat) = &self.active_chat {
+            ShownTab::Chat(chat.clone())
+        } else {
+            ShownTab::None
+        }
+    }
+
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
         self.settings_active = false;
         self.search_open = false;
@@ -2383,9 +2404,7 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let is_active = !self.showing_settings()
-            && !self.search_open
-            && self.active_chat.as_ref() == Some(&view);
+        let is_active = matches!(self.shown_tab(), ShownTab::Chat(chat) if chat == view);
         let chat = view.read(cx);
         let title = chat.title();
         let marker = match chat.status() {
@@ -3492,10 +3511,13 @@ impl HubView {
 
     /// ⌘W: closes the tab on screen, a session or Settings.
     fn close_active_chat(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
-        if self.showing_settings() {
-            self.close_settings(cx);
-        } else if let Some(view) = self.active_chat.clone() {
-            self.confirm_close(view, window, cx);
+        match self.shown_tab() {
+            ShownTab::Settings => self.close_settings(cx),
+            _ => {
+                if let Some(view) = self.active_chat.clone() {
+                    self.confirm_close(view, window, cx);
+                }
+            }
         }
     }
 
@@ -5272,12 +5294,10 @@ impl HubView {
                 None,
             ),
         };
-        let page_title = if self.showing_settings() {
-            Some(t!("titlebar-settings"))
-        } else if self.search_open {
-            Some(t!("titlebar-search"))
-        } else {
-            None
+        let page_title = match self.shown_tab() {
+            ShownTab::Settings => Some(t!("titlebar-settings")),
+            ShownTab::Search => Some(t!("titlebar-search")),
+            _ => None,
         };
         let (breadcrumb, status) = if let Some(title) = page_title {
             (
@@ -5620,30 +5640,24 @@ impl Render for HubView {
 
         // Cached: sidebar ticks and hub updates reuse the chat's last frame
         // unless the chat itself was notified.
-        let search_page = if !self.showing_settings() && self.search_open {
-            self.render_search_page(cx)
-        } else {
-            None
-        };
-        let main = if let Some(page) = self.settings_page.as_ref().filter(|_| self.settings_active)
-        {
-            self.render_settings_page(page, cx)
-        } else if let Some(search_page) = search_page {
-            search_page
-        } else {
-            match &self.active_chat {
-                Some(chat) => div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(
-                        AnyView::from(chat.clone()).cached(StyleRefinement::default().size_full()),
-                    )
-                    .into_any_element(),
-                None => match self.installation(cx) {
-                    InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
-                    _ => self.render_placeholder(cx).into_any_element(),
-                },
-            }
+        let main = match self.shown_tab() {
+            ShownTab::Settings => match self.settings_page.as_ref() {
+                Some(page) => self.render_settings_page(page, cx),
+                None => self.render_placeholder(cx).into_any_element(),
+            },
+            ShownTab::Search => match self.render_search_page(cx) {
+                Some(search_page) => search_page,
+                None => self.render_placeholder(cx).into_any_element(),
+            },
+            ShownTab::Chat(chat) => div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(AnyView::from(chat).cached(StyleRefinement::default().size_full()))
+                .into_any_element(),
+            ShownTab::None => match self.installation(cx) {
+                InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
+                _ => self.render_placeholder(cx).into_any_element(),
+            },
         };
 
         let content =
