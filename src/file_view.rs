@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use gpui::{
     AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
@@ -25,6 +26,9 @@ const KEY_CONTEXT: &str = "FileView";
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Larger images are not decoded.
 const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+/// How often the file is looked for changes on disk.
+const WATCH_TICK: Duration = Duration::from_secs(1);
+const WATCH_CHECK_TICKS: u32 = 5;
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([KeyBinding::new(
@@ -42,6 +46,23 @@ enum Preview {
     Failed(String),
     Image(Arc<gpui::RenderImage>),
     ImageFailed(String),
+}
+
+/// What tells whether a file changed on disk: its modification time and size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    length: u64,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            length: metadata.len(),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,12 +86,14 @@ pub struct FileView {
     selection: Entity<TextSelection>,
     focus_handle: FocusHandle,
     generation: u64,
+    stamp: Option<FileStamp>,
     preview: bool,
     markdown_nodes: Vec<markdown::Node>,
     markdown_scroll: ScrollHandle,
     animation: AnimationTicker,
     _load: Task<()>,
     _svg: Task<()>,
+    _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,25 +122,29 @@ impl FileView {
             selection,
             focus_handle,
             generation: 0,
+            stamp: None,
             preview,
             markdown_nodes: Vec::new(),
             markdown_scroll: ScrollHandle::new(),
             animation: AnimationTicker::default(),
             _load: Task::ready(()),
             _svg: Task::ready(()),
+            _watch: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.load(cx);
+        this.start_watch(cx);
         this
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.state = State::Loading;
         let path = self.path.clone();
-        let load = cx.background_spawn(async move { read_preview(&path) });
+        let load = cx.background_spawn(async move { read_with_stamp(&path) });
         self._load = cx.spawn(async move |this, cx| {
-            let preview = load.await;
+            let (stamp, preview) = load.await;
             this.update(cx, |this, cx| {
+                this.stamp = stamp;
                 this.apply(preview, cx);
                 cx.notify();
             })
@@ -126,7 +153,52 @@ impl FileView {
         cx.notify();
     }
 
+    /// Checks the file every few seconds and shows new content when it changes.
+    fn start_watch(&mut self, cx: &mut Context<Self>) {
+        self._watch = cx.spawn(async move |this, cx| {
+            let mut ticks = 0u32;
+            loop {
+                cx.background_executor().timer(WATCH_TICK).await;
+                ticks += 1;
+                if !ticks.is_multiple_of(WATCH_CHECK_TICKS) {
+                    continue;
+                }
+                let Ok(path) = this.update(cx, |this, _| this.path.clone()) else {
+                    return;
+                };
+                let check = cx.background_spawn({
+                    let path = path.clone();
+                    async move { FileStamp::read(&path) }
+                });
+                let stamp = check.await;
+                let changed = this
+                    .update(cx, |this, _| stamp != this.stamp)
+                    .unwrap_or(false);
+                if !changed {
+                    continue;
+                }
+                let load = cx.background_spawn(async move { read_with_stamp(&path) });
+                let (stamp, preview) = load.await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.stamp = stamp;
+                        this.apply(preview, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+    }
+
     fn apply(&mut self, preview: Preview, cx: &mut Context<Self>) {
+        let scroll = self.list.logical_scroll_top();
+        let previous_image = match &self.state {
+            State::Image(frame) => Some(frame.clone()),
+            _ => None,
+        };
         self.generation += 1;
         self._svg = Task::ready(());
         self.selection
@@ -140,6 +212,7 @@ impl FileView {
                 self.text = SharedString::from(text);
                 self.state = State::Text;
                 self.list.reset(self.lines.len());
+                self.list.scroll_to(scroll);
                 self.rehighlight(cx);
                 if self.preview && is_svg(&self.path) && !self.lines.is_empty() {
                     self.render_svg(cx);
@@ -182,6 +255,9 @@ impl FileView {
                 self.state = State::ImageFailed(error);
                 self.list.reset(0);
             }
+        }
+        if let Some(frame) = previous_image {
+            cx.drop_image(frame, None);
         }
     }
 
@@ -364,7 +440,7 @@ impl FileView {
             State::Text if self.lines.is_empty() => message(t!("file-empty")),
             State::Text if is_markdown(&self.path) && self.preview => {
                 let content = div().px(px(16.)).py(px(12.)).child(markdown::render(
-                    &format!("file:{}", self.generation),
+                    &format!("file-md:{}", self.generation),
                     &self.markdown_nodes,
                     &self.selection,
                     self.path.parent(),
@@ -483,6 +559,12 @@ fn is_markdown(path: &Path) -> bool {
 
 fn is_svg(path: &Path) -> bool {
     crate::attachments::is_svg(path)
+}
+
+/// The file's stamp before reading it, and what the viewer shows of it.
+fn read_with_stamp(path: &Path) -> (Option<FileStamp>, Preview) {
+    let stamp = FileStamp::read(path);
+    (stamp, read_preview(path))
 }
 
 /// What the viewer shows of a file read in the background.
@@ -639,6 +721,21 @@ mod tests {
             read_preview(&directory.join("missing.txt")),
             Preview::Failed(_)
         ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn stamp_changes_with_the_file_on_disk() {
+        let directory = temp_dir("stamp");
+        let file = directory.join("log.txt");
+        std::fs::write(&file, "one").unwrap();
+        let first = FileStamp::read(&file).unwrap();
+        std::fs::write(&file, "one two").unwrap();
+        let second = FileStamp::read(&file).unwrap();
+        assert_ne!(first, second);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(FileStamp::read(&file), None);
+        assert_ne!(FileStamp::read(&file), Some(second));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
