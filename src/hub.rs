@@ -3780,14 +3780,15 @@ impl HubView {
                     .or_else(|| chats.last())
                     .map(|chat| chat.view.clone())
             });
+            // Closed from its tab while another tab is on screen: it stays,
+            // and the neighbour waits behind it.
+            let chat_shown = matches!(self.shown_tab(), ShownTab::Chat(_));
             match next {
-                // Closed from its tab while Settings is on screen: Settings
-                // stays, and the neighbour waits behind it.
-                Some(next) if self.showing_settings() => self.active_chat = Some(next),
-                Some(next) => self.activate(next, cx),
+                Some(next) if chat_shown => self.activate(next, cx),
+                Some(next) => self.active_chat = Some(next),
                 None => {
                     self.active_chat = None;
-                    self.focus_active_chat = !self.showing_settings();
+                    self.focus_active_chat = chat_shown;
                 }
             }
         }

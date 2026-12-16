@@ -86,6 +86,8 @@ pub struct FileView {
     selection: Entity<TextSelection>,
     focus_handle: FocusHandle,
     generation: u64,
+    /// Monotonic id of the newest file read; older reads are ignored.
+    load_id: u64,
     stamp: Option<FileStamp>,
     preview: bool,
     markdown_nodes: Vec<markdown::Node>,
@@ -93,6 +95,7 @@ pub struct FileView {
     animation: AnimationTicker,
     _load: Task<()>,
     _svg: Task<()>,
+    _markdown: Task<()>,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -110,6 +113,12 @@ impl FileView {
                 cx.notify();
             }),
             cx.observe_global::<crate::settings::Settings>(|_, cx| cx.notify()),
+            cx.on_release(|this, cx| {
+                if let State::Image(frame) = &this.state {
+                    let frame = frame.clone();
+                    cx.drop_image(frame, None);
+                }
+            }),
         ];
         let preview = is_svg(&path);
         let mut this = Self {
@@ -122,6 +131,7 @@ impl FileView {
             selection,
             focus_handle,
             generation: 0,
+            load_id: 0,
             stamp: None,
             preview,
             markdown_nodes: Vec::new(),
@@ -129,21 +139,29 @@ impl FileView {
             animation: AnimationTicker::default(),
             _load: Task::ready(()),
             _svg: Task::ready(()),
+            _markdown: Task::ready(()),
             _watch: Task::ready(()),
             _subscriptions: subscriptions,
         };
-        this.load(cx);
+        this.request_read(true, cx);
         this.start_watch(cx);
         this
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.state = State::Loading;
+    fn request_read(&mut self, show_loading: bool, cx: &mut Context<Self>) {
+        self.load_id += 1;
+        let load_id = self.load_id;
+        if show_loading {
+            self.state = State::Loading;
+        }
         let path = self.path.clone();
         let load = cx.background_spawn(async move { read_with_stamp(&path) });
         self._load = cx.spawn(async move |this, cx| {
             let (stamp, preview) = load.await;
             this.update(cx, |this, cx| {
+                if !read_is_current(load_id, this.load_id) {
+                    return;
+                }
                 this.stamp = stamp;
                 this.apply(preview, cx);
                 cx.notify();
@@ -177,14 +195,8 @@ impl FileView {
                 if !changed {
                     continue;
                 }
-                let load = cx.background_spawn(async move { read_with_stamp(&path) });
-                let (stamp, preview) = load.await;
                 if this
-                    .update(cx, |this, cx| {
-                        this.stamp = stamp;
-                        this.apply(preview, cx);
-                        cx.notify();
-                    })
+                    .update(cx, |this, cx| this.request_read(false, cx))
                     .is_err()
                 {
                     return;
@@ -201,6 +213,7 @@ impl FileView {
         };
         self.generation += 1;
         self._svg = Task::ready(());
+        self._markdown = Task::ready(());
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         match preview {
@@ -217,7 +230,7 @@ impl FileView {
                 if self.preview && is_svg(&self.path) && !self.lines.is_empty() {
                     self.render_svg(cx);
                 } else if self.preview && is_markdown(&self.path) {
-                    self.parse_markdown();
+                    self.render_markdown(cx);
                 }
             }
             Preview::Binary => {
@@ -261,8 +274,26 @@ impl FileView {
         }
     }
 
-    fn parse_markdown(&mut self) {
-        self.markdown_nodes = markdown::parse(self.text.as_ref());
+    /// Parses the Markdown in the background; the loading view shows meanwhile.
+    fn render_markdown(&mut self, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        self.state = State::Loading;
+        let text = self.text.clone();
+        self._markdown = cx.spawn(async move |this, cx| {
+            let nodes = cx
+                .background_spawn(async move { markdown::parse(text.as_ref()) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.markdown_nodes = nodes;
+                this.state = State::Text;
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
     }
 
     /// Renders the SVG source in the background and shows the picture, or the
@@ -296,6 +327,7 @@ impl FileView {
         }
         self.preview = preview;
         self._svg = Task::ready(());
+        self._markdown = Task::ready(());
         self.generation += 1;
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
@@ -305,7 +337,10 @@ impl FileView {
                 self.state = State::Text;
                 cx.drop_image(frame, None);
             }
-            State::Loading | State::ImageFailed(_) if is_svg(&self.path) => {
+            State::ImageFailed(_) if is_svg(&self.path) => {
+                self.state = State::Text;
+            }
+            State::Loading if is_svg(&self.path) || is_markdown(&self.path) => {
                 self.state = State::Text;
             }
             _ => {}
@@ -314,7 +349,7 @@ impl FileView {
             if is_svg(&self.path) && !self.lines.is_empty() {
                 self.render_svg(cx);
             } else if is_markdown(&self.path) {
-                self.parse_markdown();
+                self.render_markdown(cx);
             }
         }
         cx.notify();
@@ -549,6 +584,11 @@ impl Render for FileView {
     }
 }
 
+/// Whether a read started under `request` is still the newest one.
+fn read_is_current(request: u64, latest: u64) -> bool {
+    request == latest
+}
+
 fn is_markdown(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -737,6 +777,12 @@ mod tests {
         assert_eq!(FileStamp::read(&file), None);
         assert_ne!(FileStamp::read(&file), Some(second));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn older_reads_are_stale() {
+        assert!(read_is_current(3, 3));
+        assert!(!read_is_current(2, 3));
     }
 
     #[test]
