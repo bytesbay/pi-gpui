@@ -93,6 +93,7 @@ hub-close-all-sessions = 关闭所有会话
 hub-settings = 设置
 hub-close-settings = 关闭设置
 hub-close-session = 关闭会话
+hub-close-file = 关闭文件
 hub-search-sessions = 搜索会话
 # The menu of a side panel.
 hub-move-to-the-left = 移到左侧
@@ -517,6 +518,14 @@ files-refresh = 刷新
 files-open-in-editor = 在编辑器中打开
 files-add-to-message = 添加到消息
 files-copy-relative-path = 复制相对路径
+
+## The file viewer
+
+file-loading = 正在加载…
+file-empty = 这个文件是空的。
+file-binary = 二进制文件，不在此显示。
+file-too-large = 这个文件大于 { $megabytes } MB，太大而无法在此显示。
+file-read-failed = 无法读取文件：{ $error }
 
 ## Settings
 

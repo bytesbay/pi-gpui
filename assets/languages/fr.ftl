@@ -93,6 +93,7 @@ hub-close-all-sessions = Fermer toutes les sessions
 hub-settings = Réglages
 hub-close-settings = Fermer les réglages
 hub-close-session = Fermer la session
+hub-close-file = Fermer le fichier
 hub-search-sessions = Rechercher dans les sessions
 # The menu of a side panel.
 hub-move-to-the-left = Déplacer à gauche
@@ -555,6 +556,14 @@ files-refresh = Actualiser
 files-open-in-editor = Ouvrir dans l’éditeur
 files-add-to-message = Ajouter au message
 files-copy-relative-path = Copier le chemin relatif
+
+## The file viewer
+
+file-loading = Chargement…
+file-empty = Ce fichier est vide.
+file-binary = Fichier binaire, non affiché ici.
+file-too-large = Ce fichier dépasse { $megabytes } Mo et est trop volumineux pour être affiché ici.
+file-read-failed = Impossible de lire le fichier : { $error }
 
 ## Settings
 
