@@ -1055,37 +1055,45 @@ impl TextInput {
             self.paste_text(cx);
             return;
         }
-        // Like pi's terminal UI: copied files first, then an image, then text.
-        let files = crate::platform::clipboard_file_paths_task(cx);
-        self._paste_task = cx.spawn(async move |this, cx| {
-            let files = files.await;
-            this.update(cx, |this, cx| {
-                if !files.is_empty() {
-                    this.attach_paths(&files, cx);
-                    return;
-                }
-                let image = cx.read_from_clipboard().and_then(|item| {
-                    item.entries().iter().find_map(|entry| match entry {
-                        gpui::ClipboardEntry::Image(image) => Some(image.clone()),
-                        _ => None,
-                    })
-                });
-                if let Some(image) = image {
-                    match attachments::save_clipboard_image(&image) {
-                        Ok(path) => {
-                            let label = this.image_label();
-                            this.insert_attachment(label, path, AttachmentKind::Image, cx);
-                        }
-                        Err(error) => {
-                            eprintln!("pi-gpui: could not save the pasted image: {error}")
-                        }
-                    }
-                    return;
-                }
-                this.paste_text(cx);
+        // Linux asks wl-paste or xclip for copied files, which can take a
+        // moment: off the UI thread. Finder and Explorer answer at once, on
+        // the main thread, where their pasteboards are read.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let files = cx.background_spawn(async { crate::platform::clipboard_file_paths() });
+            self._paste_task = cx.spawn(async move |this, cx| {
+                let files = files.await;
+                this.update(cx, |this, cx| this.paste_with_files(files, cx))
+                    .ok();
+            });
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        self.paste_with_files(crate::platform::clipboard_file_paths(), cx);
+    }
+
+    /// Like pi's terminal UI: copied files first, then an image, then text.
+    fn paste_with_files(&mut self, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if !files.is_empty() {
+            self.attach_paths(&files, cx);
+            return;
+        }
+        let image = cx.read_from_clipboard().and_then(|item| {
+            item.entries().iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::Image(image) => Some(image.clone()),
+                _ => None,
             })
-            .ok();
         });
+        if let Some(image) = image {
+            match attachments::save_clipboard_image(&image) {
+                Ok(path) => {
+                    let label = self.image_label();
+                    self.insert_attachment(label, path, AttachmentKind::Image, cx);
+                }
+                Err(error) => eprintln!("pi-gpui: could not save the pasted image: {error}"),
+            }
+            return;
+        }
+        self.paste_text(cx);
     }
 
     /// Puts the clipboard's text at the cursor.
