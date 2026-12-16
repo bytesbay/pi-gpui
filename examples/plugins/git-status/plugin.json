@@ -3,5 +3,7 @@
   "name": "Git Status",
   "version": "0.1.0",
   "protocol": 1,
-  "run": ["node", "plugin.mjs"]
+  "run": ["node", "plugin.mjs"],
+  "activation": "startup",
+  "permissions": ["sessions"]
 }

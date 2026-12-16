@@ -244,6 +244,8 @@ Events for subscribed sessions (app â†’ plugin):
 | `session.state` | `session` (a summary) | a session opened, or its title, file or running state changed |
 | `session.closed` | `session` (the id) | the session was closed (its project removed) |
 
+The [Git Status plugin](../examples/plugins/git-status) is a small example: it follows `session.state` and shows the git branch of the active project as a status item.
+
 ### App
 
 With `"permissions": ["app"]`:
@@ -296,7 +298,3 @@ A plugin runs with the user's permissions, like a pi extension. Install plugins 
 - Panels and tabs described as data built from our components.
 - Highlighting grammars and themes as data.
 - Installing plugins as pi packages and a plugin list in settings.
-
-## Examples
-
-- [Git Status](../examples/plugins/git-status/README.md) — shows the current git branch and dirty state on session changes.
