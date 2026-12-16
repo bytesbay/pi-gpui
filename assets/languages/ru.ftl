@@ -575,6 +575,9 @@ file-empty = Этот файл пуст.
 file-binary = Двоичный файл, здесь не показан.
 file-too-large = Этот файл больше { $megabytes } МБ и слишком велик, чтобы показать его здесь.
 file-read-failed = Не удалось прочитать файл: { $error }
+file-image-failed = Не удалось показать изображение: { $error }
+file-preview = Просмотр
+file-source = Исходник
 
 ## Settings
 

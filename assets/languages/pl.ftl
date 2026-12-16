@@ -574,6 +574,9 @@ file-empty = Ten plik jest pusty.
 file-binary = Plik binarny, nie jest tu wyświetlany.
 file-too-large = Ten plik jest większy niż { $megabytes } MB i za duży, by go tu wyświetlić.
 file-read-failed = Nie udało się odczytać pliku: { $error }
+file-image-failed = Nie udało się wyświetlić obrazu: { $error }
+file-preview = Podgląd
+file-source = Źródło
 
 ## Settings
 

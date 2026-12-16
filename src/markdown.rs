@@ -4,6 +4,7 @@
 //! tree; every text block renders as one selectable text element.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
@@ -49,6 +50,17 @@ pub enum Node {
         rows: Vec<Vec<Inline>>,
         header: bool,
     },
+    /// A paragraph that holds only an image.
+    Image {
+        path: String,
+        alt: String,
+    },
+}
+
+struct ImageCandidate {
+    path: String,
+    alt: String,
+    closed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -94,6 +106,7 @@ struct Builder {
     strike: usize,
     links: Vec<SharedString>,
     table: Option<(Vec<Vec<Inline>>, bool)>,
+    image: Option<ImageCandidate>,
 }
 
 impl Builder {
@@ -125,6 +138,7 @@ impl Builder {
         match tag {
             Tag::Paragraph => {
                 self.flush();
+                self.image = None;
                 self.open = Some(Open::Paragraph { tight: false });
             }
             Tag::Heading { level, .. } => {
@@ -172,7 +186,23 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => self.links.push(SharedString::from(dest_url.to_string())),
+            Tag::Image { dest_url, .. } => {
+                if matches!(self.open, Some(Open::Paragraph { .. }))
+                    && self.inline.text.is_empty()
+                    && self.inline.spans.is_empty()
+                    && self.image.is_none()
+                    && self.links.is_empty()
+                    && self.bold == 0
+                    && self.italic == 0
+                    && self.strike == 0
+                {
+                    self.image = Some(ImageCandidate {
+                        path: dest_url.to_string(),
+                        alt: String::new(),
+                        closed: false,
+                    });
+                }
                 self.links.push(SharedString::from(dest_url.to_string()))
             }
             _ => {}
@@ -225,7 +255,16 @@ impl Builder {
             TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
-            TagEnd::Link | TagEnd::Image => {
+            TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image => {
+                if let Some(image) = self.image.as_mut()
+                    && !image.closed
+                {
+                    image.alt = self.inline.text.clone();
+                    image.closed = true;
+                }
                 self.links.pop();
             }
             _ => {}
@@ -235,6 +274,9 @@ impl Builder {
     fn push_text(&mut self, text: &str, code: bool) {
         if text.is_empty() {
             return;
+        }
+        if self.image.as_ref().is_some_and(|image| image.closed) {
+            self.image = None;
         }
         if self.open.is_none() && self.table.is_none() {
             // Tight list items have text without a paragraph around it.
@@ -270,8 +312,15 @@ impl Builder {
             return;
         };
         let inline = std::mem::take(&mut self.inline);
+        let image = self.image.take();
         let node = match open {
-            Open::Paragraph { tight } => Node::Paragraph { inline, tight },
+            Open::Paragraph { tight } => match image {
+                Some(image) if image.closed && inline.text == image.alt => Node::Image {
+                    path: image.path,
+                    alt: image.alt,
+                },
+                _ => Node::Paragraph { inline, tight },
+            },
             Open::Heading(level) => Node::Heading { level, inline },
             Open::Code(language) => Node::Code {
                 language,
@@ -336,6 +385,7 @@ pub fn render(
     key: &str,
     nodes: &[Node],
     selection: &Entity<TextSelection>,
+    base: Option<&Path>,
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
@@ -343,6 +393,7 @@ pub fn render(
     let renderer = Renderer {
         selection,
         cx,
+        base,
         body: settings.agent_font_size,
         body_line: settings.agent_line_height(),
         code: settings.buffer_font_size,
@@ -374,6 +425,7 @@ struct Edges {
 struct Renderer<'a> {
     selection: &'a Entity<TextSelection>,
     cx: &'a App,
+    base: Option<&'a Path>,
     body: f32,
     body_line: f32,
     code: f32,
@@ -458,7 +510,59 @@ impl Renderer<'_> {
                 }))
                 .into_any_element(),
             Node::Table { rows, header } => self.table(key, rows, *header, edges, window),
+            Node::Image { path, alt } => self.image(key, path, alt, edges),
         }
+    }
+
+    /// A standalone Markdown image: shown when it points at a local image
+    /// file; otherwise it stays a link as in answers.
+    fn image(&self, key: &str, path: &str, alt: &str, edges: Edges) -> AnyElement {
+        if let Some(resolved) = resolve_local_image(self.base, path) {
+            return div()
+                .mt(if edges.first {
+                    px(0.)
+                } else {
+                    px(PARAGRAPH_SPACING)
+                })
+                .mb(if edges.last {
+                    px(0.)
+                } else {
+                    px(PARAGRAPH_SPACING)
+                })
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    gpui::img(resolved)
+                        .max_w_full()
+                        .max_h(px(480.))
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .rounded(px(6.)),
+                )
+                .into_any_element();
+        }
+        let inline = Inline {
+            text: alt.to_string(),
+            spans: if alt.is_empty() {
+                Vec::new()
+            } else {
+                vec![(
+                    0..alt.len(),
+                    SpanStyle {
+                        link: Some(SharedString::from(path.to_string())),
+                        ..SpanStyle::default()
+                    },
+                )]
+            },
+        };
+        div()
+            .mb(if edges.last {
+                px(0.)
+            } else {
+                px(PARAGRAPH_SPACING)
+            })
+            .child(self.text(key.to_string(), &inline))
+            .into_any_element()
     }
 
     /// Zed's default code block: editor background, thin border, horizontal
@@ -688,6 +792,39 @@ impl Renderer<'_> {
     }
 }
 
+/// A local image path (raster or SVG) from a Markdown document in `base`.
+fn resolve_local_image(base: Option<&Path>, source: &str) -> Option<PathBuf> {
+    let base = base?;
+    let source = source.trim();
+    if source.is_empty() || has_url_scheme(source) {
+        return None;
+    }
+    let path = Path::new(source);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    };
+    let resolved = candidate.canonicalize().ok()?;
+    (resolved.is_file()
+        && (crate::attachments::is_image(&resolved) || crate::attachments::is_svg(&resolved)))
+    .then_some(resolved)
+}
+
+/// `https://…`, `data:…` and other scheme links are never local paths.
+fn has_url_scheme(source: &str) -> bool {
+    let Some((scheme, _)) = source.split_once(':') else {
+        return false;
+    };
+    // A Windows drive letter (`C:\…`) is one character.
+    if scheme.len() <= 1 || scheme.contains(['/', '\\']) {
+        return false;
+    }
+    scheme
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || "+.-_".contains(character))
+}
+
 const CELL_PADDING: f32 = 4.;
 
 /// How narrow a table column may get before the table scrolls instead: its
@@ -910,6 +1047,68 @@ mod tests {
         assert_eq!(narrowest_column(px(900.), px(20.), 14.), px(70.));
         // A long URL does not hold its column wide.
         assert_eq!(narrowest_column(px(900.), px(600.), 14.), px(224.));
+    }
+
+    #[test]
+    fn standalone_image_is_its_own_node() {
+        let nodes = parse("![A cat](cat.png)");
+        assert_eq!(
+            nodes,
+            vec![Node::Image {
+                path: "cat.png".into(),
+                alt: "A cat".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn inline_image_stays_part_of_its_paragraph() {
+        let nodes = parse("Look ![A cat](cat.png) here.");
+        let Node::Paragraph { inline, .. } = &nodes[0] else {
+            panic!("expected a paragraph, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "Look A cat here.");
+        assert_eq!(inline.spans.len(), 1);
+        assert_eq!(
+            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            Some("cat.png")
+        );
+        assert_eq!(&inline.text[inline.spans[0].0.clone()], "A cat");
+    }
+
+    #[test]
+    fn only_local_images_resolve() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let directory =
+            std::env::temp_dir().join(format!("pi-gpui-markdown-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let png = directory.join("cat.png");
+        std::fs::write(&png, b"x").unwrap();
+        let svg = directory.join("icon.svg");
+        std::fs::write(&svg, b"<svg/>").unwrap();
+        let text = directory.join("notes.txt");
+        std::fs::write(&text, b"x").unwrap();
+        assert_eq!(resolve_local_image(None, "cat.png"), None);
+        assert_eq!(
+            resolve_local_image(Some(&directory), "https://example.com/cat.png"),
+            None
+        );
+        assert_eq!(
+            resolve_local_image(Some(&directory), "data:image/png;base64,AAAA"),
+            None
+        );
+        assert_eq!(resolve_local_image(Some(&directory), "notes.txt"), None);
+        assert_eq!(
+            resolve_local_image(Some(&directory), "cat.png"),
+            Some(png.canonicalize().unwrap())
+        );
+        assert_eq!(
+            resolve_local_image(Some(&directory), "icon.svg"),
+            Some(svg.canonicalize().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

@@ -575,6 +575,9 @@ file-empty = This file is empty.
 file-binary = Binary file, not shown here.
 file-too-large = This file is larger than { $megabytes } MB and too big to show here.
 file-read-failed = Could not read the file: { $error }
+file-image-failed = Could not show the image: { $error }
+file-preview = Preview
+file-source = Source
 
 ## Settings
 

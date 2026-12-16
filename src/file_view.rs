@@ -1,15 +1,19 @@
 //! A read-only file tab: the file read in the background, shown as text with
-//! syntax highlighting in a virtualized list.
+//! syntax highlighting in a virtualized list, or as Markdown or an image.
+//! SVG files also preview as an image, rendered from their source.
 
 use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding, ListAlignment,
-    ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
+    AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
+    ListAlignment, ListState, ScrollHandle, SharedString, Subscription, Task, Window, actions, div,
+    list, px,
 };
 
+use crate::markdown;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection};
 use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
@@ -19,6 +23,8 @@ actions!(file_view, [CopySelection]);
 const KEY_CONTEXT: &str = "FileView";
 /// Larger files are not read into memory for the text view.
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+/// Larger images are not decoded.
+const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([KeyBinding::new(
@@ -34,6 +40,8 @@ enum Preview {
     Binary,
     TooLarge { bytes: u64 },
     Failed(String),
+    Image(Arc<gpui::RenderImage>),
+    ImageFailed(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +51,8 @@ enum State {
     Binary,
     TooLarge { bytes: u64 },
     Failed(String),
+    Image(Arc<gpui::RenderImage>),
+    ImageFailed(String),
 }
 
 pub struct FileView {
@@ -55,15 +65,21 @@ pub struct FileView {
     selection: Entity<TextSelection>,
     focus_handle: FocusHandle,
     generation: u64,
+    preview: bool,
+    markdown_nodes: Vec<markdown::Node>,
+    markdown_scroll: ScrollHandle,
     animation: AnimationTicker,
     _load: Task<()>,
+    _svg: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl FileView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let selection = cx.new(|_| TextSelection::new(focus_handle.clone()));
+        let link_base = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let selection =
+            cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let subscriptions = vec![
             cx.observe(&selection, |_, _, cx| cx.notify()),
             cx.observe_global::<crate::ui::Theme>(|this, cx| {
@@ -72,6 +88,7 @@ impl FileView {
             }),
             cx.observe_global::<crate::settings::Settings>(|_, cx| cx.notify()),
         ];
+        let preview = is_svg(&path);
         let mut this = Self {
             path,
             state: State::Loading,
@@ -82,8 +99,12 @@ impl FileView {
             selection,
             focus_handle,
             generation: 0,
+            preview,
+            markdown_nodes: Vec::new(),
+            markdown_scroll: ScrollHandle::new(),
             animation: AnimationTicker::default(),
             _load: Task::ready(()),
+            _svg: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.load(cx);
@@ -107,6 +128,7 @@ impl FileView {
 
     fn apply(&mut self, preview: Preview, cx: &mut Context<Self>) {
         self.generation += 1;
+        self._svg = Task::ready(());
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         match preview {
@@ -119,6 +141,11 @@ impl FileView {
                 self.state = State::Text;
                 self.list.reset(self.lines.len());
                 self.rehighlight(cx);
+                if self.preview && is_svg(&self.path) && !self.lines.is_empty() {
+                    self.render_svg(cx);
+                } else if self.preview && is_markdown(&self.path) {
+                    self.parse_markdown();
+                }
             }
             Preview::Binary => {
                 self.text = SharedString::default();
@@ -141,7 +168,80 @@ impl FileView {
                 self.state = State::Failed(error);
                 self.list.reset(0);
             }
+            Preview::Image(frame) => {
+                self.text = SharedString::default();
+                self.lines.clear();
+                self.spans.clear();
+                self.state = State::Image(frame);
+                self.list.reset(0);
+            }
+            Preview::ImageFailed(error) => {
+                self.text = SharedString::default();
+                self.lines.clear();
+                self.spans.clear();
+                self.state = State::ImageFailed(error);
+                self.list.reset(0);
+            }
         }
+    }
+
+    fn parse_markdown(&mut self) {
+        self.markdown_nodes = markdown::parse(self.text.as_ref());
+    }
+
+    /// Renders the SVG source in the background and shows the picture, or the
+    /// error that stopped it; the source stays in `self.text` for Source view.
+    fn render_svg(&mut self, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        self.state = State::Loading;
+        // GPUI's own image loader renders SVG with usvg at 2x and converts to
+        // the BGRA texture format, with the right scale factor.
+        let load = gpui::ImageAssetLoader::load(gpui::Resource::from(self.path.clone()), cx);
+        self._svg = cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(load).await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.state = match result {
+                    Ok(frame) => State::Image(frame),
+                    Err(error) => State::ImageFailed(error.to_string()),
+                };
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.preview == preview {
+            return;
+        }
+        self.preview = preview;
+        self._svg = Task::ready(());
+        self.generation += 1;
+        self.selection
+            .update(cx, |selection, cx| selection.clear(cx));
+        match &self.state {
+            State::Image(frame) => {
+                let frame = frame.clone();
+                self.state = State::Text;
+                cx.drop_image(frame, None);
+            }
+            State::Loading | State::ImageFailed(_) if is_svg(&self.path) => {
+                self.state = State::Text;
+            }
+            _ => {}
+        }
+        if preview {
+            if is_svg(&self.path) && !self.lines.is_empty() {
+                self.render_svg(cx);
+            } else if is_markdown(&self.path) {
+                self.parse_markdown();
+            }
+        }
+        cx.notify();
     }
 
     fn rehighlight(&mut self, cx: &App) {
@@ -182,9 +282,25 @@ impl FileView {
         }
     }
 
-    fn render_toolbar(&self, cx: &App) -> AnyElement {
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let path = self.path.clone();
+        let preview_toggle = (is_markdown(&self.path) || is_svg(&self.path)).then(|| {
+            h_flex()
+                .gap(px(2.))
+                .child(
+                    Button::new("file-preview-toggle", t!("file-preview"))
+                        .size(ButtonSize::Compact)
+                        .toggle_state(self.preview)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_preview(true, cx))),
+                )
+                .child(
+                    Button::new("file-source-toggle", t!("file-source"))
+                        .size(ButtonSize::Compact)
+                        .toggle_state(!self.preview)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_preview(false, cx))),
+                )
+        });
         h_flex()
             .flex_none()
             .h(px(34.))
@@ -201,6 +317,7 @@ impl FileView {
                         .truncate(),
                 ),
             )
+            .children(preview_toggle)
             .child(
                 Button::new("file-open-in-editor", t!("files-open-in-editor"))
                     .icon(IconName::File)
@@ -209,7 +326,7 @@ impl FileView {
             .into_any_element()
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.state {
             State::Loading => v_flex()
                 .flex_1()
@@ -222,10 +339,56 @@ impl FileView {
             State::Binary => message(t!("file-binary")),
             State::TooLarge { .. } => message(t!(
                 "file-too-large",
-                megabytes = MAX_TEXT_BYTES / (1024 * 1024)
+                megabytes = if crate::attachments::is_image(&self.path) {
+                    MAX_IMAGE_BYTES
+                } else {
+                    MAX_TEXT_BYTES
+                } / (1024 * 1024)
             )),
             State::Failed(error) => message(t!("file-read-failed", error = error)),
+            State::ImageFailed(error) => message(t!("file-image-failed", error = error)),
+            State::Image(frame) => div()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(12.))
+                .child(
+                    gpui::img(gpui::ImageSource::Render(frame.clone()))
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
+                .into_any_element(),
             State::Text if self.lines.is_empty() => message(t!("file-empty")),
+            State::Text if is_markdown(&self.path) && self.preview => {
+                let content = div().px(px(16.)).py(px(12.)).child(markdown::render(
+                    &format!("file:{}", self.generation),
+                    &self.markdown_nodes,
+                    &self.selection,
+                    self.path.parent(),
+                    window,
+                    cx,
+                ));
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .id("file-markdown-scroll")
+                            .track_scroll(&self.markdown_scroll)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(content),
+                    )
+                    .child(Scrollbar::new(
+                        "file-markdown-scrollbar",
+                        self.markdown_scroll.clone(),
+                    ))
+                    .into_any_element()
+            }
             State::Text => {
                 let settings = crate::settings::Settings::get(cx);
                 let font_size = px(settings.buffer_font_size);
@@ -295,7 +458,7 @@ impl Focusable for FileView {
 }
 
 impl Render for FileView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         self.animation
             .set_active(matches!(self.state, State::Loading), cx);
@@ -306,12 +469,27 @@ impl Render for FileView {
             .size_full()
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
-            .child(self.render_body(cx))
+            .child(self.render_body(window, cx))
     }
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown")
+        })
+}
+
+fn is_svg(path: &Path) -> bool {
+    crate::attachments::is_svg(path)
 }
 
 /// What the viewer shows of a file read in the background.
 fn read_preview(path: &Path) -> Preview {
+    if crate::attachments::is_image(path) {
+        return read_image(path);
+    }
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) => return Preview::Failed(error.to_string()),
@@ -336,6 +514,41 @@ fn read_preview(path: &Path) -> Preview {
         return Preview::Binary;
     }
     Preview::Text(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn read_image(path: &Path) -> Preview {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) => return Preview::Failed(error.to_string()),
+    };
+    let length = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => return Preview::Failed(error.to_string()),
+    };
+    if length > MAX_IMAGE_BYTES {
+        return Preview::TooLarge { bytes: length };
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    if let Err(error) = file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes) {
+        return Preview::Failed(error.to_string());
+    }
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Preview::TooLarge {
+            bytes: bytes.len() as u64,
+        };
+    }
+    let decoded = match image::load_from_memory(&bytes) {
+        Ok(decoded) => decoded,
+        Err(error) => return Preview::ImageFailed(error.to_string()),
+    };
+    let mut pixels = decoded.into_rgba8();
+    // GPUI textures are BGRA.
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Preview::Image(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        pixels,
+    )])))
 }
 
 /// Splits text into lines without the line endings; a trailing newline ends
@@ -417,6 +630,11 @@ mod tests {
                 bytes: MAX_TEXT_BYTES + 1
             }
         );
+        let svg = directory.join("icon.svg");
+        let source =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>\n";
+        std::fs::write(&svg, source).unwrap();
+        assert_eq!(read_preview(&svg), Preview::Text(source.into()));
         assert!(matches!(
             read_preview(&directory.join("missing.txt")),
             Preview::Failed(_)

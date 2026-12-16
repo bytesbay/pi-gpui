@@ -2912,6 +2912,7 @@ impl ChatView {
                             &format!("{index}:md"),
                             &blocks,
                             &self.selection,
+                            None,
                             window,
                             cx,
                         ))
@@ -3132,6 +3133,7 @@ impl ChatView {
                             &format!("{index}:summary"),
                             &nodes,
                             &self.selection,
+                            None,
                             window,
                             cx,
                         ))

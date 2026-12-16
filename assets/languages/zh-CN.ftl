@@ -526,6 +526,9 @@ file-empty = 这个文件是空的。
 file-binary = 二进制文件，不在此显示。
 file-too-large = 这个文件大于 { $megabytes } MB，太大而无法在此显示。
 file-read-failed = 无法读取文件：{ $error }
+file-image-failed = 无法显示图片：{ $error }
+file-preview = 预览
+file-source = 源码
 
 ## Settings
 
