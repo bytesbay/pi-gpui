@@ -296,3 +296,7 @@ A plugin runs with the user's permissions, like a pi extension. Install plugins 
 - Panels and tabs described as data built from our components.
 - Highlighting grammars and themes as data.
 - Installing plugins as pi packages and a plugin list in settings.
+
+## Examples
+
+- [Git Status](../examples/plugins/git-status/README.md) — shows the current git branch and dirty state on session changes.
