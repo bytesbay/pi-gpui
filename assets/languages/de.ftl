@@ -305,6 +305,7 @@ chat-earlier-lines = { $count ->
 chat-speed-rate = { $rate } Tok./s
 chat-speed-detail = { $tokens } Tokens in { $seconds } s
 chat-copy-code = Code kopieren
+chat-copy-as-markdown = Als Markdown kopieren
 # Inside "Retry 2/3: …" when pi gives no reason.
 chat-provider-error-short = Provider-Fehler
 

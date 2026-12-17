@@ -470,15 +470,6 @@ impl ChatView {
         }
     }
 
-    pub(super) fn dialog_cancel(
-        &mut self,
-        _: &DialogCancel,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.cancel_dialog(cx);
-    }
-
     /// Digits pick a choice, Y and N answer a confirm.
     pub(super) fn dialog_key_down(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = &event.keystroke.modifiers;

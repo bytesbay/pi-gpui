@@ -2,10 +2,11 @@
 //! thoughts and tool output in the transcript. Plain GPUI text cannot be
 //! selected, so this element shapes and paints its text itself.
 //!
-//! A selection lives inside one block (one message, one thought...). It is
+//! A selection lives inside one message, thought, or other text group. It is
 //! stored in a shared [`TextSelection`] entity rather than in the element, so
 //! it survives the virtualized list re-creating rows while scrolling.
 
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,9 +14,9 @@ use std::rc::Rc;
 use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity,
     FocusHandle, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, SharedString,
-    StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, point, prelude::*,
-    px, relative, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill,
+    point, prelude::*, px, relative, size,
 };
 
 use crate::text_input::{TextLayout, paragraph_range_at, word_range_at};
@@ -31,11 +32,78 @@ pub struct SpanStyle {
     /// Syntax highlighting color.
     pub color: Option<Hsla>,
     /// Opened on a plain click (one that selects nothing).
-    pub link: Option<SharedString>,
+    /// Label start and destination. Adjacent links may have the same URL.
+    pub link: Option<(usize, SharedString)>,
+}
+
+/// The text and hit-test geometry of one Markdown message in this frame.
+/// Each child owns a byte offset into the same plain text.
+pub(crate) struct SelectionGroup {
+    key: SharedString,
+    text: SharedString,
+    offset: Cell<usize>,
+    blocks: RefCell<Vec<GroupBlock>>,
+}
+
+struct GroupBlock {
+    start: usize,
+    len: usize,
+    bounds: Bounds<Pixels>,
+    layout: Rc<TextLayout>,
+}
+
+impl SelectionGroup {
+    pub(crate) fn new(key: &str, text: SharedString) -> Self {
+        Self {
+            key: key.to_string().into(),
+            text,
+            offset: Cell::new(0),
+            blocks: RefCell::default(),
+        }
+    }
+
+    fn append(&self, text: &str) -> usize {
+        let start = self.offset.get();
+        debug_assert_eq!(self.text.get(start..start + text.len()), Some(text));
+        self.offset.set(start + text.len() + 1);
+        start
+    }
+
+    pub(crate) fn offset_for_position(&self, position: Point<Pixels>) -> Option<usize> {
+        let blocks = self.blocks.borrow();
+        // Vertical distance takes priority for indented lists and code blocks.
+        // Horizontal distance breaks ties between cells in the same table row.
+        let block = blocks.iter().min_by_key(|block| {
+            let bounds = block.bounds;
+            (
+                (bounds.top() - position.y)
+                    .max(position.y - bounds.bottom())
+                    .max(px(0.)),
+                position.y >= bounds.bottom(),
+                (bounds.left() - position.x)
+                    .max(position.x - bounds.right())
+                    .max(px(0.)),
+            )
+        })?;
+        let local = if position.y < block.bounds.top() {
+            0
+        } else if position.y >= block.bounds.top() + block.layout.height {
+            block.len
+        } else {
+            block
+                .layout
+                .offset_for_position(position - block.bounds.origin)
+        };
+        Some(block.start + local)
+    }
 }
 
 pub struct TextSelection {
+    /// The element that started the drag and still owns its mouse events.
     block: Option<SharedString>,
+    /// Keep the selected document, not its transient layout geometry.
+    group: Option<SharedString>,
+    markdown_menu: Option<Point<Pixels>>,
     text: SharedString,
     anchor: usize,
     head: usize,
@@ -70,6 +138,8 @@ impl TextSelection {
     pub fn new(copy_focus: FocusHandle) -> Self {
         Self {
             block: None,
+            group: None,
+            markdown_menu: None,
             text: SharedString::default(),
             anchor: 0,
             head: 0,
@@ -136,14 +206,53 @@ impl TextSelection {
     }
 
     pub fn selected_text(&self) -> Option<String> {
+        self.block.as_ref()?;
         let range = self.range();
-        (!range.is_empty())
-            .then(|| self.text.get(range).map(str::to_string))
-            .flatten()
+        if range.is_empty() {
+            return None;
+        }
+        self.text.get(range).map(str::to_string)
+    }
+
+    pub(crate) fn group_key(&self) -> Option<&str> {
+        self.group.as_ref().map(|key| key.as_ref())
+    }
+
+    pub(crate) fn validate_document(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !preserves_prefix(&self.text, text, self.range().end) {
+            self.clear(cx);
+        }
+    }
+
+    pub(crate) fn markdown_range(&self, group: &SelectionGroup) -> Option<Range<usize>> {
+        let key = self.group.as_ref()?;
+        let range = self.range();
+        (*key == group.key && !range.is_empty()).then_some(range)
+    }
+
+    pub(crate) fn markdown_menu(&self) -> Option<Point<Pixels>> {
+        self.markdown_menu
+    }
+
+    pub(crate) fn show_markdown_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.markdown_menu = Some(position);
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_markdown_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.markdown_menu.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.block.take().is_some() {
+            self.group = None;
+            self.text = SharedString::default();
+            self.markdown_menu = None;
             self.dragging = false;
             cx.notify();
         }
@@ -153,28 +262,56 @@ impl TextSelection {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
 
-    fn range_in(&self, key: &SharedString) -> Option<Range<usize>> {
-        (self.block.as_ref() == Some(key)).then(|| self.range())
+    fn range_in(&self, element: &SelectableText) -> Option<Range<usize>> {
+        match (&self.group, &element.group) {
+            (Some(key), Some((group, start))) if *key == group.key => {
+                Some(range_in_block(self.range(), *start, element.text.len()))
+            }
+            (None, None) if self.block.as_ref() == Some(&element.key) => Some(self.range()),
+            _ => None,
+        }
     }
 
-    fn begin(&mut self, key: SharedString, text: SharedString, offset: usize, clicks: usize) {
+    fn begin(
+        &mut self,
+        element: SharedString,
+        text: SharedString,
+        group: Option<&(Rc<SelectionGroup>, usize)>,
+        offset: usize,
+        clicks: usize,
+    ) {
         let range = match clicks {
             2 => word_range_at(&text, offset),
             3.. => paragraph_range_at(&text, offset),
             _ => offset..offset,
         };
-        self.block = Some(key);
-        self.text = text;
-        self.anchor = range.start;
-        self.head = range.end;
+        let start = group.map_or(0, |(_, start)| *start);
+        self.block = Some(element);
+        self.group = group.map(|(group, _)| group.key.clone());
+        self.markdown_menu = None;
+        self.text = group.map_or(text, |(group, _)| group.text.clone());
+        self.anchor = start + range.start;
+        self.head = start + range.end;
         self.dragging = clicks == 1;
     }
+}
+
+// A streaming edit before the selection can shift it onto identical text.
+fn preserves_prefix(previous: &str, current: &str, end: usize) -> bool {
+    previous
+        .get(..end)
+        .is_some_and(|prefix| current.starts_with(prefix))
+}
+
+pub(crate) fn range_in_block(range: Range<usize>, start: usize, len: usize) -> Range<usize> {
+    range.start.saturating_sub(start).min(len)..range.end.saturating_sub(start).min(len)
 }
 
 pub struct SelectableText {
     key: SharedString,
     text: SharedString,
     selection: Entity<TextSelection>,
+    group: Option<(Rc<SelectionGroup>, usize)>,
     color: Option<Color>,
     size: Option<LabelSize>,
     /// Font size and line height, overriding `size`.
@@ -201,6 +338,7 @@ impl SelectableText {
             key: key.into(),
             text: text.into(),
             selection: selection.clone(),
+            group: None,
             color: None,
             size: None,
             text_size: None,
@@ -212,6 +350,12 @@ impl SelectableText {
             wrap_when_wider: false,
             spans: Rc::from([]),
         }
+    }
+
+    pub(crate) fn in_group(mut self, group: &Rc<SelectionGroup>) -> Self {
+        let start = group.append(&self.text);
+        self.group = Some((group.clone(), start));
+        self
     }
 
     pub fn font_family(mut self, family: impl Into<SharedString>) -> Self {
@@ -465,6 +609,10 @@ impl Element for SelectableText {
             style.flex_shrink = 0.;
         } else {
             style.size.width = relative(1.).into();
+            if wrap_when_wider {
+                // Let short table cells own the blank space under their text.
+                style.flex_grow = 1.;
+            }
         }
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _cx| {
@@ -503,12 +651,16 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let wrap_width = (!self.no_wrap).then_some(bounds.size.width);
         let layout = self.shape(wrap_width, window, cx).map(Rc::new);
+        // Dragging uses the full cell, but clicks must not follow a link below its label.
+        let mut text_bounds = bounds;
+        if let Some(layout) = &layout {
+            text_bounds.size.height = bounds.size.height.min(layout.height);
+        }
+        let hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
         let mut selections = Vec::new();
-        if let (Some(layout), Some(range)) = (&layout, self.selection.read(cx).range_in(&self.key))
-        {
+        if let (Some(layout), Some(range)) = (&layout, self.selection.read(cx).range_in(self)) {
             let range = range.start.min(self.text.len())..range.end.min(self.text.len());
             let color = cx.theme().colors.info.opacity(0.3);
             for rect in range_rects(&self.text, layout, range, bounds) {
@@ -566,6 +718,14 @@ impl Element for SelectableText {
         let Some(layout) = prepaint.layout.clone() else {
             return;
         };
+        if let Some((group, start)) = &self.group {
+            group.blocks.borrow_mut().push(GroupBlock {
+                start: *start,
+                len: self.text.len(),
+                bounds,
+                layout: layout.clone(),
+            });
+        }
         for mark in prepaint.marks.drain(..) {
             window.paint_quad(mark);
         }
@@ -607,6 +767,7 @@ impl Element for SelectableText {
             let layout = layout.clone();
             let selection = selection.clone();
             let key = key.clone();
+            let group = self.group.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                     return;
@@ -614,7 +775,13 @@ impl Element for SelectableText {
                 if hitbox.is_hovered(window) {
                     let offset = layout.offset_for_position(event.position - origin);
                     let focus = selection.update(cx, |selection, cx| {
-                        selection.begin(key.clone(), text.clone(), offset, event.click_count);
+                        selection.begin(
+                            key.clone(),
+                            text.clone(),
+                            group.as_ref(),
+                            offset,
+                            event.click_count,
+                        );
                         cx.notify();
                         selection.copy_focus.clone()
                     });
@@ -634,8 +801,10 @@ impl Element for SelectableText {
             let layout = layout.clone();
             let selection = selection.clone();
             let key = key.clone();
+            let group = self.group.clone();
             move |event: &MouseMoveEvent, phase, _window, cx| {
-                if phase != DispatchPhase::Bubble {
+                if phase != DispatchPhase::Bubble || event.pressed_button != Some(MouseButton::Left)
+                {
                     return;
                 }
                 let dragging_here = {
@@ -643,10 +812,21 @@ impl Element for SelectableText {
                     selection.dragging && selection.block.as_ref() == Some(&key)
                 };
                 if dragging_here {
-                    let offset = layout.offset_for_position(event.position - origin);
+                    let offset = match &group {
+                        Some((group, _)) => {
+                            let Some(offset) = group.offset_for_position(event.position) else {
+                                return;
+                            };
+                            offset
+                        }
+                        None => layout.offset_for_position(event.position - origin),
+                    };
                     selection.update(cx, |selection, cx| {
                         if selection.head != offset {
                             selection.head = offset;
+                            if let Some((group, _)) = &group {
+                                selection.text = group.text.clone();
+                            }
                             cx.notify();
                         }
                     });
@@ -656,11 +836,11 @@ impl Element for SelectableText {
         let links: Vec<(Range<usize>, SharedString)> = self
             .spans
             .iter()
-            .filter_map(|(range, span)| Some((range.clone(), span.link.clone()?)))
+            .filter_map(|(range, span)| Some((range.clone(), span.link.as_ref()?.1.clone())))
             .collect();
         let hitbox = prepaint.hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
             }
             let clicked = selection.update(cx, |selection, _| {
@@ -856,8 +1036,77 @@ fn percent_decode(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod link_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn selection_across_blocks_keeps_partial_ends_and_whole_middle() {
+        let group =
+            SelectionGroup::new("message", "До списка\nпункт\nlet x = 1;\nx += 1;\n".into());
+        let intro = "До списка";
+        let item = "пункт";
+        let code = "let x = 1;\nx += 1;";
+        let intro_start = group.append(intro);
+        let item_start = group.append(item);
+        let code_start = group.append(code);
+        let range = intro_start + "До ".len()..code_start + "let x".len();
+
+        assert_eq!(&group.text[range.clone()], "списка\nпункт\nlet x");
+        assert_eq!(
+            range_in_block(range.clone(), intro_start, intro.len()),
+            "До ".len()..intro.len()
+        );
+        assert_eq!(
+            range_in_block(range.clone(), item_start, item.len()),
+            0..item.len()
+        );
+        assert_eq!(
+            range_in_block(range, code_start, code.len()),
+            0.."let x".len()
+        );
+    }
+
+    #[test]
+    fn streaming_keeps_appends_but_invalidates_shifted_selection() {
+        let previous = "[x]\nabcdef\n";
+        assert!(preserves_prefix(previous, "[x]\nabcdef more\n", 7));
+        assert!(!preserves_prefix(previous, "x\nabcdef\n", 7));
+        assert!(!preserves_prefix(previous, "x\nabcdef\n", 10));
+        assert!(!preserves_prefix("[x][id] xxxxx x", "x xxxxx x", 9));
+    }
+
+    #[test]
+    fn dragging_below_short_cell_stays_in_its_column() {
+        let group = SelectionGroup::new("message", "left\nright\n".into());
+        for (text, x, height) in [("left", 0., 10.), ("right", 100., 30.)] {
+            group.blocks.borrow_mut().push(GroupBlock {
+                start: group.append(text),
+                len: text.len(),
+                bounds: Bounds::new(point(px(x), px(0.)), size(px(100.), px(30.))),
+                layout: Rc::new(TextLayout::new(Vec::new(), px(height))),
+            });
+        }
+        assert_eq!(group.offset_for_position(point(px(20.), px(20.))), Some(4));
+        assert_eq!(group.offset_for_position(point(px(120.), px(20.))), Some(5));
+    }
+
+    #[test]
+    fn dragging_between_blocks_snaps_to_the_nearest_text_edge() {
+        let group = SelectionGroup::new("message", "first\nsecond\n".into());
+        let layout = Rc::new(TextLayout::new(Vec::new(), px(10.)));
+        for (text, x, y) in [("first", 0., 0.), ("second", 20., 20.)] {
+            group.blocks.borrow_mut().push(GroupBlock {
+                start: group.append(text),
+                len: text.len(),
+                bounds: Bounds::new(point(px(x), px(y)), size(px(100.), px(10.))),
+                layout: layout.clone(),
+            });
+        }
+
+        assert_eq!(group.offset_for_position(point(px(1.), px(13.))), Some(5));
+        assert_eq!(group.offset_for_position(point(px(1.), px(18.))), Some(6));
+        assert_eq!(group.offset_for_position(point(px(1.), px(40.))), Some(12));
+    }
 
     #[test]
     fn find_ignores_case_and_keeps_byte_ranges() {

@@ -14,7 +14,6 @@ mod usage;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,7 +29,7 @@ use serde_json::{Value, json};
 
 use crate::attachments::{self, Picture};
 use crate::jsonl::{JsonlMessage, JsonlProcess};
-use crate::markdown::{self, Node};
+use crate::markdown;
 use crate::pi::{self, Installation};
 use crate::plugins::{self, CommandContext, PluginEvent, PluginRegistry};
 use crate::selectable::{SelectableText, TextSelection};
@@ -68,7 +67,6 @@ actions!(
         DialogUp,
         DialogDown,
         DialogConfirm,
-        DialogCancel,
         ReleasePluginView,
         PromptCancel,
         FindInSession,
@@ -158,7 +156,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", DialogUp, Some(dialog::DIALOG_CONTEXT)),
         KeyBinding::new("down", DialogDown, Some(dialog::DIALOG_CONTEXT)),
         KeyBinding::new("enter", DialogConfirm, Some(dialog::DIALOG_CONTEXT)),
-        KeyBinding::new("escape", DialogCancel, Some(dialog::DIALOG_CONTEXT)),
         KeyBinding::new(
             "escape",
             ReleasePluginView,
@@ -566,7 +563,7 @@ pub struct ChatView {
     /// Fonts and the theme change row heights and colors: re-measure.
     _appearance_subscriptions: [Subscription; 3],
     /// Parsed answer per assistant row, keyed by a hash of its text.
-    markdown_cache: HashMap<usize, (u64, Rc<[Node]>)>,
+    markdown_cache: HashMap<usize, (u64, markdown::Document)>,
     selection: Entity<TextSelection>,
     _selection_subscription: Subscription,
     animation: AnimationTicker,
@@ -667,6 +664,11 @@ impl ChatView {
         let selection =
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let selection_subscription = cx.observe(&selection, |_, _, cx| cx.notify());
+        let list_state = ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW));
+        let menu = selection.clone();
+        list_state.set_scroll_handler(move |_, _, cx| {
+            menu.update(cx, TextSelection::dismiss_markdown_menu);
+        });
         let mut this = Self {
             handle: remote::next_handle(),
             plugin_calls: HashMap::new(),
@@ -711,7 +713,7 @@ impl ChatView {
             picker_closed_at: None,
             running: false,
             rows: Vec::new(),
-            list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
+            list_state,
             active_assistant: None,
             tool_rows: HashMap::new(),
             next_request_id: 0,
@@ -1188,6 +1190,12 @@ impl ChatView {
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .selection
+            .update(cx, TextSelection::dismiss_markdown_menu)
+        {
+            return;
+        }
         // Esc first dismisses the question pi waits on, then stops the run.
         if self.dialog.is_some() {
             self.cancel_dialog(cx);
@@ -1234,6 +1242,16 @@ impl ChatView {
             }
         }
         self.inspect_new_links(cx);
+        // A streamed link definition can change earlier text even off screen.
+        if let Some(key) = self.selection.read(cx).group_key()
+            && let Some(&index) = changed.iter().find(|index| key == format!("{index}:md"))
+            && let Some(Row::Assistant { text, .. }) = self.rows.get(index)
+        {
+            let document = cached_answer(&mut self.markdown_cache, index, text);
+            self.selection.update(cx, |selection, cx| {
+                selection.validate_document(&document.text, cx)
+            });
+        }
         if std::mem::take(&mut self.needs_list_reset) {
             self.list_state.reset(self.rows.len());
             self.apply_reveal();
@@ -2788,15 +2806,7 @@ impl ChatView {
         let colors = cx.theme().colors.clone();
         let answer = match row {
             Row::Assistant { text, .. } if !text.is_empty() => {
-                let hash = text_hash(text);
-                let entry = self
-                    .markdown_cache
-                    .entry(index)
-                    .or_insert_with(|| (hash, markdown::parse(text).into()));
-                if entry.0 != hash {
-                    *entry = (hash, markdown::parse(text).into());
-                }
-                Some(entry.1.clone())
+                Some(cached_answer(&mut self.markdown_cache, index, text).clone())
             }
             _ => None,
         };
@@ -2910,7 +2920,7 @@ impl ChatView {
                     .when_some(answer, |this, blocks| {
                         this.child(markdown::render(
                             &format!("{index}:md"),
-                            &blocks,
+                            blocks,
                             &self.selection,
                             window,
                             cx,
@@ -3120,7 +3130,7 @@ impl ChatView {
                 let has_summary = !summary.is_empty();
                 let open = *expanded && has_summary;
                 let body = open.then(|| {
-                    let nodes = markdown::parse(summary);
+                    let nodes = markdown::Document::new(summary);
                     div()
                         .px(px(14.))
                         .py(px(10.))
@@ -3130,7 +3140,7 @@ impl ChatView {
                         .bg(colors.elevated_surface_background)
                         .child(markdown::render(
                             &format!("{index}:summary"),
-                            &nodes,
+                            nodes,
                             &self.selection,
                             window,
                             cx,
@@ -3913,7 +3923,6 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::dialog_up))
             .on_action(cx.listener(Self::dialog_down))
             .on_action(cx.listener(Self::dialog_confirm))
-            .on_action(cx.listener(Self::dialog_cancel))
             .on_action(cx.listener(Self::release_plugin_view))
             .on_key_down(cx.listener(|this, event, window, cx| {
                 // Only while the card has the keys, not while typing in the composer.
@@ -4251,6 +4260,21 @@ impl Thought {
                 || self.body.chars().count() > 90
         }
     }
+}
+
+fn cached_answer<'a>(
+    cache: &'a mut HashMap<usize, (u64, markdown::Document)>,
+    index: usize,
+    text: &str,
+) -> &'a markdown::Document {
+    let hash = text_hash(text);
+    let entry = cache
+        .entry(index)
+        .or_insert_with(|| (hash, markdown::Document::new(text)));
+    if entry.0 != hash {
+        *entry = (hash, markdown::Document::new(text));
+    }
+    &entry.1
 }
 
 fn text_hash(text: &str) -> u64 {

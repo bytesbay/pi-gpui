@@ -207,7 +207,7 @@ pub(crate) struct TextLayout {
     /// Top of each hard line, relative to the text origin.
     pub(crate) line_tops: Vec<Pixels>,
     pub(crate) line_height: Pixels,
-    height: Pixels,
+    pub(crate) height: Pixels,
     /// For a masked field: the real text. The shaped lines hold one
     /// `MASK_CHAR` per character, so offsets are mapped between the two.
     masked: Option<SharedString>,
