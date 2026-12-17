@@ -578,6 +578,17 @@ file-image-failed = Nie udało się wyświetlić obrazu: { $error }
 file-image-too-large = Ten obraz jest za duży, by go tu wyświetlić.
 file-preview = Podgląd
 file-source = Źródło
+file-status-lines = { $count ->
+    [one] { $shown } wiersz
+    [few] { $shown } wiersze
+   *[many] { $shown } wierszy
+}
+file-status-chars = { $count ->
+    [one] { $shown } znak
+    [few] { $shown } znaki
+   *[many] { $shown } znaków
+}
+file-status-eol-mixed = mieszane końce wierszy
 
 ## Settings
 

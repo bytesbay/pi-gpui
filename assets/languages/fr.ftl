@@ -568,6 +568,15 @@ file-image-failed = Impossible d’afficher l’image : { $error }
 file-image-too-large = Cette image est trop grande pour être affichée ici.
 file-preview = Aperçu
 file-source = Source
+file-status-lines = { $count ->
+    [one] { $shown } ligne
+   *[other] { $shown } lignes
+}
+file-status-chars = { $count ->
+    [one] { $shown } caractère
+   *[other] { $shown } caractères
+}
+file-status-eol-mixed = fins de ligne mixtes
 
 ## Settings
 

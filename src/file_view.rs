@@ -13,6 +13,7 @@ use gpui::{
     ListAlignment, ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
 };
 
+use crate::hub::thousands;
 use crate::markdown;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection};
 use crate::ui::prelude::*;
@@ -44,13 +45,26 @@ pub fn bind_keys(cx: &mut gpui::App) {
     )]);
 }
 
+/// The size of a picture: its pixels for a raster image, or the size an SVG
+/// declares at 1x (not the 2x gpui renders it at).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Dimensions {
+    width: f32,
+    height: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Preview {
     Text(String),
     Binary,
-    TooLarge { bytes: u64 },
+    TooLarge {
+        bytes: u64,
+    },
     Failed(String),
-    Image(Arc<gpui::RenderImage>),
+    Image {
+        frame: Arc<gpui::RenderImage>,
+        dimensions: Dimensions,
+    },
     ImageTooLarge,
     ImageFailed(String),
 }
@@ -105,6 +119,33 @@ impl TextRows {
     }
 }
 
+/// The line endings a text uses: LF, CRLF, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineEndings {
+    Lf,
+    CrLf,
+    Mixed,
+}
+
+/// What the footer says about a text file, computed in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TextStats {
+    lines: usize,
+    /// Unicode scalar values, line endings included.
+    characters: usize,
+    endings: Option<LineEndings>,
+}
+
+impl TextStats {
+    fn new(text: &str) -> Self {
+        Self {
+            lines: logical_lines(text),
+            characters: text.chars().count(),
+            endings: line_endings(text),
+        }
+    }
+}
+
 /// What tells whether a file changed on disk: its modification time and size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileStamp {
@@ -127,9 +168,14 @@ enum State {
     Loading,
     Text,
     Binary,
-    TooLarge { bytes: u64 },
+    TooLarge {
+        bytes: u64,
+    },
     Failed(String),
-    Image(Arc<gpui::RenderImage>),
+    Image {
+        frame: Arc<gpui::RenderImage>,
+        dimensions: Dimensions,
+    },
     ImageTooLarge,
     ImageFailed(String),
 }
@@ -139,6 +185,7 @@ pub struct FileView {
     state: State,
     text: SharedString,
     text_rows: TextRows,
+    stats: Option<TextStats>,
     list: ListState,
     selection: Entity<TextSelection>,
     focus_handle: FocusHandle,
@@ -177,7 +224,7 @@ impl FileView {
             }),
             cx.observe_global::<crate::settings::Settings>(|_, cx| cx.notify()),
             cx.on_release(|this, cx| {
-                if let State::Image(frame) = &this.state {
+                if let State::Image { frame, .. } = &this.state {
                     let frame = frame.clone();
                     cx.drop_image(frame, None);
                 }
@@ -189,6 +236,7 @@ impl FileView {
             state: State::Loading,
             text: SharedString::default(),
             text_rows: TextRows::default(),
+            stats: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             selection,
             focus_handle,
@@ -223,21 +271,24 @@ impl FileView {
         let colors = cx.theme().colors.syntax;
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
-            let text_rows = match &preview {
-                Preview::Text(text) => TextRows::new(text, language(&path), &colors),
-                _ => TextRows::default(),
+            let (text_rows, stats) = match &preview {
+                Preview::Text(text) => (
+                    TextRows::new(text, language(&path), &colors),
+                    Some(TextStats::new(text)),
+                ),
+                _ => (TextRows::default(), None),
             };
-            (stamp, preview, text_rows)
+            (stamp, preview, text_rows, stats)
         });
         self._load = cx.spawn(async move |this, cx| {
-            let (stamp, preview, text_rows) = load.await;
+            let (stamp, preview, text_rows, stats) = load.await;
             this.update(cx, |this, cx| {
                 if !read_is_current(load_id, this.load_id) {
                     return;
                 }
                 this.reading = false;
                 this.stamp = stamp;
-                this.apply(preview, text_rows, cx);
+                this.apply(preview, text_rows, stats, cx);
                 cx.notify();
             })
             .ok();
@@ -282,12 +333,19 @@ impl FileView {
         })
     }
 
-    fn apply(&mut self, preview: Preview, text_rows: TextRows, cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        preview: Preview,
+        text_rows: TextRows,
+        stats: Option<TextStats>,
+        cx: &mut Context<Self>,
+    ) {
         let scroll = self.list.logical_scroll_top();
         let previous_image = match &self.state {
-            State::Image(frame) => Some(frame.clone()),
+            State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
         };
+        self.stats = stats;
         self.generation += 1;
         self._svg = Task::ready(());
         self._markdown = Task::ready(());
@@ -324,10 +382,10 @@ impl FileView {
                 self.state = State::Failed(error);
                 self.list.reset(0);
             }
-            Preview::Image(frame) => {
+            Preview::Image { frame, dimensions } => {
                 self.text = SharedString::default();
                 self.text_rows = TextRows::default();
-                self.state = State::Image(frame);
+                self.state = State::Image { frame, dimensions };
                 self.list.reset(0);
             }
             Preview::ImageTooLarge => {
@@ -396,8 +454,15 @@ impl FileView {
                 .background_spawn(async move {
                     match svg_size(source.as_bytes()) {
                         Ok((width, height)) if !picture_fits(width, height) => State::ImageTooLarge,
-                        Ok(_) => match load.await {
-                            Ok(frame) => State::Image(frame),
+                        Ok((width, height)) => match load.await {
+                            Ok(frame) => State::Image {
+                                frame,
+                                // The SVG declares its size at 1x; svg_size is at gpui's 2x.
+                                dimensions: Dimensions {
+                                    width: width / SVG_SCALE,
+                                    height: height / SVG_SCALE,
+                                },
+                            },
                             Err(error) => State::ImageFailed(error.to_string()),
                         },
                         Err(error) => State::ImageFailed(error),
@@ -427,7 +492,7 @@ impl FileView {
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         match &self.state {
-            State::Image(frame) => {
+            State::Image { frame, .. } => {
                 let frame = frame.clone();
                 self.state = State::Text;
                 cx.drop_image(frame, None);
@@ -549,7 +614,7 @@ impl FileView {
             State::ImageTooLarge => message(t!("file-image-too-large")),
             State::ImageFailed(error) => message(t!("file-image-failed", error = error)),
             // At its own size, made smaller to fit, never larger.
-            State::Image(frame) => div()
+            State::Image { frame, .. } => div()
                 .flex_1()
                 .min_h(px(0.))
                 .w_full()
@@ -661,6 +726,72 @@ impl FileView {
             }
         }
     }
+
+    /// The facts the footer shows, empty while there is nothing to say yet.
+    fn footer_facts(&self) -> Vec<String> {
+        let size = self.stamp.map(|stamp| format_size(stamp.length));
+        match &self.state {
+            State::Loading | State::Failed(_) | State::ImageFailed(_) => Vec::new(),
+            State::Binary | State::ImageTooLarge => size.into_iter().collect(),
+            State::TooLarge { bytes } => vec![format_size(*bytes)],
+            State::Image { dimensions, .. } => {
+                let mut facts: Vec<String> = size.into_iter().collect();
+                facts.push(format_dimensions(*dimensions));
+                facts
+            }
+            State::Text => {
+                let mut facts: Vec<String> = size.into_iter().collect();
+                // A Markdown or SVG preview shows no text statistics.
+                if self.preview && (is_markdown(&self.path) || is_svg(&self.path)) {
+                    return facts;
+                }
+                let Some(stats) = self.stats.filter(|stats| stats.lines > 0) else {
+                    return facts;
+                };
+                facts.push(t!(
+                    "file-status-lines",
+                    count = stats.lines,
+                    shown = thousands(stats.lines)
+                ));
+                facts.push(t!(
+                    "file-status-chars",
+                    count = stats.characters,
+                    shown = thousands(stats.characters)
+                ));
+                match stats.endings {
+                    Some(LineEndings::Lf) => facts.push("LF".to_string()),
+                    Some(LineEndings::CrLf) => facts.push("CRLF".to_string()),
+                    Some(LineEndings::Mixed) => facts.push(t!("file-status-eol-mixed")),
+                    None => {}
+                }
+                facts
+            }
+        }
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let facts = self.footer_facts();
+        if facts.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        Some(
+            h_flex()
+                .flex_none()
+                .h(px(24.))
+                .px(px(12.))
+                .items_center()
+                .border_t_1()
+                .border_color(colors.border_variant)
+                .bg(colors.panel_background)
+                .child(
+                    Label::new(facts.join(" · "))
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 fn message(text: String) -> AnyElement {
@@ -698,6 +829,7 @@ impl Render for FileView {
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
             .child(self.render_body(cx))
+            .children(self.render_footer(cx))
     }
 }
 
@@ -791,14 +923,14 @@ fn read_image(path: &Path) -> Preview {
     }
     let reader = |bytes| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format();
     // The header tells the size, before any pixels are decoded.
-    match reader(&bytes).map(|reader| reader.into_dimensions()) {
+    let (width, height) = match reader(&bytes).map(|reader| reader.into_dimensions()) {
         Ok(Ok((width, height))) if !picture_fits(width as f32, height as f32) => {
             return Preview::ImageTooLarge;
         }
-        Ok(Ok(_)) => {}
+        Ok(Ok((width, height))) => (width, height),
         Ok(Err(error)) => return Preview::ImageFailed(error.to_string()),
         Err(error) => return Preview::ImageFailed(error.to_string()),
-    }
+    };
     let decoded = match reader(&bytes).map(|reader| reader.decode()) {
         Ok(Ok(decoded)) => decoded,
         Ok(Err(error)) => return Preview::ImageFailed(error.to_string()),
@@ -809,9 +941,13 @@ fn read_image(path: &Path) -> Preview {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
-    Preview::Image(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
-        pixels,
-    )])))
+    Preview::Image {
+        frame: Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])),
+        dimensions: Dimensions {
+            width: width as f32,
+            height: height as f32,
+        },
+    }
 }
 
 /// Whether a picture of this many pixels can be shown.
@@ -855,6 +991,82 @@ fn local_picture(base: &Path, source: &str) -> Option<PathBuf> {
         false
     };
     fits.then_some(path)
+}
+
+/// A byte count as shown in the footer: `512 B`, `1.5 KB`, `2 MB`.
+/// Kilobytes and up are 1024 bytes, with one decimal unless it is whole.
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = "";
+    for next in ["KB", "MB", "GB"] {
+        value /= 1024.;
+        unit = next;
+        if value < 1024. {
+            break;
+        }
+    }
+    let rounded = (value * 10.).round() / 10.;
+    if rounded.fract() == 0. {
+        format!("{rounded:.0} {unit}")
+    } else {
+        format!("{rounded:.1} {unit}")
+    }
+}
+
+/// `1920 × 1080`, or `4.5 × 2` when a dimension is fractional.
+fn format_dimensions(dimensions: Dimensions) -> String {
+    format!(
+        "{} × {}",
+        format_dimension(dimensions.width),
+        format_dimension(dimensions.height)
+    )
+}
+
+fn format_dimension(value: f32) -> String {
+    let rounded = (value * 10.).round() / 10.;
+    if rounded.fract() == 0. {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+/// The logical lines of a text: a trailing newline ends the last line instead
+/// of starting an empty one; an empty text has none.
+fn logical_lines(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+    newlines + usize::from(!text.ends_with('\n'))
+}
+
+/// The line endings of a text, `None` when it has no newline.
+fn line_endings(text: &str) -> Option<LineEndings> {
+    let bytes = text.as_bytes();
+    let mut lf = false;
+    let mut crlf = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte != b'\n' {
+            continue;
+        }
+        if index > 0 && bytes[index - 1] == b'\r' {
+            crlf = true;
+        } else {
+            lf = true;
+        }
+        if lf && crlf {
+            return Some(LineEndings::Mixed);
+        }
+    }
+    match (lf, crlf) {
+        (true, false) => Some(LineEndings::Lf),
+        (false, true) => Some(LineEndings::CrLf),
+        _ => None,
+    }
 }
 
 /// `https://…`, `data:…` and other scheme links are never local paths.
@@ -1017,7 +1229,16 @@ mod tests {
         assert_eq!(read_preview(&wide), Preview::ImageTooLarge);
         let small = directory.join("small.png");
         image::RgbaImage::new(3, 2).save(&small).unwrap();
-        assert!(matches!(read_preview(&small), Preview::Image(_)));
+        match read_preview(&small) {
+            Preview::Image { dimensions, .. } => assert_eq!(
+                dimensions,
+                Dimensions {
+                    width: 3.,
+                    height: 2.,
+                }
+            ),
+            other => panic!("{other:?}"),
+        }
 
         let svg = |size: u32| {
             format!(
@@ -1089,6 +1310,58 @@ mod tests {
         assert_eq!(FileStamp::read(&file), None);
         assert_ne!(FileStamp::read(&file), Some(second));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn bytes_are_shown_in_readable_units() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1023), "1023 B");
+        assert_eq!(format_size(1024), "1 KB");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(12 * 1024), "12 KB");
+        assert_eq!(format_size(2 * 1024 * 1024), "2 MB");
+        assert_eq!(format_size(1024 * 1024 + 512 * 1024), "1.5 MB");
+        assert_eq!(format_size(1024 * 1024 * 1024), "1 GB");
+    }
+
+    #[test]
+    fn line_endings_and_text_stats_are_told_apart() {
+        assert_eq!(line_endings(""), None);
+        assert_eq!(line_endings("one line"), None);
+        assert_eq!(line_endings("a\nb\n"), Some(LineEndings::Lf));
+        assert_eq!(line_endings("a\r\nb\r\n"), Some(LineEndings::CrLf));
+        assert_eq!(line_endings("a\r\nb\n"), Some(LineEndings::Mixed));
+        assert_eq!(line_endings("a\r\n\r\nb"), Some(LineEndings::CrLf));
+        assert_eq!(logical_lines(""), 0);
+        assert_eq!(logical_lines("\n"), 1);
+        assert_eq!(logical_lines("a"), 1);
+        assert_eq!(logical_lines("a\n"), 1);
+        assert_eq!(logical_lines("a\r\nb"), 2);
+        let stats = TextStats::new("one\r\ntwo\r\n");
+        assert_eq!(stats.lines, 2);
+        assert_eq!(stats.characters, 10);
+        assert_eq!(stats.endings, Some(LineEndings::CrLf));
+        assert_eq!(TextStats::new("").lines, 0);
+        assert_eq!(TextStats::new("a\n").characters, 2);
+    }
+
+    #[test]
+    fn dimensions_are_shown_for_pictures() {
+        assert_eq!(
+            format_dimensions(Dimensions {
+                width: 1920.,
+                height: 1080.,
+            }),
+            "1920 × 1080"
+        );
+        assert_eq!(
+            format_dimensions(Dimensions {
+                width: 4.5,
+                height: 2.,
+            }),
+            "4.5 × 2"
+        );
     }
 
     #[test]
