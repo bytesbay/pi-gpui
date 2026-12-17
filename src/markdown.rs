@@ -6,6 +6,7 @@
 mod clipboard;
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -53,6 +54,20 @@ pub enum Node {
         rows: Vec<Vec<Inline>>,
         header: bool,
     },
+    /// A paragraph that holds only an image: `inline` is its alt text as a
+    /// link to `source`. `local` is set by [`resolve_images`] for a picture
+    /// that can be shown; otherwise the paragraph renders as text.
+    Image {
+        inline: Inline,
+        source: String,
+        local: Option<PathBuf>,
+    },
+}
+
+struct ImageCandidate {
+    path: String,
+    alt: String,
+    closed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,6 +81,8 @@ const PARSER_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_TASKLISTS);
 
+/// A parsed message and the plain text of its blocks, one line break after
+/// each, which a selection across the blocks indexes into.
 #[derive(Clone)]
 pub struct Document {
     nodes: Rc<[Node]>,
@@ -74,20 +91,43 @@ pub struct Document {
 
 impl Document {
     pub fn new(source: &str) -> Self {
-        let mut builder = Builder {
-            stack: vec![Frame::Root(Vec::new())],
-            ..Builder::default()
-        };
-        for event in Parser::new_ext(source, PARSER_OPTIONS) {
-            builder.event(event);
+        let (nodes, text) = build(source);
+        Self {
+            nodes: nodes.into(),
+            text: text.into(),
         }
-        builder.finish()
     }
 }
 
-#[cfg(test)]
-fn parse(source: &str) -> Rc<[Node]> {
-    Document::new(source).nodes
+pub fn parse(source: &str) -> Vec<Node> {
+    build(source).0
+}
+
+fn build(source: &str) -> (Vec<Node>, String) {
+    let mut builder = Builder {
+        stack: vec![Frame::Root(Vec::new())],
+        ..Builder::default()
+    };
+    for event in Parser::new_ext(source, PARSER_OPTIONS) {
+        builder.event(event);
+    }
+    builder.finish()
+}
+
+/// Sets `local` on every standalone image that `resolve` finds a picture for.
+pub fn resolve_images(nodes: &mut [Node], resolve: &mut impl FnMut(&str) -> Option<PathBuf>) {
+    for node in nodes {
+        match node {
+            Node::Image { source, local, .. } => *local = resolve(source),
+            Node::Quote(children) => resolve_images(children, resolve),
+            Node::List { items, .. } => {
+                for item in items {
+                    resolve_images(&mut item.children, resolve);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 enum Frame {
@@ -114,6 +154,7 @@ struct Builder {
     links: Vec<(usize, SharedString)>,
     text: String,
     table: Option<(Vec<Vec<Inline>>, bool)>,
+    image: Option<ImageCandidate>,
 }
 
 impl Builder {
@@ -145,6 +186,7 @@ impl Builder {
         match tag {
             Tag::Paragraph => {
                 self.flush();
+                self.image = None;
                 self.open = Some(Open::Paragraph { tight: false });
             }
             Tag::Heading { level, .. } => {
@@ -192,9 +234,28 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => self
+            Tag::Link { dest_url, .. } => self
                 .links
                 .push((self.inline.text.len(), dest_url.to_string().into())),
+            Tag::Image { dest_url, .. } => {
+                if matches!(self.open, Some(Open::Paragraph { .. }))
+                    && self.inline.text.is_empty()
+                    && self.inline.spans.is_empty()
+                    && self.image.is_none()
+                    && self.links.is_empty()
+                    && self.bold == 0
+                    && self.italic == 0
+                    && self.strike == 0
+                {
+                    self.image = Some(ImageCandidate {
+                        path: dest_url.to_string(),
+                        alt: String::new(),
+                        closed: false,
+                    });
+                }
+                self.links
+                    .push((self.inline.text.len(), dest_url.to_string().into()))
+            }
             _ => {}
         }
     }
@@ -245,7 +306,16 @@ impl Builder {
             TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
-            TagEnd::Link | TagEnd::Image => {
+            TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image => {
+                if let Some(image) = self.image.as_mut()
+                    && !image.closed
+                {
+                    image.alt = self.inline.text.clone();
+                    image.closed = true;
+                }
                 self.links.pop();
             }
             _ => {}
@@ -255,6 +325,9 @@ impl Builder {
     fn push_text(&mut self, text: &str, code: bool) {
         if text.is_empty() {
             return;
+        }
+        if self.image.as_ref().is_some_and(|image| image.closed) {
+            self.image = None;
         }
         if self.open.is_none() && self.table.is_none() {
             // Tight list items have text without a paragraph around it.
@@ -290,8 +363,16 @@ impl Builder {
             return;
         };
         let inline = std::mem::take(&mut self.inline);
+        let image = self.image.take();
         let node = match open {
-            Open::Paragraph { tight } => Node::Paragraph { inline, tight },
+            Open::Paragraph { tight } => match image {
+                Some(image) if image.closed && inline.text == image.alt => Node::Image {
+                    inline,
+                    source: image.path,
+                    local: None,
+                },
+                _ => Node::Paragraph { inline, tight },
+            },
             Open::Heading(level) => Node::Heading { level, inline },
             Open::Code(language) => Node::Code {
                 language,
@@ -304,7 +385,9 @@ impl Builder {
     fn push_node(&mut self, node: Node) {
         // One separator per selectable element, in the order it will render.
         match &node {
-            Node::Paragraph { inline, .. } | Node::Heading { inline, .. } => {
+            Node::Paragraph { inline, .. }
+            | Node::Heading { inline, .. }
+            | Node::Image { inline, .. } => {
                 self.text.push_str(&inline.text);
                 self.text.push('\n');
             }
@@ -334,7 +417,7 @@ impl Builder {
     }
 
     /// Closes whatever is still open: a streaming answer often ends mid-block.
-    fn finish(mut self) -> Document {
+    fn finish(mut self) -> (Vec<Node>, String) {
         self.flush();
         if let Some((rows, header)) = self.table.take() {
             self.push_node(Node::Table { rows, header });
@@ -355,10 +438,7 @@ impl Builder {
             Some(Frame::Root(children)) => children,
             _ => Vec::new(),
         };
-        Document {
-            nodes: nodes.into(),
-            text: self.text.into(),
-        }
+        (nodes, self.text)
     }
 }
 
@@ -387,17 +467,8 @@ pub fn render(
     cx: &App,
 ) -> AnyElement {
     let Document { nodes, text } = document;
-    let settings = Settings::get(cx);
-    let renderer = Renderer {
-        selection,
-        group: Rc::new(SelectionGroup::new(key, text)),
-        cx,
-        body: settings.agent_font_size,
-        body_line: settings.agent_line_height(),
-        code: settings.buffer_font_size,
-        code_line: settings.buffer_line_height(),
-        code_font: settings.buffer_font_family.clone(),
-    };
+    let group = Rc::new(SelectionGroup::new(key, text));
+    let renderer = Renderer::new(selection, Some(group.clone()), cx);
     let last = nodes.len().saturating_sub(1);
     let body = v_flex()
         .w_full()
@@ -412,7 +483,6 @@ pub fn render(
             renderer.node(&format!("{key}:{index}"), node, edge, window)
         }));
     let selection = selection.clone();
-    let group = renderer.group;
     let state = selection.read(cx);
     let menu = state.markdown_menu().and_then(|position| {
         let range = state.markdown_range(&group)?;
@@ -467,6 +537,33 @@ pub fn render(
     .into_any_element()
 }
 
+/// Renders `nodes[index]` alone, as a row of a virtualized document, with the
+/// same element ids and margins it has in [`render`].
+pub fn render_node(
+    key: &str,
+    nodes: &[Node],
+    index: usize,
+    selection: &Entity<TextSelection>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let Some(node) = nodes.get(index) else {
+        return div().into_any_element();
+    };
+    // A row of a virtualized document: selection stays within one block.
+    let renderer = Renderer::new(selection, None, cx);
+    let edge = Edges {
+        first: index == 0,
+        last: index + 1 == nodes.len(),
+    };
+    div()
+        .w_full()
+        .text_size(px(renderer.body))
+        .line_height(px(renderer.body_line))
+        .child(renderer.node(&format!("{key}:{index}"), node, edge, window))
+        .into_any_element()
+}
+
 #[derive(Clone, Copy, Default)]
 struct Edges {
     first: bool,
@@ -475,7 +572,8 @@ struct Edges {
 
 struct Renderer<'a> {
     selection: &'a Entity<TextSelection>,
-    group: Rc<SelectionGroup>,
+    /// Lets a selection span the blocks of one message.
+    group: Option<Rc<SelectionGroup>>,
     cx: &'a App,
     body: f32,
     body_line: f32,
@@ -484,11 +582,38 @@ struct Renderer<'a> {
     code_font: SharedString,
 }
 
+impl<'a> Renderer<'a> {
+    fn new(
+        selection: &'a Entity<TextSelection>,
+        group: Option<Rc<SelectionGroup>>,
+        cx: &'a App,
+    ) -> Self {
+        let settings = Settings::get(cx);
+        Self {
+            selection,
+            group,
+            cx,
+            body: settings.agent_font_size,
+            body_line: settings.agent_line_height(),
+            code: settings.buffer_font_size,
+            code_line: settings.buffer_line_height(),
+            code_font: settings.buffer_font_family.clone(),
+        }
+    }
+}
+
 impl Renderer<'_> {
     fn text(&self, key: String, inline: &Inline) -> SelectableText {
         SelectableText::new(key, inline.text.clone(), self.selection)
             .spans(inline.spans.clone())
             .text_size(px(self.body), px(self.body_line))
+    }
+
+    fn in_group(&self, text: SelectableText) -> SelectableText {
+        match &self.group {
+            Some(group) => text.in_group(group),
+            None => text,
+        }
     }
 
     fn children(&self, key: &str, nodes: &[Node], window: &mut Window) -> Vec<AnyElement> {
@@ -508,7 +633,7 @@ impl Renderer<'_> {
         match node {
             Node::Paragraph { inline, tight } => div()
                 .when(!tight, |this| this.mb(bottom(PARAGRAPH_SPACING)))
-                .child(self.text(key.to_string(), inline).in_group(&self.group))
+                .child(self.in_group(self.text(key.to_string(), inline)))
                 .into_any_element(),
             Node::Heading { level, inline } => {
                 // Zed's agent heading sizes: 1.15, 1.1, 1.05, 1, 0.95, 0.875 of the body.
@@ -518,8 +643,7 @@ impl Renderer<'_> {
                     .mt(top(if *level == 1 { 16. } else { 24. }))
                     .mb(bottom(8.))
                     .child(
-                        self.text(key.to_string(), inline)
-                            .in_group(&self.group)
+                        self.in_group(self.text(key.to_string(), inline))
                             .text_size(px(size), px(self.body_line.max(size * 1.3))),
                     )
                     .into_any_element()
@@ -562,6 +686,28 @@ impl Renderer<'_> {
                 }))
                 .into_any_element(),
             Node::Table { rows, header } => self.table(key, rows, *header, edges, window),
+            Node::Image { inline, local, .. } => match local {
+                Some(local) => div()
+                    .mt(top(PARAGRAPH_SPACING))
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        gpui::img(local.clone())
+                            .max_w_full()
+                            .max_h(px(480.))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .rounded(px(6.)),
+                    )
+                    .into_any_element(),
+                // Not a picture shown here: the alt text links to it, as in
+                // answers.
+                None => div()
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .child(self.in_group(self.text(key.to_string(), inline)))
+                    .into_any_element(),
+            },
         }
     }
 
@@ -599,12 +745,15 @@ impl Renderer<'_> {
             .flex()
             .overflow_x_scroll()
             .child(
-                SelectableText::new(key.to_string(), text.to_string(), self.selection)
-                    .in_group(&self.group)
-                    .spans(spans)
-                    .text_size(px(self.code), px(self.code_line))
-                    .font_family(self.code_font.clone())
-                    .no_wrap(),
+                self.in_group(SelectableText::new(
+                    key.to_string(),
+                    text.to_string(),
+                    self.selection,
+                ))
+                .spans(spans)
+                .text_size(px(self.code), px(self.code_line))
+                .font_family(self.code_font.clone())
+                .no_wrap(),
             );
         // Vertical wheel scrolling must keep moving the transcript.
         scroller.style().restrict_scroll_to_axis = Some(true);
@@ -778,7 +927,7 @@ impl Renderer<'_> {
                             .px(px(CELL_PADDING))
                             .py(px(2.))
                             .when(column > 0, |this| this.border_l_1().border_color(border))
-                            .child(cell_text(row_index, column, &cell).in_group(&self.group))
+                            .child(self.in_group(cell_text(row_index, column, &cell)))
                     }))
             }));
 
@@ -944,6 +1093,8 @@ fn text_width(text: &str, family: Option<&SharedString>, size: f32, window: &mut
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn text_of(node: &Node) -> &str {
@@ -981,6 +1132,8 @@ mod tests {
         let doc =
             Document::new("# Title\n\n> - one\n> - two\n\n```rs\ncode\n```\n\n|a|b|\n|-|-|\n|x||");
         assert_eq!(doc.text.as_ref(), "Title\none\ntwo\ncode\na\nb\nx\n\n");
+        let doc = Document::new("![A cat](cat.png)\n\nText");
+        assert_eq!(doc.text.as_ref(), "A cat\nText\n");
     }
 
     #[test]
@@ -1022,6 +1175,61 @@ mod tests {
         assert_eq!(narrowest_column(px(900.), px(20.), 14.), px(70.));
         // A long URL does not hold its column wide.
         assert_eq!(narrowest_column(px(900.), px(600.), 14.), px(224.));
+    }
+
+    #[test]
+    fn standalone_image_is_its_own_node() {
+        let mut nodes = parse("![A cat](cat.png)\n\n> ![A dog](dog.png)");
+        let Node::Image {
+            inline,
+            source,
+            local,
+        } = &nodes[0]
+        else {
+            panic!("expected an image, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "A cat");
+        assert_eq!(
+            inline.spans[0]
+                .1
+                .link
+                .as_ref()
+                .map(|(_, link)| link.as_ref()),
+            Some("cat.png")
+        );
+        assert_eq!(source, "cat.png");
+        assert_eq!(*local, None);
+
+        resolve_images(&mut nodes, &mut |source| {
+            (source == "dog.png").then(|| PathBuf::from("/pictures/dog.png"))
+        });
+        assert!(matches!(&nodes[0], Node::Image { local: None, .. }));
+        let Node::Quote(children) = &nodes[1] else {
+            panic!("expected a quote, got {:?}", nodes[1]);
+        };
+        assert!(matches!(
+            &children[0],
+            Node::Image { local: Some(local), .. } if local == Path::new("/pictures/dog.png")
+        ));
+    }
+
+    #[test]
+    fn inline_image_stays_part_of_its_paragraph() {
+        let nodes = parse("Look ![A cat](cat.png) here.");
+        let Node::Paragraph { inline, .. } = &nodes[0] else {
+            panic!("expected a paragraph, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "Look A cat here.");
+        assert_eq!(inline.spans.len(), 1);
+        assert_eq!(
+            inline.spans[0]
+                .1
+                .link
+                .as_ref()
+                .map(|(_, link)| link.as_ref()),
+            Some("cat.png")
+        );
+        assert_eq!(&inline.text[inline.spans[0].0.clone()], "A cat");
     }
 
     #[test]

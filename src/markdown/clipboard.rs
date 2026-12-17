@@ -202,6 +202,23 @@ impl<'a> Selection<'a> {
                         events.push(Event::End(TagEnd::Heading(level)));
                     }
                 }
+                // A picture is copied whole when any of its alt text is selected.
+                Node::Image { inline, source, .. } => {
+                    if !self.take(&inline.text).is_empty() {
+                        events.extend([
+                            Event::Start(Tag::Paragraph),
+                            Event::Start(Tag::Image {
+                                link_type: LinkType::Inline,
+                                dest_url: source.as_str().into(),
+                                title: "".into(),
+                                id: "".into(),
+                            }),
+                            Event::Text(inline.text.as_str().into()),
+                            Event::End(TagEnd::Image),
+                            Event::End(TagEnd::Paragraph),
+                        ]);
+                    }
+                }
                 Node::Code { language, text } => {
                     let range = self.take(text);
                     if let Some(text) = text.get(range).filter(|text| !text.is_empty()) {
@@ -667,5 +684,14 @@ mod tests {
         let copied =
             selected_markdown(&nodes, "a\nb\nleft\n".len().."a\nb\nleft\nright".len()).unwrap();
         assert_eq!(parse(&copied), parse("|  |  |\n|---|---|\n|  | right |"));
+    }
+
+    #[test]
+    fn copies_a_standalone_picture_as_an_image() {
+        let nodes = parse("Before\n\n![A cat](cat.png)\n\nAfter");
+        let copied = selected_markdown(&nodes, 0.."Before\nA cat\nAfter".len()).unwrap();
+        assert_eq!(parse(&copied), nodes, "{copied}");
+        let copied = selected_markdown(&nodes, "Before\nA ".len().."Before\nA cat".len());
+        assert_eq!(copied.as_deref(), Some("![A cat](cat.png)"));
     }
 }

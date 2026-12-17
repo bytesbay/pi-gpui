@@ -46,6 +46,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
 pub enum FilesEvent {
     /// "Add to message": a path relative to the project.
     InsertPath(String),
+    /// Enter or double-click on a file: open it in a tab.
+    OpenFile(PathBuf),
 }
 
 #[derive(Clone)]
@@ -351,7 +353,7 @@ impl FilesPanel {
             let expanded = self.expanded.contains(&entry.path);
             self.set_expanded(entry.path, !expanded, cx);
         } else {
-            crate::hub::open_in_editor(&entry.path);
+            cx.emit(FilesEvent::OpenFile(entry.path));
         }
     }
 
@@ -368,7 +370,7 @@ impl FilesPanel {
             let expanded = self.expanded.contains(&entry.path);
             self.set_expanded(entry.path.clone(), !expanded, cx);
         } else if event.click_count() >= 2 {
-            crate::hub::open_in_editor(&entry.path);
+            cx.emit(FilesEvent::OpenFile(entry.path.clone()));
         }
         cx.notify();
     }

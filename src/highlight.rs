@@ -68,6 +68,20 @@ pub fn highlight(code: &str, language: Option<&str>, colors: &SyntaxColors) -> O
     Some(highlights)
 }
 
+/// `highlight` without the cache, for a file read on a background thread:
+/// the result is kept by the caller, so a cache there would only hold memory.
+pub fn highlight_uncached(
+    code: &str,
+    language: Option<&str>,
+    colors: &SyntaxColors,
+) -> Option<Vec<(Range<usize>, Hsla)>> {
+    let language = language?;
+    if code.len() > MAX_HIGHLIGHTED_BYTES {
+        return None;
+    }
+    compute(code, language, colors)
+}
+
 fn compute(code: &str, language: &str, colors: &SyntaxColors) -> Option<Vec<(Range<usize>, Hsla)>> {
     let set = syntaxes();
     let syntax = set

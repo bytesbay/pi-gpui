@@ -20,6 +20,7 @@ use crate::chat::{ChatEvent, ChatStatus, ChatView, DetailsExpanded, TreePreviewH
 use crate::diff::DiffPanel;
 use crate::dock::{DockSide, Docks, PanelKind};
 use crate::file_tree::{FilesEvent, FilesPanel};
+use crate::file_view::FileView;
 use crate::pi::{self, Installation};
 use crate::pi_updates;
 use crate::platform;
@@ -222,6 +223,20 @@ enum SessionsState {
     Loaded,
 }
 
+/// The tab on screen in the main area.
+enum ShownTab {
+    Settings,
+    Search,
+    File(PathBuf),
+    Chat(Entity<ChatView>),
+    None,
+}
+
+struct OpenFile {
+    path: PathBuf,
+    view: Entity<FileView>,
+}
+
 /// One session line in the sidebar.
 #[derive(Clone)]
 struct SessionRow {
@@ -420,6 +435,11 @@ pub struct HubView {
     search: Option<search::SearchPage>,
     /// The search page replaces the main area.
     search_open: bool,
+    /// Files opened from the Files panel; each keeps its tab until closed.
+    file_tabs: Vec<OpenFile>,
+    /// The file tab on screen, if any.
+    active_file: Option<PathBuf>,
+    focus_active_file: bool,
     /// A session opened from search: scroll to this line once it is shown.
     pending_reveal: Option<(PathBuf, String)>,
     docks: Docks,
@@ -575,18 +595,21 @@ impl HubView {
         let files_panel = cx.new(FilesPanel::new);
         cx.subscribe(
             &files_panel,
-            |this: &mut Self, _, event: &FilesEvent, cx| {
-                let FilesEvent::InsertPath(path) = event;
-                if let Some(chat) = &this.active_chat {
-                    let edit = PluginEvent::ComposerInsert {
-                        text: format!("{path} "),
-                        replace_last: false,
-                        space_before: true,
-                    };
-                    chat.update(cx, |chat, cx| chat.apply_plugin_edit(&edit, cx));
-                    this.focus_active_chat = true;
-                    cx.notify();
+            |this: &mut Self, _, event: &FilesEvent, cx| match event {
+                FilesEvent::InsertPath(path) => {
+                    if let Some(chat) = this.active_chat.clone() {
+                        let edit = PluginEvent::ComposerInsert {
+                            text: format!("{path} "),
+                            replace_last: false,
+                            space_before: true,
+                        };
+                        chat.update(cx, |chat, cx| chat.apply_plugin_edit(&edit, cx));
+                        // The session may wait behind a file tab: show the
+                        // message the path went into.
+                        this.activate(chat, cx);
+                    }
                 }
+                FilesEvent::OpenFile(path) => this.open_file(path.clone(), cx),
             },
         )
         .detach();
@@ -622,6 +645,9 @@ impl HubView {
             pending_login: None,
             search: None,
             search_open: false,
+            file_tabs: Vec::new(),
+            active_file: None,
+            focus_active_file: false,
             pending_reveal: None,
             docks,
             diff_panel,
@@ -1467,6 +1493,7 @@ impl HubView {
                     self.active_chat = None;
                     self.settings_active = false;
                     self.search_open = false;
+                    self.active_file = None;
                 }
                 self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
@@ -1979,12 +2006,85 @@ impl HubView {
         self.settings_active && self.settings_page.is_some()
     }
 
+    /// The tab on screen in the main area.
+    fn shown_tab(&self) -> ShownTab {
+        if self.showing_settings() {
+            ShownTab::Settings
+        } else if self.search_open {
+            ShownTab::Search
+        } else if let Some(path) = &self.active_file {
+            ShownTab::File(path.clone())
+        } else if let Some(chat) = &self.active_chat {
+            ShownTab::Chat(chat.clone())
+        } else {
+            ShownTab::None
+        }
+    }
+
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
         self.settings_active = false;
         self.search_open = false;
+        self.active_file = None;
         self.active_chat = Some(view);
         self.focus_active_chat = true;
+        self.focus_active_file = false;
         self.notice = None;
+        cx.notify();
+    }
+
+    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.file_tabs.iter().any(|tab| tab.path == path) {
+            let view = cx.new(|cx| FileView::new(path.clone(), cx));
+            self.file_tabs.push(OpenFile {
+                path: path.clone(),
+                view,
+            });
+        }
+        self.activate_file(path, cx);
+    }
+
+    fn activate_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.settings_active = false;
+        self.search_open = false;
+        self.active_file = Some(path);
+        self.focus_active_file = true;
+        self.focus_active_chat = false;
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn focus_file(&self, window: &mut Window, cx: &App) {
+        match self
+            .active_file
+            .as_ref()
+            .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
+        {
+            Some(tab) => window.focus(&tab.view.read(cx).focus_handle(cx)),
+            None => window.focus(&self.focus_handle),
+        }
+    }
+
+    fn close_file_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(index) = self.file_tabs.iter().position(|tab| tab.path == path) else {
+            return;
+        };
+        self.file_tabs.remove(index);
+        if self.active_file.as_deref() == Some(path) {
+            // The neighbour tab takes its place, then the session behind it.
+            self.active_file = self
+                .file_tabs
+                .get(index)
+                .or_else(|| self.file_tabs.last())
+                .map(|tab| tab.path.clone());
+            if !self.showing_settings() && !self.search_open {
+                self.focus_active_chat = false;
+                if self.active_file.is_some() {
+                    self.focus_active_file = true;
+                } else {
+                    self.focus_active_chat = true;
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -2209,6 +2309,11 @@ impl HubView {
             .map(|(index, (name, view))| self.render_tab(index + 1, &name, view, cx))
             .collect();
         let sessions = tabs.len();
+        let open_paths: Vec<PathBuf> = self.file_tabs.iter().map(|tab| tab.path.clone()).collect();
+        for tab in &self.file_tabs {
+            let title = file_tab_title(&tab.path, &open_paths);
+            tabs.push(self.render_file_tab(&tab.path, title, cx));
+        }
         // Settings is a tab of its own, after the sessions.
         if self.settings_page.is_some() {
             tabs.push(self.render_settings_tab(cx));
@@ -2262,6 +2367,94 @@ impl HubView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// A file opened from the Files panel: click to show it, middle click or
+    /// its button closes it.
+    fn render_file_tab(&self, path: &Path, title: String, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let is_active =
+            matches!(self.shown_tab(), ShownTab::File(active) if active.as_path() == path);
+        let group: SharedString = format!("file-tab:[]{}", path.display()).into();
+        h_flex()
+            .id(ElementId::Name(
+                format!("file-tab:[]{}", path.display()).into(),
+            ))
+            .group(group.clone())
+            .flex_none()
+            .max_w(px(220.))
+            .h_full()
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(6.))
+            .border_r_1()
+            .border_color(colors.border_variant)
+            .cursor_pointer()
+            .map(|this| {
+                if is_active {
+                    this.bg(colors.editor_background)
+                } else {
+                    this.border_b_1()
+                        .hover(|style| style.bg(colors.ghost_element_hover))
+                }
+            })
+            .tooltip(Tooltip::text(sessions::display_path(path)))
+            .on_click(cx.listener({
+                let path = path.to_path_buf();
+                move |this, _, _, cx| this.activate_file(path.clone(), cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener({
+                    let path = path.to_path_buf();
+                    move |this, _, _, cx| this.close_file_tab(&path, cx)
+                }),
+            )
+            .child(
+                Icon::new(IconName::File)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .child(
+                div().min_w(px(0.)).child(
+                    Label::new(title)
+                        .size(LabelSize::Small)
+                        .color(if is_active {
+                            Color::Default
+                        } else {
+                            Color::Muted
+                        })
+                        .truncate(),
+                ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .when(!is_active, |this| {
+                        this.opacity(0.)
+                            .group_hover(group, |style| style.opacity(1.))
+                    })
+                    .child(
+                        IconButton::new(
+                            ElementId::Name(format!("file-tab-close:[]{}", path.display()).into()),
+                            IconName::Close,
+                        )
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::with_optional_keys(
+                            t!("hub-close-file"),
+                            is_active.then(|| "⌘W".into()),
+                        ))
+                        .on_click(cx.listener({
+                            let path = path.to_path_buf();
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_file_tab(&path, cx);
+                            }
+                        })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The Settings tab: like a session's, without a number or dragging.
@@ -2383,9 +2576,7 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let is_active = !self.showing_settings()
-            && !self.search_open
-            && self.active_chat.as_ref() == Some(&view);
+        let is_active = matches!(self.shown_tab(), ShownTab::Chat(chat) if chat == view);
         let chat = view.read(cx);
         let title = chat.title();
         let marker = match chat.status() {
@@ -3492,10 +3683,14 @@ impl HubView {
 
     /// ⌘W: closes the tab on screen, a session or Settings.
     fn close_active_chat(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
-        if self.showing_settings() {
-            self.close_settings(cx);
-        } else if let Some(view) = self.active_chat.clone() {
-            self.confirm_close(view, window, cx);
+        match self.shown_tab() {
+            ShownTab::Settings => self.close_settings(cx),
+            ShownTab::File(path) => self.close_file_tab(&path, cx),
+            _ => {
+                if let Some(view) = self.active_chat.clone() {
+                    self.confirm_close(view, window, cx);
+                }
+            }
         }
     }
 
@@ -3587,14 +3782,15 @@ impl HubView {
                     .or_else(|| chats.last())
                     .map(|chat| chat.view.clone())
             });
+            // Closed from its tab while another tab is on screen: it stays,
+            // and the neighbour waits behind it.
+            let chat_shown = matches!(self.shown_tab(), ShownTab::Chat(_));
             match next {
-                // Closed from its tab while Settings is on screen: Settings
-                // stays, and the neighbour waits behind it.
-                Some(next) if self.showing_settings() => self.active_chat = Some(next),
-                Some(next) => self.activate(next, cx),
+                Some(next) if chat_shown => self.activate(next, cx),
+                Some(next) => self.active_chat = Some(next),
                 None => {
                     self.active_chat = None;
-                    self.focus_active_chat = !self.showing_settings();
+                    self.focus_active_chat = chat_shown;
                 }
             }
         }
@@ -5272,13 +5468,13 @@ impl HubView {
                 None,
             ),
         };
-        let page_title = if self.showing_settings() {
-            Some(t!("titlebar-settings"))
-        } else if self.search_open {
-            Some(t!("titlebar-search"))
-        } else {
-            None
+        let page_title = match self.shown_tab() {
+            ShownTab::Settings => Some(t!("titlebar-settings")),
+            ShownTab::Search => Some(t!("titlebar-search")),
+            ShownTab::File(path) => Some(sessions::display_path(&path)),
+            _ => None,
         };
+        let file_shown = matches!(self.shown_tab(), ShownTab::File(_));
         let (breadcrumb, status) = if let Some(title) = page_title {
             (
                 Label::new(title)
@@ -5399,36 +5595,43 @@ impl HubView {
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_chip(cx))
-                    .when_some(self.active_chat.clone(), |this, chat| {
-                        this.child(
-                            IconButton::new("session-tree", IconName::ListTree)
-                                .tooltip(Tooltip::with_keys(t!("titlebar-session-tree"), "⌘⇧T"))
-                                .on_click(move |_, window, cx| {
-                                    chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
-                                }),
-                        )
-                    })
-                    .child({
-                        let expanded = cx.global::<DetailsExpanded>().expanded;
-                        IconButton::new(
-                            "toggle-details",
-                            if expanded {
-                                IconName::Eye
-                            } else {
-                                IconName::EyeOff
-                            },
-                        )
-                        .tooltip(Tooltip::with_keys(
-                            if expanded {
-                                t!("titlebar-collapse-step-details")
-                            } else {
-                                t!("titlebar-expand-step-details")
-                            },
-                            "⌘⇧E",
-                        ))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_details(&ToggleDetails, window, cx)
-                        }))
+                    .when_some(
+                        (!file_shown).then(|| self.active_chat.clone()).flatten(),
+                        |this, chat| {
+                            this.child(
+                                IconButton::new("session-tree", IconName::ListTree)
+                                    .tooltip(Tooltip::with_keys(t!("titlebar-session-tree"), "⌘⇧T"))
+                                    .on_click(move |_, window, cx| {
+                                        chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
+                                    }),
+                            )
+                        },
+                    )
+                    .when(!file_shown, |this| {
+                        this.child({
+                            let expanded = cx.global::<DetailsExpanded>().expanded;
+                            IconButton::new(
+                                "toggle-details",
+                                if expanded {
+                                    IconName::Eye
+                                } else {
+                                    IconName::EyeOff
+                                },
+                            )
+                            .tooltip(Tooltip::with_keys(
+                                if expanded {
+                                    t!("titlebar-collapse-step-details")
+                                } else {
+                                    t!("titlebar-expand-step-details")
+                                },
+                                "⌘⇧E",
+                            ))
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.toggle_details(&ToggleDetails, window, cx)
+                                },
+                            ))
+                        })
                     })
                     .children(self.render_dock_toggle(DockSide::Right, cx))
                     .when(!cfg!(target_os = "macos"), |this| {
@@ -5570,11 +5773,17 @@ impl Render for HubView {
         if let Some(provider) = self.pending_login.take() {
             self.show_providers(provider, window, cx);
         }
+        if std::mem::take(&mut self.focus_active_file) {
+            self.focus_file(window, cx);
+        }
         if std::mem::take(&mut self.focus_active_chat) {
-            match &self.active_chat {
-                Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
-                // Keep hub shortcuts (⌘N, ⌘1…) working without a chat.
-                None => window.focus(&self.focus_handle),
+            match self.shown_tab() {
+                ShownTab::File(_) => self.focus_file(window, cx),
+                _ => match &self.active_chat {
+                    Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
+                    // Keep hub shortcuts (⌘N, ⌘1…) working without a chat.
+                    None => window.focus(&self.focus_handle),
+                },
             }
         }
 
@@ -5618,32 +5827,47 @@ impl Render for HubView {
                 )
         });
 
+        // Only the file tab on screen watches its file for changes.
+        let shown_file = match self.shown_tab() {
+            ShownTab::File(path) => Some(path),
+            _ => None,
+        };
+        for tab in &self.file_tabs {
+            let shown = shown_file.as_ref() == Some(&tab.path);
+            tab.view.update(cx, |view, cx| view.set_shown(shown, cx));
+        }
+
         // Cached: sidebar ticks and hub updates reuse the chat's last frame
         // unless the chat itself was notified.
-        let search_page = if !self.showing_settings() && self.search_open {
-            self.render_search_page(cx)
-        } else {
-            None
-        };
-        let main = if let Some(page) = self.settings_page.as_ref().filter(|_| self.settings_active)
-        {
-            self.render_settings_page(page, cx)
-        } else if let Some(search_page) = search_page {
-            search_page
-        } else {
-            match &self.active_chat {
-                Some(chat) => div()
+        let main = match self.shown_tab() {
+            ShownTab::Settings => match self.settings_page.as_ref() {
+                Some(page) => self.render_settings_page(page, cx),
+                None => self.render_placeholder(cx).into_any_element(),
+            },
+            ShownTab::Search => match self.render_search_page(cx) {
+                Some(search_page) => search_page,
+                None => self.render_placeholder(cx).into_any_element(),
+            },
+            ShownTab::File(path) => match self.file_tabs.iter().find(|tab| tab.path == path) {
+                Some(tab) => div()
                     .flex_1()
                     .min_h(px(0.))
                     .child(
-                        AnyView::from(chat.clone()).cached(StyleRefinement::default().size_full()),
+                        AnyView::from(tab.view.clone())
+                            .cached(StyleRefinement::default().size_full()),
                     )
                     .into_any_element(),
-                None => match self.installation(cx) {
-                    InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
-                    _ => self.render_placeholder(cx).into_any_element(),
-                },
-            }
+                None => self.render_placeholder(cx).into_any_element(),
+            },
+            ShownTab::Chat(chat) => div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(AnyView::from(chat).cached(StyleRefinement::default().size_full()))
+                .into_any_element(),
+            ShownTab::None => match self.installation(cx) {
+                InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
+                _ => self.render_placeholder(cx).into_any_element(),
+            },
         };
 
         let content =
@@ -5960,4 +6184,75 @@ fn write_atomically(path: &Path, value: &Value) -> Result<(), String> {
     fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 
+/// The file name alone, or with the shortest parent that tells same-named
+/// open files apart (`src/index.html`, `docs/index.html`).
+fn file_tab_title(path: &Path, open: &[PathBuf]) -> String {
+    let Some(name) = path.file_name() else {
+        return path.display().to_string();
+    };
+    let same_name: Vec<&Path> = open
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|other| other.file_name() == Some(name))
+        .collect();
+    if same_name.len() < 2 {
+        return name.to_string_lossy().into_owned();
+    }
+    let components: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+    for depth in 2..=components.len() {
+        let suffix = &components[components.len() - depth..];
+        let unique = same_name
+            .iter()
+            .all(|other| *other == path || !path_ends_with(other, suffix));
+        if unique {
+            return suffix.iter().collect::<PathBuf>().display().to_string();
+        }
+    }
+    path.display().to_string()
+}
+
+fn path_ends_with(path: &Path, suffix: &[&std::ffi::OsStr]) -> bool {
+    let components: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+    components.len() >= suffix.len() && components[components.len() - suffix.len()..] == *suffix
+}
+
 pub(crate) use crate::platform::open_in_editor;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_tab_titles_disambiguate_same_names() {
+        // Titles use the system's path separator.
+        let title = |text: &str| Path::new(text).components().collect::<PathBuf>();
+        let check = |path: &PathBuf, open: &[PathBuf], expected: &str| {
+            assert_eq!(
+                file_tab_title(path, open),
+                title(expected).display().to_string()
+            );
+        };
+        let open = [
+            PathBuf::from("/work/src/index.html"),
+            PathBuf::from("/work/docs/index.html"),
+            PathBuf::from("/work/README.md"),
+        ];
+        check(&open[2], &open, "README.md");
+        check(&open[0], &open, "src/index.html");
+        check(&open[1], &open, "docs/index.html");
+
+        let deep = [
+            PathBuf::from("/a/x/index.html"),
+            PathBuf::from("/b/x/index.html"),
+        ];
+        check(&deep[0], &deep, "a/x/index.html");
+        check(&deep[1], &deep, "b/x/index.html");
+
+        let nested = [
+            PathBuf::from("/x/index.html"),
+            PathBuf::from("/a/x/index.html"),
+        ];
+        check(&nested[0], &nested, "/x/index.html");
+        check(&nested[1], &nested, "a/x/index.html");
+    }
+}

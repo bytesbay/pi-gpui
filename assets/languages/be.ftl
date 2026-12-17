@@ -93,6 +93,7 @@ hub-close-all-sessions = Закрыць усе сесіі
 hub-settings = Налады
 hub-close-settings = Закрыць налады
 hub-close-session = Закрыць сесію
+hub-close-file = Закрыць файл
 hub-search-sessions = Пошук па сесіях
 # The menu of a side panel.
 hub-move-to-the-left = Перамясціць улева
@@ -567,6 +568,18 @@ files-refresh = Абнавіць
 files-open-in-editor = Адкрыць у рэдактары
 files-add-to-message = Дадаць у паведамленне
 files-copy-relative-path = Скапіраваць адносны шлях
+
+## The file viewer
+
+file-loading = Загрузка…
+file-empty = Гэты файл пусты.
+file-binary = Бінарны файл, тут не паказаны.
+file-too-large = Гэты файл большы за { $megabytes } МБ і завялікі, каб паказаць яго тут.
+file-read-failed = Не ўдалося прачытаць файл: { $error }
+file-image-failed = Не ўдалося паказаць выяву: { $error }
+file-image-too-large = Гэтая выява завялікая, каб паказаць яе тут.
+file-preview = Прагляд
+file-source = Крыніца
 
 ## Settings
 

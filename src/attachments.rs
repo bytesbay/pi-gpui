@@ -43,6 +43,13 @@ pub fn is_image(path: &Path) -> bool {
         })
 }
 
+/// SVGs preview as pictures, but they stay files in messages, not images.
+pub fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
 /// A temporary link to `original`, keeping its file name.
 pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
     let name = original
@@ -259,6 +266,9 @@ mod tests {
         assert_eq!(image_paths_in(&text), vec![image.clone()]);
         assert!(is_image(&image));
         assert!(!is_image(Path::new("/tmp/notes.txt")));
+        assert!(is_svg(Path::new("/tmp/icon.SVG")));
+        assert!(!is_image(Path::new("/tmp/icon.svg")));
+        assert!(!is_svg(Path::new("/tmp/notes.txt")));
         let pasted = std::env::temp_dir().join("pi-clipboard-abc.png");
         assert_eq!(
             display_text(&format!("see {} now", pasted.display())),
