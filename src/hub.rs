@@ -6224,27 +6224,35 @@ mod tests {
 
     #[test]
     fn file_tab_titles_disambiguate_same_names() {
+        // Titles use the system's path separator.
+        let title = |text: &str| Path::new(text).components().collect::<PathBuf>();
+        let check = |path: &PathBuf, open: &[PathBuf], expected: &str| {
+            assert_eq!(
+                file_tab_title(path, open),
+                title(expected).display().to_string()
+            );
+        };
         let open = [
             PathBuf::from("/work/src/index.html"),
             PathBuf::from("/work/docs/index.html"),
             PathBuf::from("/work/README.md"),
         ];
-        assert_eq!(file_tab_title(&open[2], &open), "README.md");
-        assert_eq!(file_tab_title(&open[0], &open), "src/index.html");
-        assert_eq!(file_tab_title(&open[1], &open), "docs/index.html");
+        check(&open[2], &open, "README.md");
+        check(&open[0], &open, "src/index.html");
+        check(&open[1], &open, "docs/index.html");
 
         let deep = [
             PathBuf::from("/a/x/index.html"),
             PathBuf::from("/b/x/index.html"),
         ];
-        assert_eq!(file_tab_title(&deep[0], &deep), "a/x/index.html");
-        assert_eq!(file_tab_title(&deep[1], &deep), "b/x/index.html");
+        check(&deep[0], &deep, "a/x/index.html");
+        check(&deep[1], &deep, "b/x/index.html");
 
         let nested = [
             PathBuf::from("/x/index.html"),
             PathBuf::from("/a/x/index.html"),
         ];
-        assert_eq!(file_tab_title(&nested[0], &nested), "/x/index.html");
-        assert_eq!(file_tab_title(&nested[1], &nested), "a/x/index.html");
+        check(&nested[0], &nested, "/x/index.html");
+        check(&nested[1], &nested, "a/x/index.html");
     }
 }
