@@ -55,18 +55,24 @@ enum Preview {
     ImageFailed(String),
 }
 
-/// Text split into the rows of the list, with the syntax colors of each row.
+/// Text split into the rows of the list, with the syntax colors of each row
+/// and the logical line the row starts.
 #[derive(Default)]
 struct TextRows {
     rows: Vec<SharedString>,
     spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
+    /// The 1-based logical line of the row, `None` on a continuation row of a
+    /// line split for being longer than `MAX_ROW_BYTES`.
+    line_numbers: Vec<Option<u32>>,
+    line_count: usize,
 }
 
 impl TextRows {
     /// Splits and highlights `text`; slow for large files, so it runs in the
     /// background.
     fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
-        let ranges = row_ranges(text);
+        let (ranges, line_numbers) = row_ranges(text);
+        let line_count = line_numbers.iter().flatten().count();
         let spans = match crate::highlight::highlight_uncached(text, language, colors) {
             Some(highlights) => row_spans(&ranges, &highlights)
                 .into_iter()
@@ -90,7 +96,12 @@ impl TextRows {
             .into_iter()
             .map(|range| SharedString::from(text[range].to_string()))
             .collect();
-        Self { rows, spans }
+        Self {
+            rows,
+            spans,
+            line_numbers,
+            line_count,
+        }
     }
 }
 
@@ -588,6 +599,9 @@ impl FileView {
                 let settings = crate::settings::Settings::get(cx);
                 let font_size = px(settings.buffer_font_size);
                 let line_height = px(settings.buffer_line_height());
+                let font_family = settings.buffer_font_family.clone();
+                let gutter_color = cx.theme().colors.text_placeholder;
+                let gutter_width = self.text_rows.line_count.max(1).to_string().len();
                 let lines = list(
                     self.list.clone(),
                     cx.processor(move |this, index: usize, _, _| {
@@ -598,20 +612,39 @@ impl FileView {
                         } else {
                             line
                         };
-                        div()
+                        let gutter = match this.text_rows.line_numbers.get(index).copied().flatten()
+                        {
+                            Some(number) => format!("{number:>gutter_width$}"),
+                            None => " ".repeat(gutter_width),
+                        };
+                        h_flex()
+                            .w_full()
+                            .items_start()
+                            .gap(px(10.))
                             .px(px(14.))
                             .child(
-                                SelectableText::new(
-                                    SharedString::from(format!(
-                                        "file:{}:{}",
-                                        this.generation, index
-                                    )),
-                                    text,
-                                    &this.selection,
-                                )
-                                .text_size(font_size, line_height)
-                                .monospace()
-                                .spans(spans),
+                                div()
+                                    .flex_none()
+                                    .font_family(font_family.clone())
+                                    .text_size(font_size)
+                                    .line_height(line_height)
+                                    .text_color(gutter_color)
+                                    .child(gutter),
+                            )
+                            .child(
+                                div().flex_1().min_w(px(0.)).child(
+                                    SelectableText::new(
+                                        SharedString::from(format!(
+                                            "file:{}:{}",
+                                            this.generation, index
+                                        )),
+                                        text,
+                                        &this.selection,
+                                    )
+                                    .text_size(font_size, line_height)
+                                    .monospace()
+                                    .spans(spans),
+                                ),
                             )
                             .into_any_element()
                     }),
@@ -840,11 +873,16 @@ fn has_url_scheme(source: &str) -> bool {
 
 /// The rows of the text view as byte ranges of `text`: a line without its
 /// line ending, or a piece of `MAX_ROW_BYTES` of a longer one. A trailing
-/// newline ends the last line instead of starting an empty one.
-fn row_ranges(text: &str) -> Vec<Range<usize>> {
+/// newline ends the last line instead of starting an empty one. Alongside
+/// each row is the 1-based logical line it starts (`None` on a continuation
+/// row of a long line).
+fn row_ranges(text: &str) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
     let mut rows = Vec::new();
+    let mut line_numbers = Vec::new();
     let mut line_start = 0;
+    let mut line_number = 0u32;
     while line_start < text.len() {
+        line_number += 1;
         let newline = text[line_start..]
             .find('\n')
             .map_or(text.len(), |offset| line_start + offset);
@@ -854,20 +892,23 @@ fn row_ranges(text: &str) -> Vec<Range<usize>> {
             newline
         };
         let mut start = line_start;
+        let mut continuation = false;
         loop {
             let mut end = (start + MAX_ROW_BYTES).min(line_end);
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
             rows.push(start..end);
+            line_numbers.push((!continuation).then_some(line_number));
             if end >= line_end {
                 break;
             }
             start = end;
+            continuation = true;
         }
         line_start = newline + 1;
     }
-    rows
+    (rows, line_numbers)
 }
 
 /// The syntax color ranges of each row, relative to that row. `spans` are
@@ -1060,6 +1101,7 @@ mod tests {
     fn rows_ignore_line_endings_and_the_last_newline() {
         let rows = |text: &str| -> Vec<String> {
             row_ranges(text)
+                .0
                 .into_iter()
                 .map(|range| text[range].to_string())
                 .collect()
@@ -1077,7 +1119,7 @@ mod tests {
         // "é" is two bytes: the first row cannot end inside the last one.
         let line = format!("{}é{}", "a".repeat(MAX_ROW_BYTES - 1), "b".repeat(10));
         let text = format!("{line}\nnext");
-        let rows = row_ranges(&text);
+        let rows = row_ranges(&text).0;
         assert_eq!(
             rows,
             [
@@ -1087,7 +1129,23 @@ mod tests {
             ]
         );
         let huge = "x".repeat(MAX_ROW_BYTES * 3 + 5);
-        assert_eq!(row_ranges(&huge).len(), 4);
+        assert_eq!(row_ranges(&huge).0.len(), 4);
+    }
+
+    #[test]
+    fn rows_know_the_logical_line_they_start() {
+        let numbers = |text: &str| row_ranges(text).1;
+        assert_eq!(numbers(""), Vec::<Option<u32>>::new());
+        assert_eq!(numbers("a\nb\n"), [Some(1), Some(2)]);
+        assert_eq!(numbers("a\r\nb\r\n"), [Some(1), Some(2)]);
+        assert_eq!(numbers("\n"), [Some(1)]);
+        assert_eq!(numbers("a\n\nb"), [Some(1), Some(2), Some(3)]);
+        let long = "x".repeat(MAX_ROW_BYTES + 1);
+        let text = format!("first\n{long}\nlast");
+        assert_eq!(numbers(&text), [Some(1), Some(2), None, Some(3)]);
+        let rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
+        assert_eq!(rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
+        assert_eq!(rows.line_count, 3);
     }
 
     #[test]
@@ -1095,7 +1153,7 @@ mod tests {
         let colors = crate::ui::SyntaxColors::github_dark();
         let code = "// note\r\nfn main() { let s = \"hi\"; }\n";
         let spans = crate::highlight::highlight_uncached(code, Some("rs"), &colors).unwrap();
-        let rows = row_spans(&row_ranges(code), &spans);
+        let rows = row_spans(&row_ranges(code).0, &spans);
         assert_eq!(rows.len(), 2);
         let color_at = |spans: &[(Range<usize>, Hsla)], offset: usize| {
             spans
