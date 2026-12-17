@@ -576,6 +576,7 @@ file-binary = Бінарний файл, тут не показано.
 file-too-large = Цей файл більший за { $megabytes } МБ і завеликий, щоб показати його тут.
 file-read-failed = Не вдалося прочитати файл: { $error }
 file-image-failed = Не вдалося показати зображення: { $error }
+file-image-too-large = Це зображення завелике, щоб показати його тут.
 file-preview = Перегляд
 file-source = Джерело
 

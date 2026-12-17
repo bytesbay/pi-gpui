@@ -527,6 +527,7 @@ file-binary = 二进制文件，不在此显示。
 file-too-large = 这个文件大于 { $megabytes } MB，太大而无法在此显示。
 file-read-failed = 无法读取文件：{ $error }
 file-image-failed = 无法显示图片：{ $error }
+file-image-too-large = 这张图片太大，无法在此显示。
 file-preview = 预览
 file-source = 源码
 

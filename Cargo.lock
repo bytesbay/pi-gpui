@@ -3645,6 +3645,7 @@ dependencies = [
  "two-face",
  "unic-langid",
  "unicode-segmentation",
+ "usvg",
  "windows 0.61.3",
  "winresource",
 ]

@@ -4,7 +4,7 @@
 //! tree; every text block renders as one selectable text element.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
@@ -50,10 +50,13 @@ pub enum Node {
         rows: Vec<Vec<Inline>>,
         header: bool,
     },
-    /// A paragraph that holds only an image.
+    /// A paragraph that holds only an image: `inline` is its alt text as a
+    /// link to `source`. `local` is set by [`resolve_images`] for a picture
+    /// that can be shown; otherwise the paragraph renders as text.
     Image {
-        path: String,
-        alt: String,
+        inline: Inline,
+        source: String,
+        local: Option<PathBuf>,
     },
 }
 
@@ -81,6 +84,22 @@ pub fn parse(source: &str) -> Vec<Node> {
         builder.event(event);
     }
     builder.finish()
+}
+
+/// Sets `local` on every standalone image that `resolve` finds a picture for.
+pub fn resolve_images(nodes: &mut [Node], resolve: &mut impl FnMut(&str) -> Option<PathBuf>) {
+    for node in nodes {
+        match node {
+            Node::Image { source, local, .. } => *local = resolve(source),
+            Node::Quote(children) => resolve_images(children, resolve),
+            Node::List { items, .. } => {
+                for item in items {
+                    resolve_images(&mut item.children, resolve);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 enum Frame {
@@ -316,8 +335,9 @@ impl Builder {
         let node = match open {
             Open::Paragraph { tight } => match image {
                 Some(image) if image.closed && inline.text == image.alt => Node::Image {
-                    path: image.path,
-                    alt: image.alt,
+                    inline,
+                    source: image.path,
+                    local: None,
                 },
                 _ => Node::Paragraph { inline, tight },
             },
@@ -385,21 +405,10 @@ pub fn render(
     key: &str,
     nodes: &[Node],
     selection: &Entity<TextSelection>,
-    base: Option<&Path>,
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let settings = Settings::get(cx);
-    let renderer = Renderer {
-        selection,
-        cx,
-        base,
-        body: settings.agent_font_size,
-        body_line: settings.agent_line_height(),
-        code: settings.buffer_font_size,
-        code_line: settings.buffer_line_height(),
-        code_font: settings.buffer_font_family.clone(),
-    };
+    let renderer = Renderer::new(selection, cx);
     let last = nodes.len().saturating_sub(1);
     v_flex()
         .w_full()
@@ -416,6 +425,32 @@ pub fn render(
         .into_any_element()
 }
 
+/// Renders `nodes[index]` alone, as a row of a virtualized document, with the
+/// same element ids and margins it has in [`render`].
+pub fn render_node(
+    key: &str,
+    nodes: &[Node],
+    index: usize,
+    selection: &Entity<TextSelection>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let Some(node) = nodes.get(index) else {
+        return div().into_any_element();
+    };
+    let renderer = Renderer::new(selection, cx);
+    let edge = Edges {
+        first: index == 0,
+        last: index + 1 == nodes.len(),
+    };
+    div()
+        .w_full()
+        .text_size(px(renderer.body))
+        .line_height(px(renderer.body_line))
+        .child(renderer.node(&format!("{key}:{index}"), node, edge, window))
+        .into_any_element()
+}
+
 #[derive(Clone, Copy, Default)]
 struct Edges {
     first: bool,
@@ -425,12 +460,26 @@ struct Edges {
 struct Renderer<'a> {
     selection: &'a Entity<TextSelection>,
     cx: &'a App,
-    base: Option<&'a Path>,
     body: f32,
     body_line: f32,
     code: f32,
     code_line: f32,
     code_font: SharedString,
+}
+
+impl<'a> Renderer<'a> {
+    fn new(selection: &'a Entity<TextSelection>, cx: &'a App) -> Self {
+        let settings = Settings::get(cx);
+        Self {
+            selection,
+            cx,
+            body: settings.agent_font_size,
+            body_line: settings.agent_line_height(),
+            code: settings.buffer_font_size,
+            code_line: settings.buffer_line_height(),
+            code_font: settings.buffer_font_family.clone(),
+        }
+    }
 }
 
 impl Renderer<'_> {
@@ -510,59 +559,29 @@ impl Renderer<'_> {
                 }))
                 .into_any_element(),
             Node::Table { rows, header } => self.table(key, rows, *header, edges, window),
-            Node::Image { path, alt } => self.image(key, path, alt, edges),
-        }
-    }
-
-    /// A standalone Markdown image: shown when it points at a local image
-    /// file; otherwise it stays a link as in answers.
-    fn image(&self, key: &str, path: &str, alt: &str, edges: Edges) -> AnyElement {
-        if let Some(resolved) = resolve_local_image(self.base, path) {
-            return div()
-                .mt(if edges.first {
-                    px(0.)
-                } else {
-                    px(PARAGRAPH_SPACING)
-                })
-                .mb(if edges.last {
-                    px(0.)
-                } else {
-                    px(PARAGRAPH_SPACING)
-                })
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(
-                    gpui::img(resolved)
-                        .max_w_full()
-                        .max_h(px(480.))
-                        .object_fit(gpui::ObjectFit::Contain)
-                        .rounded(px(6.)),
-                )
-                .into_any_element();
-        }
-        let inline = Inline {
-            text: alt.to_string(),
-            spans: if alt.is_empty() {
-                Vec::new()
-            } else {
-                vec![(
-                    0..alt.len(),
-                    SpanStyle {
-                        link: Some(SharedString::from(path.to_string())),
-                        ..SpanStyle::default()
-                    },
-                )]
+            Node::Image { inline, local, .. } => match local {
+                Some(local) => div()
+                    .mt(top(PARAGRAPH_SPACING))
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        gpui::img(local.clone())
+                            .max_w_full()
+                            .max_h(px(480.))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .rounded(px(6.)),
+                    )
+                    .into_any_element(),
+                // Not a picture shown here: the alt text links to it, as in
+                // answers.
+                None => div()
+                    .mb(bottom(PARAGRAPH_SPACING))
+                    .child(self.text(key.to_string(), inline))
+                    .into_any_element(),
             },
-        };
-        div()
-            .mb(if edges.last {
-                px(0.)
-            } else {
-                px(PARAGRAPH_SPACING)
-            })
-            .child(self.text(key.to_string(), &inline))
-            .into_any_element()
+        }
     }
 
     /// Zed's default code block: editor background, thin border, horizontal
@@ -792,39 +811,6 @@ impl Renderer<'_> {
     }
 }
 
-/// A local image path (raster or SVG) from a Markdown document in `base`.
-fn resolve_local_image(base: Option<&Path>, source: &str) -> Option<PathBuf> {
-    let base = base?;
-    let source = source.trim();
-    if source.is_empty() || has_url_scheme(source) {
-        return None;
-    }
-    let path = Path::new(source);
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    };
-    let resolved = candidate.canonicalize().ok()?;
-    (resolved.is_file()
-        && (crate::attachments::is_image(&resolved) || crate::attachments::is_svg(&resolved)))
-    .then_some(resolved)
-}
-
-/// `https://…`, `data:…` and other scheme links are never local paths.
-fn has_url_scheme(source: &str) -> bool {
-    let Some((scheme, _)) = source.split_once(':') else {
-        return false;
-    };
-    // A Windows drive letter (`C:\…`) is one character.
-    if scheme.len() <= 1 || scheme.contains(['/', '\\']) {
-        return false;
-    }
-    scheme
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || "+.-_".contains(character))
-}
-
 const CELL_PADDING: f32 = 4.;
 
 /// How narrow a table column may get before the table scrolls instead: its
@@ -976,6 +962,8 @@ fn text_width(text: &str, family: Option<&SharedString>, size: f32, window: &mut
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn text_of(node: &Node) -> &str {
@@ -1051,14 +1039,34 @@ mod tests {
 
     #[test]
     fn standalone_image_is_its_own_node() {
-        let nodes = parse("![A cat](cat.png)");
+        let mut nodes = parse("![A cat](cat.png)\n\n> ![A dog](dog.png)");
+        let Node::Image {
+            inline,
+            source,
+            local,
+        } = &nodes[0]
+        else {
+            panic!("expected an image, got {:?}", nodes[0]);
+        };
+        assert_eq!(inline.text, "A cat");
         assert_eq!(
-            nodes,
-            vec![Node::Image {
-                path: "cat.png".into(),
-                alt: "A cat".into(),
-            }]
+            inline.spans[0].1.link.as_ref().map(|link| link.as_ref()),
+            Some("cat.png")
         );
+        assert_eq!(source, "cat.png");
+        assert_eq!(*local, None);
+
+        resolve_images(&mut nodes, &mut |source| {
+            (source == "dog.png").then(|| PathBuf::from("/pictures/dog.png"))
+        });
+        assert!(matches!(&nodes[0], Node::Image { local: None, .. }));
+        let Node::Quote(children) = &nodes[1] else {
+            panic!("expected a quote, got {:?}", nodes[1]);
+        };
+        assert!(matches!(
+            &children[0],
+            Node::Image { local: Some(local), .. } if local == Path::new("/pictures/dog.png")
+        ));
     }
 
     #[test]
@@ -1074,41 +1082,6 @@ mod tests {
             Some("cat.png")
         );
         assert_eq!(&inline.text[inline.spans[0].0.clone()], "A cat");
-    }
-
-    #[test]
-    fn only_local_images_resolve() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        let directory =
-            std::env::temp_dir().join(format!("pi-gpui-markdown-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let png = directory.join("cat.png");
-        std::fs::write(&png, b"x").unwrap();
-        let svg = directory.join("icon.svg");
-        std::fs::write(&svg, b"<svg/>").unwrap();
-        let text = directory.join("notes.txt");
-        std::fs::write(&text, b"x").unwrap();
-        assert_eq!(resolve_local_image(None, "cat.png"), None);
-        assert_eq!(
-            resolve_local_image(Some(&directory), "https://example.com/cat.png"),
-            None
-        );
-        assert_eq!(
-            resolve_local_image(Some(&directory), "data:image/png;base64,AAAA"),
-            None
-        );
-        assert_eq!(resolve_local_image(Some(&directory), "notes.txt"), None);
-        assert_eq!(
-            resolve_local_image(Some(&directory), "cat.png"),
-            Some(png.canonicalize().unwrap())
-        );
-        assert_eq!(
-            resolve_local_image(Some(&directory), "icon.svg"),
-            Some(svg.canonicalize().unwrap())
-        );
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

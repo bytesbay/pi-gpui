@@ -576,6 +576,7 @@ file-binary = Двоичный файл, здесь не показан.
 file-too-large = Этот файл больше { $megabytes } МБ и слишком велик, чтобы показать его здесь.
 file-read-failed = Не удалось прочитать файл: { $error }
 file-image-failed = Не удалось показать изображение: { $error }
+file-image-too-large = Это изображение слишком велико, чтобы показать его здесь.
 file-preview = Просмотр
 file-source = Исходник
 

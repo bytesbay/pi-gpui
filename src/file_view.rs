@@ -2,7 +2,7 @@
 //! syntax highlighting in a virtualized list, or as Markdown or an image.
 //! SVG files also preview as an image, rendered from their source.
 
-use std::io::Read as _;
+use std::io::{Cursor, Read as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,14 +10,13 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{
     AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
-    ListAlignment, ListState, ScrollHandle, SharedString, Subscription, Task, Window, actions, div,
-    list, px,
+    ListAlignment, ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
 };
 
 use crate::markdown;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection};
-use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
+use crate::ui::{AnimationTicker, SyntaxColors};
 
 actions!(file_view, [CopySelection]);
 
@@ -26,9 +25,16 @@ const KEY_CONTEXT: &str = "FileView";
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Larger images are not decoded.
 const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
-/// How often the file is looked for changes on disk.
-const WATCH_TICK: Duration = Duration::from_secs(1);
-const WATCH_CHECK_TICKS: u32 = 5;
+/// A wider or taller picture does not fit a texture of gpui's atlas, and
+/// decoding it would only take memory.
+const MAX_PICTURE_SIDE: f32 = 16_384.;
+/// gpui renders an SVG at twice its size (`SMOOTH_SVG_SCALE_FACTOR`).
+const SVG_SCALE: f32 = 2.;
+/// A longer line is shown as several rows, so a minified file lays out only
+/// the rows on screen instead of one huge line.
+const MAX_ROW_BYTES: usize = 2_000;
+/// How often the file of the tab on screen is looked for changes on disk.
+const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([KeyBinding::new(
@@ -45,7 +51,47 @@ enum Preview {
     TooLarge { bytes: u64 },
     Failed(String),
     Image(Arc<gpui::RenderImage>),
+    ImageTooLarge,
     ImageFailed(String),
+}
+
+/// Text split into the rows of the list, with the syntax colors of each row.
+#[derive(Default)]
+struct TextRows {
+    rows: Vec<SharedString>,
+    spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
+}
+
+impl TextRows {
+    /// Splits and highlights `text`; slow for large files, so it runs in the
+    /// background.
+    fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
+        let ranges = row_ranges(text);
+        let spans = match crate::highlight::highlight_uncached(text, language, colors) {
+            Some(highlights) => row_spans(&ranges, &highlights)
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|(range, color)| {
+                            (
+                                range,
+                                SpanStyle {
+                                    color: Some(color),
+                                    ..SpanStyle::default()
+                                },
+                            )
+                        })
+                        .collect()
+                })
+                .collect(),
+            None => vec![Vec::new(); ranges.len()],
+        };
+        let rows = ranges
+            .into_iter()
+            .map(|range| SharedString::from(text[range].to_string()))
+            .collect();
+        Self { rows, spans }
+    }
 }
 
 /// What tells whether a file changed on disk: its modification time and size.
@@ -73,6 +119,7 @@ enum State {
     TooLarge { bytes: u64 },
     Failed(String),
     Image(Arc<gpui::RenderImage>),
+    ImageTooLarge,
     ImageFailed(String),
 }
 
@@ -80,20 +127,25 @@ pub struct FileView {
     path: PathBuf,
     state: State,
     text: SharedString,
-    lines: Vec<SharedString>,
-    spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
+    text_rows: TextRows,
     list: ListState,
     selection: Entity<TextSelection>,
     focus_handle: FocusHandle,
     generation: u64,
     /// Monotonic id of the newest file read; older reads are ignored.
     load_id: u64,
+    /// A read is in flight: the watch waits for it instead of starting another.
+    reading: bool,
     stamp: Option<FileStamp>,
+    /// The tab is on screen; only then is the file watched.
+    shown: bool,
     preview: bool,
     markdown_nodes: Vec<markdown::Node>,
-    markdown_scroll: ScrollHandle,
+    /// The Markdown preview: one row per top-level block.
+    markdown_list: ListState,
     animation: AnimationTicker,
     _load: Task<()>,
+    _highlight: Task<()>,
     _svg: Task<()>,
     _markdown: Task<()>,
     _watch: Task<()>,
@@ -125,45 +177,56 @@ impl FileView {
             path,
             state: State::Loading,
             text: SharedString::default(),
-            lines: Vec::new(),
-            spans: Vec::new(),
+            text_rows: TextRows::default(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             selection,
             focus_handle,
             generation: 0,
             load_id: 0,
+            reading: false,
             stamp: None,
+            shown: false,
             preview,
             markdown_nodes: Vec::new(),
-            markdown_scroll: ScrollHandle::new(),
+            markdown_list: ListState::new(0, ListAlignment::Top, px(400.)),
             animation: AnimationTicker::default(),
             _load: Task::ready(()),
+            _highlight: Task::ready(()),
             _svg: Task::ready(()),
             _markdown: Task::ready(()),
             _watch: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.request_read(true, cx);
-        this.start_watch(cx);
         this
     }
 
     fn request_read(&mut self, show_loading: bool, cx: &mut Context<Self>) {
         self.load_id += 1;
         let load_id = self.load_id;
+        self.reading = true;
         if show_loading {
             self.state = State::Loading;
         }
         let path = self.path.clone();
-        let load = cx.background_spawn(async move { read_with_stamp(&path) });
+        let colors = cx.theme().colors.syntax;
+        let load = cx.background_spawn(async move {
+            let (stamp, preview) = read_with_stamp(&path);
+            let text_rows = match &preview {
+                Preview::Text(text) => TextRows::new(text, language(&path), &colors),
+                _ => TextRows::default(),
+            };
+            (stamp, preview, text_rows)
+        });
         self._load = cx.spawn(async move |this, cx| {
-            let (stamp, preview) = load.await;
+            let (stamp, preview, text_rows) = load.await;
             this.update(cx, |this, cx| {
                 if !read_is_current(load_id, this.load_id) {
                     return;
                 }
+                this.reading = false;
                 this.stamp = stamp;
-                this.apply(preview, cx);
+                this.apply(preview, text_rows, cx);
                 cx.notify();
             })
             .ok();
@@ -171,41 +234,44 @@ impl FileView {
         cx.notify();
     }
 
-    /// Checks the file every few seconds and shows new content when it changes.
-    fn start_watch(&mut self, cx: &mut Context<Self>) {
-        self._watch = cx.spawn(async move |this, cx| {
-            let mut ticks = 0u32;
+    /// The hub calls this as the tab comes on screen or leaves it. The file is
+    /// looked at right away and then every few seconds while on screen, so
+    /// hidden tabs never wake the app.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        self._watch = if shown {
+            self.watch(cx)
+        } else {
+            Task::ready(())
+        };
+    }
+
+    fn watch(&self, cx: &mut Context<Self>) -> Task<()> {
+        let path = self.path.clone();
+        cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(WATCH_TICK).await;
-                ticks += 1;
-                if !ticks.is_multiple_of(WATCH_CHECK_TICKS) {
-                    continue;
-                }
-                let Ok(path) = this.update(cx, |this, _| this.path.clone()) else {
-                    return;
-                };
                 let check = cx.background_spawn({
                     let path = path.clone();
                     async move { FileStamp::read(&path) }
                 });
                 let stamp = check.await;
-                let changed = this
-                    .update(cx, |this, _| stamp != this.stamp)
-                    .unwrap_or(false);
-                if !changed {
-                    continue;
-                }
-                if this
-                    .update(cx, |this, cx| this.request_read(false, cx))
-                    .is_err()
-                {
+                let watched = this.update(cx, |this, cx| {
+                    if !this.reading && stamp != this.stamp {
+                        this.request_read(false, cx);
+                    }
+                });
+                if watched.is_err() {
                     return;
                 }
+                cx.background_executor().timer(WATCH_INTERVAL).await;
             }
-        });
+        })
     }
 
-    fn apply(&mut self, preview: Preview, cx: &mut Context<Self>) {
+    fn apply(&mut self, preview: Preview, text_rows: TextRows, cx: &mut Context<Self>) {
         let scroll = self.list.logical_scroll_top();
         let previous_image = match &self.state {
             State::Image(frame) => Some(frame.clone()),
@@ -218,16 +284,12 @@ impl FileView {
             .update(cx, |selection, cx| selection.clear(cx));
         match preview {
             Preview::Text(text) => {
-                self.lines = split_lines(&text)
-                    .into_iter()
-                    .map(|line| SharedString::from(line.to_string()))
-                    .collect();
                 self.text = SharedString::from(text);
+                self.text_rows = text_rows;
                 self.state = State::Text;
-                self.list.reset(self.lines.len());
+                self.list.reset(self.text_rows.rows.len());
                 self.list.scroll_to(scroll);
-                self.rehighlight(cx);
-                if self.preview && is_svg(&self.path) && !self.lines.is_empty() {
+                if self.preview && is_svg(&self.path) && !self.text_rows.rows.is_empty() {
                     self.render_svg(cx);
                 } else if self.preview && is_markdown(&self.path) {
                     self.render_markdown(cx);
@@ -235,36 +297,37 @@ impl FileView {
             }
             Preview::Binary => {
                 self.text = SharedString::default();
-                self.lines.clear();
-                self.spans.clear();
+                self.text_rows = TextRows::default();
                 self.state = State::Binary;
                 self.list.reset(0);
             }
             Preview::TooLarge { bytes } => {
                 self.text = SharedString::default();
-                self.lines.clear();
-                self.spans.clear();
+                self.text_rows = TextRows::default();
                 self.state = State::TooLarge { bytes };
                 self.list.reset(0);
             }
             Preview::Failed(error) => {
                 self.text = SharedString::default();
-                self.lines.clear();
-                self.spans.clear();
+                self.text_rows = TextRows::default();
                 self.state = State::Failed(error);
                 self.list.reset(0);
             }
             Preview::Image(frame) => {
                 self.text = SharedString::default();
-                self.lines.clear();
-                self.spans.clear();
+                self.text_rows = TextRows::default();
                 self.state = State::Image(frame);
+                self.list.reset(0);
+            }
+            Preview::ImageTooLarge => {
+                self.text = SharedString::default();
+                self.text_rows = TextRows::default();
+                self.state = State::ImageTooLarge;
                 self.list.reset(0);
             }
             Preview::ImageFailed(error) => {
                 self.text = SharedString::default();
-                self.lines.clear();
-                self.spans.clear();
+                self.text_rows = TextRows::default();
                 self.state = State::ImageFailed(error);
                 self.list.reset(0);
             }
@@ -274,19 +337,31 @@ impl FileView {
         }
     }
 
-    /// Parses the Markdown in the background; the loading view shows meanwhile.
+    /// Parses the Markdown and finds its pictures in the background; the
+    /// loading view shows meanwhile.
     fn render_markdown(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation;
         self.state = State::Loading;
         let text = self.text.clone();
+        let base = self.path.parent().unwrap_or(Path::new("")).to_path_buf();
         self._markdown = cx.spawn(async move |this, cx| {
             let nodes = cx
-                .background_spawn(async move { markdown::parse(text.as_ref()) })
+                .background_spawn(async move {
+                    let mut nodes = markdown::parse(text.as_ref());
+                    markdown::resolve_images(&mut nodes, &mut |source| {
+                        local_picture(&base, source)
+                    });
+                    nodes
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
+                // A reload keeps the place in the document.
+                let scroll = this.markdown_list.logical_scroll_top();
+                this.markdown_list.reset(nodes.len());
+                this.markdown_list.scroll_to(scroll);
                 this.markdown_nodes = nodes;
                 this.state = State::Text;
                 cx.notify();
@@ -301,19 +376,28 @@ impl FileView {
     fn render_svg(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation;
         self.state = State::Loading;
+        let source = self.text.clone();
         // GPUI's own image loader renders SVG with usvg at 2x and converts to
         // the BGRA texture format, with the right scale factor.
         let load = gpui::ImageAssetLoader::load(gpui::Resource::from(self.path.clone()), cx);
         self._svg = cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(load).await;
+            let state = cx
+                .background_spawn(async move {
+                    match svg_size(source.as_bytes()) {
+                        Ok((width, height)) if !picture_fits(width, height) => State::ImageTooLarge,
+                        Ok(_) => match load.await {
+                            Ok(frame) => State::Image(frame),
+                            Err(error) => State::ImageFailed(error.to_string()),
+                        },
+                        Err(error) => State::ImageFailed(error),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
-                this.state = match result {
-                    Ok(frame) => State::Image(frame),
-                    Err(error) => State::ImageFailed(error.to_string()),
-                };
+                this.state = state;
                 cx.notify();
             })
             .ok();
@@ -337,7 +421,7 @@ impl FileView {
                 self.state = State::Text;
                 cx.drop_image(frame, None);
             }
-            State::ImageFailed(_) if is_svg(&self.path) => {
+            State::ImageFailed(_) | State::ImageTooLarge if is_svg(&self.path) => {
                 self.state = State::Text;
             }
             State::Loading if is_svg(&self.path) || is_markdown(&self.path) => {
@@ -346,7 +430,7 @@ impl FileView {
             _ => {}
         }
         if preview {
-            if is_svg(&self.path) && !self.lines.is_empty() {
+            if is_svg(&self.path) && !self.text_rows.rows.is_empty() {
                 self.render_svg(cx);
             } else if is_markdown(&self.path) {
                 self.render_markdown(cx);
@@ -355,36 +439,30 @@ impl FileView {
         cx.notify();
     }
 
-    fn rehighlight(&mut self, cx: &App) {
-        if self.lines.is_empty() {
-            self.spans.clear();
+    /// Colors the text again for a new theme, in the background.
+    fn rehighlight(&mut self, cx: &mut Context<Self>) {
+        if self.text.is_empty() {
             return;
         }
-        let language = self
-            .path
-            .extension()
-            .and_then(|extension| extension.to_str());
-        let highlights =
-            crate::highlight::highlight(self.text.as_ref(), language, &cx.theme().colors.syntax);
-        self.spans = match highlights {
-            Some(spans) => line_spans(self.text.as_ref(), &spans)
-                .into_iter()
-                .map(|line| {
-                    line.into_iter()
-                        .map(|(range, color)| {
-                            (
-                                range,
-                                SpanStyle {
-                                    color: Some(color),
-                                    ..SpanStyle::default()
-                                },
-                            )
-                        })
-                        .collect()
-                })
-                .collect(),
-            None => vec![Vec::new(); self.lines.len()],
-        };
+        let load_id = self.load_id;
+        let text = self.text.clone();
+        let path = self.path.clone();
+        let colors = cx.theme().colors.syntax;
+        self._highlight = cx.spawn(async move |this, cx| {
+            let text_rows = cx
+                .background_spawn(
+                    async move { TextRows::new(text.as_ref(), language(&path), &colors) },
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                // A newer read brings its own colors.
+                if this.load_id == load_id {
+                    this.text_rows = text_rows;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
     }
 
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
@@ -437,7 +515,7 @@ impl FileView {
             .into_any_element()
     }
 
-    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.state {
             State::Loading => v_flex()
                 .flex_1()
@@ -457,7 +535,9 @@ impl FileView {
                 } / (1024 * 1024)
             )),
             State::Failed(error) => message(t!("file-read-failed", error = error)),
+            State::ImageTooLarge => message(t!("file-image-too-large")),
             State::ImageFailed(error) => message(t!("file-image-failed", error = error)),
+            // At its own size, made smaller to fit, never larger.
             State::Image(frame) => div()
                 .flex_1()
                 .min_h(px(0.))
@@ -468,35 +548,39 @@ impl FileView {
                 .p(px(12.))
                 .child(
                     gpui::img(gpui::ImageSource::Render(frame.clone()))
-                        .size_full()
+                        .max_w_full()
+                        .max_h_full()
                         .object_fit(gpui::ObjectFit::Contain),
                 )
                 .into_any_element(),
-            State::Text if self.lines.is_empty() => message(t!("file-empty")),
+            State::Text if self.text_rows.rows.is_empty() => message(t!("file-empty")),
             State::Text if is_markdown(&self.path) && self.preview => {
-                let content = div().px(px(16.)).py(px(12.)).child(markdown::render(
-                    &format!("file-md:{}", self.generation),
-                    &self.markdown_nodes,
-                    &self.selection,
-                    self.path.parent(),
-                    window,
-                    cx,
-                ));
+                let blocks = list(
+                    self.markdown_list.clone(),
+                    cx.processor(move |this, index: usize, window, cx| {
+                        div()
+                            .px(px(16.))
+                            .child(markdown::render_node(
+                                &format!("file-md:{}", this.generation),
+                                &this.markdown_nodes,
+                                index,
+                                &this.selection,
+                                window,
+                                cx,
+                            ))
+                            .into_any_element()
+                    }),
+                )
+                .size_full()
+                .py(px(12.));
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(
-                        div()
-                            .id("file-markdown-scroll")
-                            .track_scroll(&self.markdown_scroll)
-                            .size_full()
-                            .overflow_y_scroll()
-                            .child(content),
-                    )
+                    .child(blocks)
                     .child(Scrollbar::new(
                         "file-markdown-scrollbar",
-                        self.markdown_scroll.clone(),
+                        self.markdown_list.clone(),
                     ))
                     .into_any_element()
             }
@@ -507,8 +591,8 @@ impl FileView {
                 let lines = list(
                     self.list.clone(),
                     cx.processor(move |this, index: usize, _, _| {
-                        let line = this.lines.get(index).cloned().unwrap_or_default();
-                        let spans = this.spans.get(index).cloned().unwrap_or_default();
+                        let line = this.text_rows.rows.get(index).cloned().unwrap_or_default();
+                        let spans = this.text_rows.spans.get(index).cloned().unwrap_or_default();
                         let text = if line.is_empty() {
                             SharedString::new_static(" ")
                         } else {
@@ -569,7 +653,7 @@ impl Focusable for FileView {
 }
 
 impl Render for FileView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         self.animation
             .set_active(matches!(self.state, State::Loading), cx);
@@ -580,7 +664,7 @@ impl Render for FileView {
             .size_full()
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
-            .child(self.render_body(window, cx))
+            .child(self.render_body(cx))
     }
 }
 
@@ -601,6 +685,11 @@ fn is_svg(path: &Path) -> bool {
     crate::attachments::is_svg(path)
 }
 
+/// The syntax `crate::highlight` looks up for the file: its extension.
+fn language(path: &Path) -> Option<&str> {
+    path.extension().and_then(|extension| extension.to_str())
+}
+
 /// The file's stamp before reading it, and what the viewer shows of it.
 fn read_with_stamp(path: &Path) -> (Option<FileStamp>, Preview) {
     let stamp = FileStamp::read(path);
@@ -609,6 +698,14 @@ fn read_with_stamp(path: &Path) -> (Option<FileStamp>, Preview) {
 
 /// What the viewer shows of a file read in the background.
 fn read_preview(path: &Path) -> Preview {
+    // Opening a FIFO or a device could block the reading thread for good.
+    match std::fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Preview::Failed("not a regular file".to_string());
+        }
+        Ok(_) => {}
+        Err(error) => return Preview::Failed(error.to_string()),
+    }
     if crate::attachments::is_image(path) {
         return read_image(path);
     }
@@ -659,8 +756,19 @@ fn read_image(path: &Path) -> Preview {
             bytes: bytes.len() as u64,
         };
     }
-    let decoded = match image::load_from_memory(&bytes) {
-        Ok(decoded) => decoded,
+    let reader = |bytes| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format();
+    // The header tells the size, before any pixels are decoded.
+    match reader(&bytes).map(|reader| reader.into_dimensions()) {
+        Ok(Ok((width, height))) if !picture_fits(width as f32, height as f32) => {
+            return Preview::ImageTooLarge;
+        }
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return Preview::ImageFailed(error.to_string()),
+        Err(error) => return Preview::ImageFailed(error.to_string()),
+    }
+    let decoded = match reader(&bytes).map(|reader| reader.decode()) {
+        Ok(Ok(decoded)) => decoded,
+        Ok(Err(error)) => return Preview::ImageFailed(error.to_string()),
         Err(error) => return Preview::ImageFailed(error.to_string()),
     };
     let mut pixels = decoded.into_rgba8();
@@ -673,50 +781,117 @@ fn read_image(path: &Path) -> Preview {
     )])))
 }
 
-/// Splits text into lines without the line endings; a trailing newline ends
-/// the last line instead of starting an empty one.
-fn split_lines(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let body = text
-        .strip_suffix("\r\n")
-        .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(text);
-    body.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect()
+/// Whether a picture of this many pixels can be shown.
+fn picture_fits(width: f32, height: f32) -> bool {
+    width <= MAX_PICTURE_SIDE && height <= MAX_PICTURE_SIDE
 }
 
-/// The syntax color ranges of each line, relative to that line.
-fn line_spans(text: &str, spans: &[(Range<usize>, Hsla)]) -> Vec<Vec<(Range<usize>, Hsla)>> {
-    let mut result = Vec::new();
-    let mut offset = 0;
-    for line in split_lines(text) {
-        let start = offset;
-        let end = start + line.len();
-        let first = spans.partition_point(|(range, _)| range.end <= start);
-        result.push(
+/// The size in pixels gpui renders an SVG at. An SVG declares any size it
+/// likes, and rendering a huge one would allocate gigabytes.
+fn svg_size(source: &[u8]) -> Result<(f32, f32), String> {
+    let tree = usvg::Tree::from_data(source, &usvg::Options::default())
+        .map_err(|error| error.to_string())?;
+    let size = tree.size();
+    Ok((size.width() * SVG_SCALE, size.height() * SVG_SCALE))
+}
+
+/// The picture a Markdown image in a document in `base` shows: a local
+/// raster image or SVG small enough to show. Links to the web stay links.
+fn local_picture(base: &Path, source: &str) -> Option<PathBuf> {
+    let source = source.trim();
+    if source.is_empty() || has_url_scheme(source) {
+        return None;
+    }
+    // An absolute `source` replaces `base`.
+    let path = base.join(source).canonicalize().ok()?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let fits = if is_svg(&path) {
+        metadata.len() <= MAX_TEXT_BYTES
+            && std::fs::read(&path)
+                .ok()
+                .and_then(|source| svg_size(&source).ok())
+                .is_some_and(|(width, height)| picture_fits(width, height))
+    } else if crate::attachments::is_image(&path) {
+        metadata.len() <= MAX_IMAGE_BYTES
+            && image::image_dimensions(&path)
+                .is_ok_and(|(width, height)| picture_fits(width as f32, height as f32))
+    } else {
+        false
+    };
+    fits.then_some(path)
+}
+
+/// `https://…`, `data:…` and other scheme links are never local paths.
+fn has_url_scheme(source: &str) -> bool {
+    let Some((scheme, _)) = source.split_once(':') else {
+        return false;
+    };
+    // A Windows drive letter (`C:\…`) is one character.
+    if scheme.len() <= 1 || scheme.contains(['/', '\\']) {
+        return false;
+    }
+    scheme
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || "+.-_".contains(character))
+}
+
+/// The rows of the text view as byte ranges of `text`: a line without its
+/// line ending, or a piece of `MAX_ROW_BYTES` of a longer one. A trailing
+/// newline ends the last line instead of starting an empty one.
+fn row_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut line_start = 0;
+    while line_start < text.len() {
+        let newline = text[line_start..]
+            .find('\n')
+            .map_or(text.len(), |offset| line_start + offset);
+        let line_end = if text[line_start..newline].ends_with('\r') {
+            newline - 1
+        } else {
+            newline
+        };
+        let mut start = line_start;
+        loop {
+            let mut end = (start + MAX_ROW_BYTES).min(line_end);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            rows.push(start..end);
+            if end >= line_end {
+                break;
+            }
+            start = end;
+        }
+        line_start = newline + 1;
+    }
+    rows
+}
+
+/// The syntax color ranges of each row, relative to that row. `spans` are
+/// sorted and do not overlap.
+fn row_spans(
+    rows: &[Range<usize>],
+    spans: &[(Range<usize>, Hsla)],
+) -> Vec<Vec<(Range<usize>, Hsla)>> {
+    rows.iter()
+        .map(|row| {
+            let first = spans.partition_point(|(range, _)| range.end <= row.start);
             spans[first..]
                 .iter()
-                .take_while(|(range, _)| range.start < end)
+                .take_while(|(range, _)| range.start < row.end)
                 .map(|(range, color)| {
                     (
-                        range.start.max(start) - start..range.end.min(end) - start,
+                        range.start.max(row.start) - row.start..range.end.min(row.end) - row.start,
                         *color,
                     )
                 })
                 .filter(|(range, _)| !range.is_empty())
-                .collect(),
-        );
-        offset = end;
-        if text[offset..].starts_with("\r\n") {
-            offset += 2;
-        } else if text[offset..].starts_with('\n') {
-            offset += 1;
-        }
-    }
-    result
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -761,6 +936,102 @@ mod tests {
             read_preview(&directory.join("missing.txt")),
             Preview::Failed(_)
         ));
+        // Not opened: a FIFO there would block the reading thread.
+        assert_eq!(
+            read_preview(&directory),
+            Preview::Failed("not a regular file".into())
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn odd_text_files_read_without_panics() {
+        let directory = temp_dir("odd");
+        let cases: [(&str, &[u8], &[&str]); 4] = [
+            ("empty.txt", b"", &[]),
+            ("no-newline.txt", b"one\ntwo", &["one", "two"]),
+            ("crlf.txt", b"one\r\ntwo\r\n", &["one", "two"]),
+            ("latin1.txt", b"caf\xe9\n", &["caf\u{fffd}"]),
+        ];
+        for (name, bytes, rows) in cases {
+            let file = directory.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let Preview::Text(text) = read_preview(&file) else {
+                panic!("{name} is not text");
+            };
+            let text_rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
+            assert_eq!(text_rows.rows, rows.to_vec(), "{name}");
+            assert_eq!(text_rows.spans.len(), rows.len(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn pictures_too_large_for_a_texture_are_not_decoded() {
+        let directory = temp_dir("pictures");
+        let wide = directory.join("wide.png");
+        image::RgbaImage::new(MAX_PICTURE_SIDE as u32 + 1, 1)
+            .save(&wide)
+            .unwrap();
+        assert_eq!(read_preview(&wide), Preview::ImageTooLarge);
+        let small = directory.join("small.png");
+        image::RgbaImage::new(3, 2).save(&small).unwrap();
+        assert!(matches!(read_preview(&small), Preview::Image(_)));
+
+        let svg = |size: u32| {
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\"/>"
+            )
+        };
+        assert_eq!(svg_size(svg(64).as_bytes()), Ok((128., 128.)));
+        let (width, height) = svg_size(svg(200_000).as_bytes()).unwrap();
+        assert!(!picture_fits(width, height));
+        assert!(svg_size(b"not svg").is_err());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn markdown_shows_only_local_pictures_that_fit() {
+        let directory = temp_dir("markdown");
+        let png = directory.join("cat.png");
+        image::RgbaImage::new(2, 2).save(&png).unwrap();
+        let svg = directory.join("icon.svg");
+        std::fs::write(
+            &svg,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>",
+        )
+        .unwrap();
+        let huge = directory.join("huge.svg");
+        std::fs::write(
+            &huge,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90000\" height=\"8\"/>",
+        )
+        .unwrap();
+        std::fs::write(directory.join("notes.txt"), b"x").unwrap();
+        assert_eq!(
+            local_picture(&directory, "https://example.com/cat.png"),
+            None
+        );
+        assert_eq!(
+            local_picture(&directory, "data:image/png;base64,AAAA"),
+            None
+        );
+        assert_eq!(local_picture(&directory, "notes.txt"), None);
+        assert_eq!(local_picture(&directory, "missing.png"), None);
+        assert_eq!(local_picture(&directory, "huge.svg"), None);
+        assert_eq!(
+            local_picture(&directory, "cat.png"),
+            Some(png.canonicalize().unwrap())
+        );
+        assert_eq!(
+            local_picture(&directory, " icon.svg "),
+            Some(svg.canonicalize().unwrap())
+        );
+        assert_eq!(
+            local_picture(Path::new("/elsewhere"), &png.display().to_string()),
+            Some(png.canonicalize().unwrap())
+        );
+        assert!(!has_url_scheme("C:\\pictures\\cat.png"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -786,28 +1057,59 @@ mod tests {
     }
 
     #[test]
-    fn lines_ignore_line_endings_and_the_last_newline() {
-        assert_eq!(split_lines(""), Vec::<&str>::new());
-        assert_eq!(split_lines("a\nb\n"), vec!["a", "b"]);
-        assert_eq!(split_lines("a\r\nb\r\n"), vec!["a", "b"]);
-        assert_eq!(split_lines("\n"), vec![""]);
-        assert_eq!(split_lines("a\n\nb"), vec!["a", "", "b"]);
+    fn rows_ignore_line_endings_and_the_last_newline() {
+        let rows = |text: &str| -> Vec<String> {
+            row_ranges(text)
+                .into_iter()
+                .map(|range| text[range].to_string())
+                .collect()
+        };
+        assert_eq!(rows(""), Vec::<String>::new());
+        assert_eq!(rows("a\nb\n"), ["a", "b"]);
+        assert_eq!(rows("a\r\nb\r\n"), ["a", "b"]);
+        assert_eq!(rows("\n"), [""]);
+        assert_eq!(rows("a\n\nb"), ["a", "", "b"]);
+        assert_eq!(rows("a\n\n"), ["a", ""]);
     }
 
     #[test]
-    fn rust_code_lines_keep_their_syntax_colors() {
+    fn long_lines_split_into_rows_on_character_boundaries() {
+        // "é" is two bytes: the first row cannot end inside the last one.
+        let line = format!("{}é{}", "a".repeat(MAX_ROW_BYTES - 1), "b".repeat(10));
+        let text = format!("{line}\nnext");
+        let rows = row_ranges(&text);
+        assert_eq!(
+            rows,
+            [
+                0..MAX_ROW_BYTES - 1,
+                MAX_ROW_BYTES - 1..line.len(),
+                line.len() + 1..text.len()
+            ]
+        );
+        let huge = "x".repeat(MAX_ROW_BYTES * 3 + 5);
+        assert_eq!(row_ranges(&huge).len(), 4);
+    }
+
+    #[test]
+    fn rust_code_rows_keep_their_syntax_colors() {
         let colors = crate::ui::SyntaxColors::github_dark();
-        let code = "// note\nfn main() { let s = \"hi\"; }\n";
-        let spans = crate::highlight::highlight(code, Some("rust"), &colors).unwrap();
-        let lines = line_spans(code, spans.as_slice());
-        assert_eq!(lines.len(), 2);
+        let code = "// note\r\nfn main() { let s = \"hi\"; }\n";
+        let spans = crate::highlight::highlight_uncached(code, Some("rs"), &colors).unwrap();
+        let rows = row_spans(&row_ranges(code), &spans);
+        assert_eq!(rows.len(), 2);
         let color_at = |spans: &[(Range<usize>, Hsla)], offset: usize| {
             spans
                 .iter()
                 .find(|(range, _)| range.contains(&offset))
                 .map(|(_, color)| *color)
         };
-        assert_eq!(color_at(&lines[0], 3), Some(colors.comment));
-        assert_eq!(color_at(&lines[1], 0), Some(colors.keyword));
+        assert_eq!(color_at(&rows[0], 3), Some(colors.comment));
+        assert_eq!(color_at(&rows[1], 0), Some(colors.keyword));
+        // Colors stop at the row's end, before the line ending.
+        assert!(
+            rows[0]
+                .iter()
+                .all(|(range, _)| range.end <= "// note".len())
+        );
     }
 }

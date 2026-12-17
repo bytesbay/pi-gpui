@@ -32,6 +32,8 @@ libc = "0.2"
 # Already comes with gpui; decodes plugin view frames without the async asset cache.
 # BMP and TIFF are what Windows and macOS screenshots put on the clipboard.
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "tiff"] }
+# Already comes with gpui; reads an SVG's size before the file viewer renders it.
+usvg = { version = "0.45", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"

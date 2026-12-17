@@ -565,6 +565,7 @@ file-binary = Binärdatei, wird hier nicht angezeigt.
 file-too-large = Diese Datei ist größer als { $megabytes } MB und zu groß, um sie hier anzuzeigen.
 file-read-failed = Die Datei konnte nicht gelesen werden: { $error }
 file-image-failed = Das Bild konnte nicht angezeigt werden: { $error }
+file-image-too-large = Dieses Bild ist zu groß, um es hier anzuzeigen.
 file-preview = Vorschau
 file-source = Quelltext
 

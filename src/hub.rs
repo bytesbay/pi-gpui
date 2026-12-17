@@ -597,15 +597,16 @@ impl HubView {
             &files_panel,
             |this: &mut Self, _, event: &FilesEvent, cx| match event {
                 FilesEvent::InsertPath(path) => {
-                    if let Some(chat) = &this.active_chat {
+                    if let Some(chat) = this.active_chat.clone() {
                         let edit = PluginEvent::ComposerInsert {
                             text: format!("{path} "),
                             replace_last: false,
                             space_before: true,
                         };
                         chat.update(cx, |chat, cx| chat.apply_plugin_edit(&edit, cx));
-                        this.focus_active_chat = true;
-                        cx.notify();
+                        // The session may wait behind a file tab: show the
+                        // message the path went into.
+                        this.activate(chat, cx);
                     }
                 }
                 FilesEvent::OpenFile(path) => this.open_file(path.clone(), cx),
@@ -1492,6 +1493,7 @@ impl HubView {
                     self.active_chat = None;
                     self.settings_active = false;
                     self.search_open = false;
+                    self.active_file = None;
                 }
                 self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
@@ -5825,6 +5827,16 @@ impl Render for HubView {
                 )
         });
 
+        // Only the file tab on screen watches its file for changes.
+        let shown_file = match self.shown_tab() {
+            ShownTab::File(path) => Some(path),
+            _ => None,
+        };
+        for tab in &self.file_tabs {
+            let shown = shown_file.as_ref() == Some(&tab.path);
+            tab.view.update(cx, |view, cx| view.set_shown(shown, cx));
+        }
+
         // Cached: sidebar ticks and hub updates reuse the chat's last frame
         // unless the chat itself was notified.
         let main = match self.shown_tab() {
@@ -6193,11 +6205,7 @@ fn file_tab_title(path: &Path, open: &[PathBuf]) -> String {
             .iter()
             .all(|other| *other == path || !path_ends_with(other, suffix));
         if unique {
-            return suffix
-                .iter()
-                .map(|part| part.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
+            return suffix.iter().collect::<PathBuf>().display().to_string();
         }
     }
     path.display().to_string()
@@ -6231,5 +6239,12 @@ mod tests {
         ];
         assert_eq!(file_tab_title(&deep[0], &deep), "a/x/index.html");
         assert_eq!(file_tab_title(&deep[1], &deep), "b/x/index.html");
+
+        let nested = [
+            PathBuf::from("/x/index.html"),
+            PathBuf::from("/a/x/index.html"),
+        ];
+        assert_eq!(file_tab_title(&nested[0], &nested), "/x/index.html");
+        assert_eq!(file_tab_title(&nested[1], &nested), "a/x/index.html");
     }
 }

@@ -565,6 +565,7 @@ file-binary = Archivo binario, no se muestra aquí.
 file-too-large = Este archivo es mayor que { $megabytes } MB y es demasiado grande para mostrarlo aquí.
 file-read-failed = No se pudo leer el archivo: { $error }
 file-image-failed = No se pudo mostrar la imagen: { $error }
+file-image-too-large = Esta imagen es demasiado grande para mostrarla aquí.
 file-preview = Vista previa
 file-source = Código
 
