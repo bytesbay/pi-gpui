@@ -489,8 +489,22 @@ pub fn render(
         let colors = &cx.theme().colors;
         let dismiss = selection.clone();
         let copy = selection.clone();
-        let item =
-            Button::new("copy-markdown", t!("chat-copy-as-markdown")).on_click(move |_, _, cx| {
+        // Looks like the other context menus in the app.
+        let item = h_flex()
+            .id("copy-markdown")
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(8.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.element_hover))
+            .child(
+                Icon::new(IconName::Copy)
+                    .size(IconSize::XSmall)
+                    .color(Color::Default),
+            )
+            .child(Label::new(t!("chat-copy-as-markdown")).size(LabelSize::Small))
+            .on_click(move |_, _, cx| {
                 if let Some(markdown) = clipboard::selected_markdown(&nodes, range.clone()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(markdown));
                 }
