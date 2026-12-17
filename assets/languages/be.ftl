@@ -581,6 +581,17 @@ file-image-failed = Не ўдалося паказаць выяву: { $error }
 file-image-too-large = Гэтая выява завялікая, каб паказаць яе тут.
 file-preview = Прагляд
 file-source = Крыніца
+file-status-lines = { $count ->
+    [one] { $shown } радок
+    [few] { $shown } радкі
+   *[many] { $shown } радкоў
+}
+file-status-chars = { $count ->
+    [one] { $shown } сімвал
+    [few] { $shown } сімвалы
+   *[many] { $shown } сімвалаў
+}
+file-status-eol-mixed = змешаныя заканчэнні радкоў
 
 ## Settings
 

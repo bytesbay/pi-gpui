@@ -570,6 +570,15 @@ file-image-failed = Das Bild konnte nicht angezeigt werden: { $error }
 file-image-too-large = Dieses Bild ist zu groß, um es hier anzuzeigen.
 file-preview = Vorschau
 file-source = Quelltext
+file-status-lines = { $count ->
+    [one] { $shown } Zeile
+   *[other] { $shown } Zeilen
+}
+file-status-chars = { $count ->
+    [one] { $shown } Zeichen
+   *[other] { $shown } Zeichen
+}
+file-status-eol-mixed = gemischte Zeilenenden
 
 ## Settings
 

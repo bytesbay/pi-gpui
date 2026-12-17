@@ -556,6 +556,13 @@ file-image-failed = 画像を表示できませんでした: { $error }
 file-image-too-large = この画像は大きすぎるため、ここでは表示できません。
 file-preview = プレビュー
 file-source = ソース
+file-status-lines = { $count ->
+   *[other] { $shown } 行
+}
+file-status-chars = { $count ->
+   *[other] { $shown } 文字
+}
+file-status-eol-mixed = 混在した改行コード
 
 ## 設定
 
