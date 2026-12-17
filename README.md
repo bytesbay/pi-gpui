@@ -75,7 +75,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Per-session model and thinking level, without touching pi's defaults.
 - pi setups: each project can run on a pi of its own, with its own agent folder (accounts, settings, extensions), for example one per Claude subscription. See [pi setups](#pi-setups).
 - Log pi in to model providers from the app: Settings → Model providers, or `/login` in a chat. pi's own `pi auth login` does the sign-in (browser, device code or API key) and keeps the credentials; the app shows its prompts and never reads them.
-- Markdown answers styled after Zed's agent panel, with syntax-highlighted code; all transcript text is selectable.
+- Markdown answers styled after Zed's agent panel, with syntax-highlighted code; all transcript text is selectable. A selection can run across the paragraphs, lists, code and tables of an answer, and a right click on it copies it as Markdown.
 - A context ring next to the model: context used and when pi compacts, prompt cache hit rate and expiry, subscription plan limits, and token totals for the session.
 - How fast an answer was written, in tokens per second: hover the answer, or open the context ring for the last one. Measured for answers written while the session is open.
 - Compaction shown in the transcript with token counts and the summary.
