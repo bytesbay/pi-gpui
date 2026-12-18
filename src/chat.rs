@@ -664,11 +664,6 @@ impl ChatView {
         let selection =
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let selection_subscription = cx.observe(&selection, |_, _, cx| cx.notify());
-        let list_state = ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW));
-        let menu = selection.clone();
-        list_state.set_scroll_handler(move |_, _, cx| {
-            menu.update(cx, TextSelection::dismiss_markdown_menu);
-        });
         let mut this = Self {
             handle: remote::next_handle(),
             plugin_calls: HashMap::new(),
@@ -713,7 +708,7 @@ impl ChatView {
             picker_closed_at: None,
             running: false,
             rows: Vec::new(),
-            list_state,
+            list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
             tool_rows: HashMap::new(),
             next_request_id: 0,
@@ -3914,6 +3909,17 @@ impl Render for ChatView {
                 )
                 .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
                 .children(self.render_find_bar(cx))
+                .when(self.selection.read(cx).markdown_menu().is_some(), |this| {
+                    // Keep trackpad momentum from moving the row behind the open menu.
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation()),
+                    )
+                })
                 .into_any_element()
         };
 
