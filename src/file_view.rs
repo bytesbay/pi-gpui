@@ -467,7 +467,7 @@ impl FileView {
 
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selection.read(cx).selected_text() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::platform::write_clipboard(cx, text);
         }
     }
 
