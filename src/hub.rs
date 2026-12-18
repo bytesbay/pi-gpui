@@ -5539,7 +5539,13 @@ impl HubView {
             .border_color(colors.border_variant)
             // Windows moves the window from this hit-test area, as for a
             // native title bar; the buttons inside keep their clicks because
-            // they take the mouse press before the system sees it.
+            // they take the mouse press before the system sees it. Occluding
+            // stops the press from reaching the root container's `track_focus`,
+            // whose `prevent_default` would otherwise cause gpui to swallow
+            // `WM_NCLBUTTONDOWN` before Windows starts dragging. Only on
+            // Windows: elsewhere a click here still moves focus to the hub,
+            // and on Linux the frame's corner resize areas reach into the bar.
+            .when(cfg!(target_os = "windows"), |this| this.occlude())
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
