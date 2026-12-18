@@ -5543,8 +5543,11 @@ impl HubView {
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.title_bar_drag_pending = event.click_count == 1;
+                cx.listener(|this, event: &MouseDownEvent, window, _| {
+                    // A button in the title bar took the press; a little movement
+                    // after it must not turn the click into a window drag.
+                    this.title_bar_drag_pending =
+                        event.click_count == 1 && !window.default_prevented();
                 }),
             )
             .on_mouse_up(
