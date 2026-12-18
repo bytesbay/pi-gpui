@@ -1,0 +1,811 @@
+# Pi GPUI 日本語カタログ。
+# 形式は Fluent（https://projectfluent.org/fluent/guide/）。
+# id と { $name } はそのままにしてください。ショートカットは macOS の書き方（⌘⇧R）。
+# 日本語の複数形は *[other] のみを使います。
+#
+# ここに無いもの（pi・モデル・プラグインが書く内容、プラグインが受け取るエラー）は
+# 常に英語のままです。
+
+# この言語の名前（その言語自身で）。
+language-name = 日本語
+
+## メニューバー
+
+menu-about = Pi GPUI について
+menu-check-for-updates = アップデートを確認…
+menu-settings = 設定…
+menu-services = サービス
+menu-hide = Pi GPUI を隠す
+menu-hide-others = その他を隠す
+menu-show-all = すべてを表示
+menu-quit = Pi GPUI を終了
+menu-file = ファイル
+menu-new-session = 新規セッション
+menu-close-session = セッションを閉じる
+menu-reload-sessions = プロジェクトのセッションを再読み込み
+menu-reload-all-sessions = すべてのセッションを再読み込み
+menu-add-project = プロジェクトを追加…
+menu-search-sessions = セッションを検索…
+menu-edit = 編集
+menu-undo = 取り消す
+menu-redo = やり直す
+menu-cut = カット
+menu-copy = コピー
+menu-paste = ペースト
+menu-select-all = すべて選択
+menu-find = 検索…
+menu-find-next = 次を検索
+menu-find-previous = 前を検索
+menu-view = 表示
+menu-left-panel = 左パネル
+menu-right-panel = 右パネル
+menu-files = ファイル
+menu-changes = 変更
+menu-session-tree = セッションツリー
+menu-change-model = モデルを変更
+menu-toggle-details = ステップ詳細の展開／折りたたみ
+menu-bigger-text = 文字を大きく
+menu-smaller-text = 文字を小さく
+menu-default-text-size = デフォルトの文字サイズ
+menu-enter-full-screen = フルスクリーンにする
+menu-window = ウィンドウ
+menu-minimize = 最小化
+menu-zoom = 拡大/縮小
+
+## タイトルバー
+
+titlebar-working = 作業中
+titlebar-ready = 準備完了
+titlebar-stopped = 停止
+titlebar-settings = 設定
+titlebar-search = 検索
+titlebar-session-tree = セッションツリー
+titlebar-collapse-step-details = ステップ詳細を折りたたむ
+titlebar-expand-step-details = ステップ詳細を展開
+titlebar-settings-and-more = 設定とその他
+titlebar-left-panel = 左パネル
+titlebar-right-panel = 右パネル
+titlebar-downloading = { $version } をダウンロード中
+titlebar-restart-to-update = 再起動して更新
+titlebar-downloaded = Pi GPUI { $version } をダウンロードしました
+titlebar-dismiss = 閉じる
+titlebar-minimize = 最小化
+titlebar-restore = 復元
+titlebar-maximize = 最大化
+titlebar-close = 閉じる
+
+## サイドパネル
+
+panel-projects = プロジェクト
+panel-files = ファイル
+panel-changes = 変更
+
+## タブとサイドバー
+
+hub-empty-no-projects = プロジェクトフォルダーを追加して始めましょう
+hub-empty-no-session = 左からセッションを選ぶか、新しいセッションを始めましょう
+hub-add-project = プロジェクトを追加
+hub-new-session = 新規セッション
+hub-close-question = 「{ $title }」を閉じますか？
+hub-close-about = pi はまだこのセッションで作業中です。閉じると実行が止まります。セッション自体は保持されます。
+hub-close = 閉じる
+hub-cancel = キャンセル
+hub-projects-not-saved = プロジェクト一覧を保存できませんでした: { $error }
+hub-close-all-sessions = すべてのセッションを閉じる
+hub-settings = 設定
+hub-close-settings = 設定を閉じる
+hub-close-session = セッションを閉じる
+hub-close-file = ファイルを閉じる
+hub-search-sessions = セッションを検索
+# サイドパネルのメニュー。
+hub-move-to-the-left = 左へ移動
+hub-move-to-the-right = 右へ移動
+hub-hide-panel = パネルを隠す
+hub-check-for-updates = アップデートを確認
+hub-about = Pi GPUI について
+hub-quit = 終了
+hub-reload-project = このプロジェクトのセッションを再読み込み
+hub-remove-while-running = 作業中です: 先に止めてください
+hub-remove-project = 一覧から削除
+hub-hide-hidden-sessions = 非表示のセッションを隠す
+hub-no-sessions-yet = セッションはまだありません
+hub-loading-sessions = セッションを読み込み中…
+# サイドバーのセッションにある「…」ボタン。
+hub-more = その他
+# サイドバーのセッションにある目のボタン。
+hub-show-hidden-toggle = 表示
+hub-hide-toggle = 非表示
+hub-move-to-trash = ゴミ箱へ移動
+hub-rename = 名前を変更
+hub-show-session = セッションを表示
+hub-hide-session = セッションを隠す
+hub-delete-menu = 削除…
+hub-session-name = セッション名
+hub-pi-not-ready = pi の準備がまだ整っていません。少し待ってから再度お試しください。
+# { $holder } は別のアプリの名前、または hub-another-app のテキスト。
+hub-rename-open-elsewhere = このセッションは { $holder } で開いています。そこで名前を変更するか、先にそちらを閉じてください。
+hub-could-not-rename = セッションの名前を変更できませんでした: { $error }
+hub-close-all-about = 閉じると実行が止まります。セッション自体は保持されます。
+hub-close-all = すべて閉じる
+hub-delete-question = 「{ $title }」を削除しますか？
+hub-delete-about = セッションファイルはゴミ箱へ移動するので、ゴミ箱から復元できます。
+hub-delete-confirm = 削除
+hub-delete-open-elsewhere = このセッションは { $holder } で開いています。先にそちらを閉じてください。
+hub-could-not-delete = セッションを削除できませんでした: { $error }
+hub-hidden-sessions = { $count ->
+   *[other] 非表示のセッション { $count } 件
+}
+hub-close-all-question = { $count ->
+   *[other] { $count } 件のセッションで pi が作業中です。それでもすべて閉じますか？
+}
+
+## ウインドウの通知と確認
+
+hub-up-to-date = Pi GPUI { $version } は最新です。
+hub-update-ready = Pi GPUI { $version } の準備ができました: タイトルバーの「再起動して更新」を使ってください。
+hub-update-failed = 更新に失敗しました: { $error }
+hub-updated = Pi GPUI { $version } に更新しました（{ $previous } から）。
+hub-restart-question = pi はまだ作業中です。それでも再起動しますか？
+hub-restart-about = 実行中の作業は止まりますが、セッション自体は保存されます。
+hub-restart = 再起動
+hub-reload = 再読み込み
+hub-plugin-needs-session = 先にセッションを開いてください: プラグインにはテキストを挿入する場所がありません。
+# 存在しないフォルダーを指す pi-gpui:// リンク。
+hub-link-no-project = { $url } を開けません: そのようなプロジェクトフォルダーはありません。
+# フォルダーピッカーのボタン。
+hub-add = 追加
+hub-picker-failed = フォルダーピッカーを開けませんでした: { $error }
+hub-project-still-running = 「{ $project }」で作業がまだ実行中です。プロジェクトを削除する前に止めてください。
+hub-add-a-project-first = 先にプロジェクトを追加してください。
+hub-another-app = 別のアプリ
+hub-open-elsewhere = このセッションは { $holder } で開いています。先にそちらを閉じてください: pi は2つの書き込みからセッションファイルを守りません。
+hub-pi-being-checked = pi を確認中です。少し待ってから再度お試しください。
+hub-pi-not-ready-steps = pi の準備ができていません: メイン領域の手順を確認してください。
+hub-reload-question = { $count ->
+   *[other] { $count } 件のセッションで pi が作業中です。それでも再読み込みしますか？
+}
+hub-reloaded = { $count ->
+   *[other] { $count } 件のセッションを再読み込みしました。
+}
+
+## pi が無い、古すぎる、新しすぎるとき
+
+setup-checking-pi = pi を確認中…
+# サイドバー下部のチップ。
+setup-chip-not-installed = pi 未インストール
+setup-chip-did-not-start = pi が起動しませんでした
+setup-chip-update-needed = pi { $version } · 更新が必要
+setup-chip-not-supported = pi { $version } · まだ未対応
+setup-install-title = pi をインストールして始めましょう
+setup-install-about = Pi GPUI は pi コーディングエージェントのためのウインドウです。pi を一度インストールすれば、モデル・拡張機能・セッションはターミナルと共有されます。
+setup-update-title = pi を更新
+setup-update-about = pi { $version } がインストールされています。このアプリには pi { $needed } 以降が必要です。
+setup-newer-title = pi { $major }.{ $minor } はこのアプリより新しいです
+setup-newer-about = このバージョンの Pi GPUI は pi { $major }.x に対応しています。新しいアプリのバージョンなら pi { $installed } に対応しているかもしれません。
+setup-failed-title = pi を起動できませんでした
+setup-failed-about = pi は見つかりましたが、`pi --version` が応答しませんでした。
+setup-copy = コピー
+setup-check-again = 再確認
+setup-checks-on-return = アプリに戻ったときにも再確認します
+# コピーするコマンドの上。
+setup-installer = インストーラー
+setup-npm = または npm で（Node.js 22.19 以降）
+setup-pi-documentation = pi のドキュメント
+setup-unusual-place = 通常とは違う場所にインストールしましたか？ PI_EXECUTABLE にそのパスを設定してアプリを開き直してください。
+setup-run-in-a-terminal = ターミナルで実行
+setup-update-with-npm = npm でインストールしましたか？ 代わりに npm install コマンドを再実行してください。
+setup-found = { $program } を見つけました
+setup-check-for-updates = アップデートを確認
+setup-check-pi-again = pi を再確認
+setup-found-version = pi { $version } が { $program } に見つかりました
+setup-error = エラー
+setup-needs-node = pi には同じ PATH 上に Node.js 22.19 以降が必要です。
+
+## チャット
+
+chat-message-placeholder = pi へメッセージ…
+# メッセージ欄に貼り付けた画像の名前。
+attachment-image = 画像 { $number }
+chat-link-checking = { $session } を確認中
+chat-link-open = { $session } を開く
+chat-link-project-missing = プロジェクト { $project } がサイドバーにありません
+chat-link-add-project = このセッションは { $folder } に属しています。ここで開くにはそのプロジェクトをサイドバーに追加してください。
+chat-link-current = これは今いるセッションです
+chat-new-session = 新規セッション
+chat-could-not-start = { $program } を起動できませんでした: { $error }
+chat-pi-is-not-connected = pi に接続されていません
+chat-unrecognized-line-from-pi = pi からの不明な行: { $line }
+chat-run-stopped = 実行が停止しました。
+chat-retry = 再試行 { $attempt }/{ $attempts }: { $error }
+chat-retries-did-not-help = 再試行しても解決しませんでした
+chat-compaction-failed = 圧縮に失敗しました
+chat-extension-error = { $extension } で拡張機能エラー: { $error }
+chat-unknown-error = 不明なエラー
+chat-go-back-not-in-tree = 移動できません: このメッセージは pi のセッションツリーにありません。
+# /session が表示する内容。{ $context } はこの直後の2行のうちの1つ。
+chat-info =
+    セッション: { $file }
+    メッセージ: あなたから { $from_you } 件、回答 { $answers } 件、ツール呼び出し { $tool_calls } 件。
+    トークン: 入力 { $input }、出力 { $output }、キャッシュ読み取り { $cache_read }。
+    コスト: ${ $cost }。
+    { $context }
+chat-info-not-saved = まだ保存されていません
+chat-info-context = コンテキスト: { $window } 中 { $tokens }（{ $percent }%）。
+chat-info-context-unknown = コンテキスト: 次の回答まで不明です。
+chat-copied-the-last-answer = 最後の回答をコピーしました。
+chat-nothing-to-copy = コピーできる回答がまだありません。
+chat-exported-to = { $path } にエクスポートしました
+chat-wait-to-clone = pi がアイドルになるまで待ってから複製してください。
+chat-name-usage = 使い方: /name <新しいセッション名>
+chat-wait-to-compact = pi が終了するまで待ってから圧縮してください。
+chat-wait-to-move = pi がアイドルになるまで待ってからツリー内を移動してください。
+chat-move-needs-extension = ツリー内の移動にはこのアプリの pi 拡張機能が必要ですが、アプリのデータフォルダーに書き込めませんでした。
+chat-fork-not-a-point = フォークできません: pi はこのメッセージをフォークポイントとして挙げていません。
+chat-fork-cancelled = 拡張機能がフォークをキャンセルしました。
+chat-search-models = モデルを検索…
+chat-unknown-status = 不明な状態
+chat-pi-exited = pi が終了しました（{ $status }）。
+chat-status-forking = フォーク中…
+chat-status-moving = セッションツリー内を移動中…
+chat-status-compacting = コンテキストを圧縮中…
+chat-status-loading = 履歴を読み込み中…
+chat-status-sending = 送信中…
+chat-status-waiting = 回答を待っています…
+chat-status-running = { $tool } を実行中…
+chat-status-writing = 書き込み中…
+chat-status-thinking = 思考中…
+chat-status-working = 作業中…
+chat-model = モデル
+chat-restart-pi = pi を再起動
+chat-steering-message = ステアリングメッセージ
+chat-live-log = ライブログ
+chat-full-log = 全体ログ
+chat-summary-branch = 離れたブランチの要約
+chat-summary-compacted = コンテキストを圧縮しました
+chat-summary-stopped = 圧縮を停止しました
+chat-summary-failed = 圧縮に失敗しました: { $reason }
+chat-summary-tokens = { $before } → { $after } トークン
+chat-summary-from-tokens = { $before } トークンから
+chat-fork-from-this-message = このメッセージからフォーク
+chat-fork-after-this-turn = このターンの後でフォーク
+chat-go-back-to-message = 戻ってこのメッセージを編集
+chat-go-back-to-this-answer = 戻ってこの回答を編集
+chat-loading-models = モデルを読み込み中…
+chat-no-models-match = 一致するモデルがありません
+chat-thinking-level = 思考
+chat-change-model = モデルを変更
+chat-to-stop = で停止
+chat-steer-the-run = 実行を操作
+chat-send = 送信
+chat-stop = 停止
+chat-compact-context = コンテキストを圧縮
+chat-loading-session-history = セッション履歴を読み込み中…
+chat-ready = 準備完了
+chat-empty-hint = 下にタスクを書いてください。Enter で pi に送信します。
+chat-provider-error = プロバイダエラー
+chat-response-interrupted = 応答が中断されました。
+chat-hide-output = 出力を隠す
+chat-show-output = 出力を表示
+chat-hide-summary = 要約を隠す
+chat-show-summary = 要約を表示
+chat-hide-thought = 思考を隠す
+chat-show-thought = 思考を表示
+# ツール出力の最初の行の下。
+chat-more-lines = { $count ->
+   *[other] … 他 { $count } 行
+}
+# ツール出力の最後の行の上。
+chat-earlier-lines = { $count ->
+   *[other] … 前の { $count } 行
+}
+# 回答の速さ: "48 tok/s"、"1.2k tokens in 25.7 s"。
+chat-speed-rate = { $rate } tok/s
+chat-speed-detail = { $seconds } 秒で { $tokens } トークン
+chat-copy-code = コードをコピー
+chat-copy-as-markdown = Markdown としてコピー
+chat-copy-message = メッセージをコピー
+# pi が理由を返さないときの「再試行 2/3: …」の中。
+chat-provider-error-short = プロバイダエラー
+
+## チャット: コマンドメニュー、セッションツリー、コンテキストリング
+
+chat-select = 選択
+chat-complete = 補完
+chat-run = 実行
+chat-add-the-skill = スキルを追加
+chat-close = 閉じる
+chat-loading-the-session-tree = セッションツリーを読み込み中…
+chat-tree-empty = まだ何もありません: 先にメッセージを送ってください。
+chat-your-message = あなたのメッセージ
+chat-answer = 回答
+chat-compaction-summary = 圧縮の要約
+chat-branch-summary = ブランチの要約
+chat-session-tree = セッションツリー
+# タイトルの下: 「12 件のエントリ、2 件の分岐点」。
+chat-tree-summary = { $entries ->
+   *[other] { $entries } 件のエントリ
+}, { $branches ->
+    [0] 分岐なし
+   *[other] { $branches } 件の分岐点
+}
+chat-move = 移動
+chat-branches = ブランチ
+chat-go-here = ここへ移動
+chat-go-here-summarize = ここへ移動し、離れるブランチを要約
+chat-fork-into-a-new-session = 新規セッションにフォーク
+chat-context-compacted = コンテキストを圧縮しました
+chat-branch-summary-of = ブランチの要約: { $text }
+# ツリーのエントリを書いた人。
+chat-tree-you = あなた
+# セッションがいるツリーのエントリの印。
+chat-tree-current = 現在
+chat-context-used = コンテキスト使用率 { $percent }%
+chat-context-usage = コンテキスト使用量
+chat-context-used-of = { $percent }% 使用 · { $tokens } / { $window } トークン
+chat-context-known-later = 次の回答後に判明 · { $window } トークン
+chat-unknown-for-this-model = このモデルでは不明
+chat-compacts-automatically-at = { $percent }% で自動的に圧縮
+chat-automatic-compaction-is-off = 自動圧縮はオフです
+chat-context-window = コンテキストウインドウ
+chat-last-turn = 前のターン
+chat-cache-share = { $percent }% キャッシュ済み
+chat-expires-in = 有効期限
+# 「有効期限」の残り時間の代わりに表示。
+chat-cache-expired = 期限切れ
+chat-prompt-cache = プロンプトキャッシュ
+chat-plan-limits = プラン制限
+# { $time } は下の「until」テキストの1つ: 「3時間25分」。
+chat-resets-in = あと { $time } でリセット
+# { $limit } は下の「limit」テキストの1つ: 「週間制限」。
+chat-limit-used = { $limit } の { $percent }%
+chat-last-answer = 最後の回答
+chat-speed = 速度
+chat-written = 書き出し
+chat-this-session = このセッション
+chat-input-output = 入力 / 出力
+chat-cache-read-write = キャッシュ読み取り / 書き込み
+chat-cost = コスト
+chat-subscription = サブスクリプション
+
+## チャット: 「/」に続くコマンド
+
+# メニューのコマンドの出どころ。コマンドの横に表示。
+slash-source-app = アプリ
+slash-source-extension = 拡張機能
+slash-source-prompt = プロンプト
+slash-source-skill = スキル
+# コマンド名の後に受け取るもの。省略しても動くものは角括弧。
+slash-arguments-instructions = [指示]
+slash-arguments-provider = [プロバイダー]
+slash-arguments-name = <名前>
+slash-compact = 以前の履歴を要約してコンテキストを空ける
+slash-tree = セッションツリーを見て別の位置へ移動
+slash-fork = 自分のメッセージから新規セッションをフォーク（ツリーを開く）
+slash-clone = このセッションを新しいセッションに複製
+slash-model = モデルを切り替え
+slash-login = モデルプロバイダーに pi をログイン
+slash-logout = pi をモデルプロバイダーからログアウト
+slash-new = 新規セッションを開始
+slash-name = このセッションの名前を変更
+slash-session = セッションの情報・使用量・コストを表示
+slash-copy = 最後の回答をコピー
+slash-export = セッションを HTML にエクスポート
+
+## チャット: pi やプラグインからの質問
+
+# 質問が入力されたテキストを待っている間のメッセージ欄。
+dialog-answer-placeholder = 回答を入力してください。Enter で送信、Esc でキャンセル。
+dialog-yes = はい
+dialog-no = いいえ
+dialog-answer-below = 下のメッセージ欄に回答してください
+dialog-empty-answer = （空の回答）
+dialog-cancelled = キャンセルされました
+dialog-closed = 回答待ちを終了しました
+# 質問の下のキーが何をするか: 「↑↓ 選ぶ」「Enter 回答」「Esc キャンセル」。
+dialog-key-choose = 選ぶ
+dialog-key-answer = 回答
+dialog-key-send = 送信
+dialog-key-cancel = キャンセル
+dialog-or-type = または番号か自分の回答を下に入力
+dialog-pi-is-asking = pi が質問中
+dialog-pi-asked = pi の質問
+
+## チャット: コマンドの全体出力
+
+log-lines = { $count ->
+   *[other] { $count } 行
+}
+log-loading = 全体ログを読み込み中…
+log-file-gone = 全体ログはありません（{ $error }）。これは pi が報告した内容です。
+log-showing-the-end = 最後の 16 MB を表示中。残り { $megabytes } MB はログファイルにあります。
+log-live = ライブ: 最新の出力（pi は最大 2,000 行または 50 KB を送信）。コマンド終了時に全体ログがここで開きます。
+log-cut-and-gone = pi がこの出力を切り詰め、全体ログファイルもありません。
+log-no-output-yet = まだ出力はありません…
+log-no-output = 出力はありません。
+log-copy-the-log = ログをコピー
+log-open-in-editor = エディターで開く
+log-close = 閉じる
+
+## チャット: ツール呼び出し内の他セッションへのリンク
+
+# 開けないリンクの横の短い理由と、ツールチップ用の長い理由。
+link-file-not-found = ファイルが見つかりません
+link-file-not-found-long = { $file } は存在しません。
+link-unreadable = 読み取れません
+link-unreadable-long = { $file } を読み取れません: { $error }。
+link-not-a-session = pi セッションではありません
+link-not-a-session-long = { $file } は pi のセッションファイルではありません。
+
+## プラグイン
+
+plugin-show = 表示
+plugin-hide = 隠す
+plugin-cancel = キャンセル
+# プラグインの質問の下のキーが何をするか: 「Enter 送信」「Esc キャンセル」。
+plugin-key-submit = 送信
+plugin-key-next = 次へ
+plugin-key-cancel = キャンセル
+plugin-key-move = 移動
+plugin-key-toggle = 切り替え
+plugin-key-pick = 選択
+# API キーなどの秘密の入力欄の下。
+plugin-secret-note = モデルやチャットではなくプラグインに送られます
+plugin-next = 次へ
+plugin-back = 戻る
+# ゲームなど、プラグインがツール呼び出しに描画するビュー。
+plugin-playing-elsewhere = より新しいメッセージでプレイ中
+plugin-release-keyboard = Esc でキーボードを解放
+plugin-click-to-play = クリックしてプレイ
+plugin-starting = { $title } を開始中…
+plugin-type-your-answer = 回答を入力してください
+plugin-other = その他
+plugin-already-loaded = プラグイン { $id } は読み込み済みです。{ $folder } のコピーを飛ばしました。
+plugin-not-loaded = 読み込まれなかったプラグイン: { $errors }
+plugin-input = 入力
+plugin-secret-placeholder = 値を貼り付けるか入力してください
+plugin-submit = 送信
+plugin-unavailable = プラグイン「{ $name }」は利用できません: { $error }
+plugin-no-messages = プラグイン「{ $name }」はメッセージを受け付けません: { $error }
+plugin-could-not-start = プラグイン「{ $name }」を起動できませんでした: { $error }
+plugin-stopped = プラグイン「{ $name }」がエラーで停止しました。{ $details }
+
+## セッションの検索
+
+search-placeholder = セッションを検索…
+search-match-case = 大文字と小文字を区別
+search-match-whole-words = 単語単位で一致
+search-use-regular-expression = 正規表現を使用
+search-invalid-regular-expression = 正規表現が無効です: { $error }
+search-about = サイドバーにある全プロジェクトのセッションで、あなたの書き込みと pi の回答を検索します。ツール出力は検索されません。
+search-no-matches = 一致なし
+# { $matches } と { $sessions } は数値で文の形を選びます。{ $shown } は
+# 読みやすい形で書いた { $matches }: 「1,204」。
+search-found = { $matches ->
+   *[other] { $shown } 件の一致
+}（{ $sessions ->
+   *[other] { $sessions } 件のセッション
+}）
+# { $found } は上のテキスト。
+search-found-truncated = { $found }。{ $limit } 件で停止しました: 検索を絞り込むと残りを表示できます
+search-matches = { $matches ->
+   *[other] { $shown } 件の一致
+}
+search-searching = 検索中
+search-more-lines = このセッションでさらに一致する行があります。開くと表示されます。
+# 検索のタイトル。
+search-title = セッションを検索
+search-close-search = 検索を閉じる
+search-regex-too-big = 正規表現が大きすぎます
+search-untitled-session = 無題のセッション
+
+## セッション内の検索（⌘F）: メッセージ上のバー
+
+find-placeholder = このセッション内を検索…
+find-no-matches = 一致なし
+find-previous = 前の一致
+find-next = 次の一致
+find-close = 閉じる
+
+## 変更パネル
+
+changes-modified = 変更
+changes-added = 追加
+changes-deleted = 削除
+changes-renamed = 名前変更
+changes-untracked = 未追跡
+changes-renamed-from = { $path } から名前変更
+# 一覧の上: 「3 files  +12 −4」。
+changes-files = { $count ->
+   *[other] { $count } ファイル
+}
+changes-more-lines = { $count ->
+   *[other] 表示されていない行が { $count } 行あります
+}
+changes-binary-file = バイナリファイル
+changes-no-text-changes = テキストの変更はありません
+changes-no-session = プロジェクトの変更を見るにはセッションを開いてください。
+changes-reading-git-diff = git diff を読み込み中…
+changes-not-a-repository = このプロジェクトは git リポジトリではありません。
+changes-git-diff-failed = git diff に失敗しました: { $error }
+changes-none = HEAD に対する変更はありません。
+changes-title = HEAD に対する作業ツリー
+changes-refresh = 更新
+changes-could-not-run-git = git を実行できませんでした: { $error }
+changes-git-exited-with = git が終了しました（{ $status }）
+
+## ファイルパネル
+
+files-reveal-in-finder = Finder で表示
+files-show-in-file-manager = ファイルマネージャーで表示
+files-no-session = プロジェクトのファイルを見るにはセッションを開いてください。
+files-could-not-read = フォルダーを読み込めませんでした: { $error }
+files-empty = このフォルダーは空です。
+files-refresh = 更新
+files-open-in-editor = エディターで開く
+files-add-to-message = メッセージに追加
+files-copy-relative-path = 相対パスをコピー
+
+## ファイルビューアー
+
+file-loading = 読み込み中…
+file-empty = このファイルは空です。
+file-binary = バイナリファイルのため、ここでは表示しません。
+file-too-large = このファイルは { $megabytes } MB より大きく、ここでは表示できません。
+file-read-failed = ファイルを読み込めませんでした: { $error }
+file-image-failed = 画像を表示できませんでした: { $error }
+file-image-too-large = この画像は大きすぎるため、ここでは表示できません。
+file-preview = プレビュー
+file-source = ソース
+
+## 設定
+
+settings-no-such-theme = テーマフォルダーに「{ $name }」というテーマがありません。システムの外観に従います。
+settings-could-not-save = 保存できませんでした: { $error }
+settings-not-an-object = ファイルには1つの JSON オブジェクトが必要です
+settings-theme-file-empty = "themes" にテーマがありません
+settings-theme-needs-background = "background" 色が必要です（または "style": {"{"}"editor.background"{"}"}）
+# プラグインの設定に打ち込んだ値。{ $setting } はそのタイトル。
+settings-does-not-fit = 「{ $text }」は { $setting } に合いません。
+settings-theme-not-loaded = テーマを読み込めませんでした: { $error }
+settings-width-standard = 標準
+settings-width-wide = 広め
+settings-width-full = 全体
+settings-new-theme = 新しいテーマ
+settings-could-not-create-a-theme = テーマを作成できませんでした: { $error }
+settings-open-the-themes-folder = テーマフォルダーを開く
+# 文字サイズの周りのボタン。
+settings-smaller = 小さく
+settings-larger = 大きく
+settings-title = 設定
+settings-about = { $file } に保存されます。ファイルが唯一の情報源です: 手で編集するかエージェントに変更させると、保存時にアプリが反映します。
+settings-open-settings-json = settings.json を開く
+settings-file-unreadable = settings.json を読み込めませんでした。以前の設定が有効なままです: { $error }
+settings-model-providers = モデルプロバイダー
+settings-language = 言語
+settings-language-about = インターフェースの言語です。システムは端末の言語に従います。pi やモデルが書く内容はそのままです。
+# 言語の最初の選択肢: システムに従う。
+settings-language-system = システム
+settings-your-languages = あなたの言語
+settings-your-languages-about = { $folder } にある Fluent ファイル。de.ftl のように新しい言語の名前を付けたファイルは追加され、上にある言語の名前を付けたファイルはそのテキストを変更します。編集は保存時に反映されます。
+settings-new-language = 新しい言語
+settings-could-not-create-a-language = 言語ファイルを作成できませんでした: { $error }
+settings-open-the-languages-folder = 言語フォルダーを開く
+settings-appearance = 外観
+settings-theme-palette = テーマパレット
+settings-theme-palette-about = インターフェースとコード用の組み込みの色。
+settings-theme-mode = テーマモード
+settings-mode-system = システム
+settings-mode-light = ライト
+settings-mode-dark = ダーク
+settings-theme-mode-about = システムは端末のライト/ダークの外観に従います。
+settings-your-themes = あなたのテーマ
+settings-your-themes-about = { $folder } にある JSON ファイル。6色で足ります。Zed のテーマも使えます。編集は保存時に反映されます。
+settings-chat-width = チャット幅
+settings-chat-width-about = メッセージとメッセージ欄の幅は最大 { $width } px です。別の幅は settings.json で設定できます。
+settings-chat-width-full-about = メッセージとメッセージ欄はウインドウの全幅を使います。
+settings-scrollbar = スクロールバー
+settings-scrollbar-about = システムは端末に従います: macOS では「スクロールバーを表示」の設定、Windows と Linux では常に表示です。
+settings-scrollbar-system = システム
+settings-scrollbar-always = 常に表示
+settings-scrollbar-never = 表示しない
+settings-fonts = フォント
+settings-interface-font = インターフェースフォント
+settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
+settings-message-size = メッセージサイズ
+settings-message-size-about = あなたのメッセージとエージェントの回答の文字サイズ。
+settings-code-font = コードフォント
+settings-code-font-about = コードブロック・ツール出力・インラインコードのフォントファミリー。
+settings-code-size = コードサイズ
+settings-code-size-about = コードブロックとツール出力の文字サイズ。
+
+## 設定: pi をモデルプロバイダーにログイン
+
+login-filter-placeholder = プロバイダーを検索…
+login-pi-is-not-ready-yet = pi の準備がまだ整っていません。
+login-your-answer = あなたの回答
+login-could-not-start-pi = pi を起動できませんでした: { $error }
+login-done = pi は { $provider } を使えるようになりました。
+login-done-reloaded = pi は { $provider } を使えるようになりました。開いていたセッションを再読み込みしました。
+login-done-reload-later = pi は { $provider } を使えるようになりました。作業が終わったらセッションを再読み込み（⌘⇧R）すると、それらも使えるようになります。
+login-could-not-answer-pi = pi に回答できませんでした: { $error }
+login-logged-out = { $provider } からログアウトしました。開いているセッションは再読み込み（⌘⇧R）するまで使い続けます。
+login-about = アカウントや API キーで pi をプロバイダーにログインします。pi のターミナルでの /login と同じです。サインインは pi が行い、認証情報は { $file } に保持されます。このアプリはそれを読みません。
+login-asking-pi-about-providers = pi にプロバイダーを問い合わせ中
+login-could-not-list-providers = プロバイダーを一覧できませんでした: { $error }
+# 準備ができたプロバイダーが認証情報をどこから得たか。
+login-how-account = アカウント
+login-how-api-key = API キー
+login-how-stored = 保存された認証情報
+login-how-environment = 環境変数または models.json
+login-no-provider-yet = pi にはまだプロバイダーが設定されていません。
+login-ready = 準備完了
+# プロバイダーのボタンの列の前。
+login-log-in-to = ログイン先
+login-more-providers = ほか { $count } 件: 入力して探せます
+login-no-provider-matches = 一致するプロバイダーがありません。pi がログインできるものを列挙します。
+login-logging-in-to = { $provider } にログイン中
+login-logged-in-to = { $provider } にログインしました
+login-cancelled = { $provider } へのログインをキャンセルしました
+login-did-not-finish = { $provider } へのログインが完了しませんでした
+login-open-in-the-browser = ブラウザーで開く
+login-log-out = ログアウト
+login-send = 送信
+login-use-an-api-key-instead = 代わりに API キーを使う
+login-cancel = キャンセル
+login-close = 閉じる
+login-could-not-run-pi = pi を実行できませんでした: { $error }
+login-no-provider-list = pi がプロバイダーを一覧しませんでした
+login-logout-failed = pi の認証ログアウトに失敗しました
+
+## pi のバージョン、pi と拡張機能の更新
+
+piup-not-tested-chip = pi { $version } · 未検証
+piup-not-tested-tooltip = このアプリは pi { $major }.{ $minor }.x まで検証されています。動くはずですが、アプリの更新を確認してください。
+piup-works = このバージョンの Pi GPUI で動作します。
+piup-not-tested = このアプリではまだ検証されていません（{ $major }.{ $minor }.x まで検証済み）。動くはずですが、何か壊れたらアプリの更新を確認してください。
+piup-too-new = このアプリは pi { $major }.x に対応しています。先に Pi GPUI を更新するか、pi { $latest } に対応したバージョンを待ってください。
+piup-title = pi の更新
+piup-update-pi = pi を更新
+piup-updating-pi-to = pi を { $latest } に更新中
+piup-check-for-app-updates = アプリの更新を確認
+piup-updating-package = { $package } を更新中
+piup-update = 更新
+piup-extension-updates = 拡張機能の更新
+# 更新の後。{ $label } は上の「Updating …」テキストの1つ。
+piup-done = { $label }: 完了しました。
+piup-done-reloaded = { $label }: 完了しました。開いていたセッションを再読み込みしました。
+# 一部のセッションは再読み込みされませんでした。pi がそこで作業中だからです。
+piup-done-reload = { $label }: 完了しました。pi が作業中のセッションは、再読み込み（⌘⇧R）するまで前のバージョンのままです。
+piup-failed = { $label } に失敗しました: { $error }
+# 拡張機能に更新があるときのタイトルバー。
+piup-extensions = { $count ->
+   *[other] { $count } 件の拡張機能
+}
+piup-update-all = { $count } 件をすべて更新
+piup-updating-extensions = { $count ->
+   *[other] { $count } 件の拡張機能を更新中
+}
+
+## pi の実行
+
+pi-not-found = pi が見つかりません。pi をインストールするか、PI_EXECUTABLE にパスを設定してください。
+pi-version-unreadable = { $program } のバージョンを読み取れませんでした: { $details }
+pi-too-old = インストールされている pi { $version }（{ $program }）は古すぎます: このアプリには pi { $needed } 以降が必要です。pi を更新してからアプリを開き直してください。
+pi-too-new = インストールされている pi { $version }（{ $program }）は新しいメジャーバージョンです: このアプリは pi { $major }.x に対応しています。アプリの更新を確認してください。
+# セットアップが指す pi が無い。
+pi-no-such-file = そのようなファイルはありません
+pi-could-not-run-pi = pi を実行できませんでした: { $error }
+pi-update-failed = pi の更新に失敗しました
+pi-unexpected-output = 予期しない出力 `{ $output }`
+pi-exited-with = 終了しました（{ $status }）
+pi-timed-out = タイムアウトし、停止できませんでした: { $error }
+pi-no-answer = { $seconds } 秒以内に応答がありません
+pi-exited-before-rename = セッションの名前を変更する前に pi が終了しました
+pi-rename-failed = 名前の変更に失敗しました
+pi-process-stopped = プロセスは停止しています
+pi-process-no-input = プロセスは入力を受け付けません
+
+## アプリの更新
+
+update-not-in-dev-build = 更新はインストール版のアプリで動きます（開発ビルドでは動きません）
+update-download-gone = ダウンロードした更新が消えました。もう一度ダウンロードします
+update-could-not-restart = 再起動して更新できませんでした: { $error }
+update-app-not-found = 再起動するアプリが見つかりませんでした: { $error }
+update-could-not-relaunch = 再起動できませんでした: { $error }。アプリをもう一度開いてください
+update-unexpected-answer = GitHub からの予期しない応答: { $error }
+update-could-not-run-curl = curl を実行できませんでした: { $error }
+update-rate-limited = GitHub がこのネットワークからの更新確認を一時的に制限しています。アプリは後で自動的に再試行します。
+update-github-did-not-answer = GitHub が応答しませんでした: { $error }
+update-no-home = ホームディレクトリがありません
+update-no-app-inside = ダウンロードしたものの中にアプリがありません
+update-wrong-app = ダウンロードしたのは Pi GPUI { $version } ではありません（{ $identifier } { $found }）
+update-cannot-write-move = { $folder } のアプリの隣に書き込めませんでした（{ $error }）。書き込めるフォルダーにアプリを移動してください
+update-app-does-not-run = ダウンロードしたアプリは動作しません: { $error }
+update-wrong-version = ダウンロードしたのは Pi GPUI { $version } ではありません（{ $found }）
+update-cannot-write = { $folder } のアプリの隣に書き込めませんでした（{ $error }）
+update-could-not-replace = アプリを置き換えできませんでした: { $error }
+update-could-not-install = 更新をインストールできませんでした: { $error }
+update-app-has-no-name = アプリに名前がありません
+update-missing-key = ダウンロードしたものに { $key } がありません
+
+## セッションファイルの削除
+
+trash-failed = ファイルをゴミ箱へ移動できませんでした
+trash-failed-recycle-bin = ファイルをごみ箱へ移動できませんでした
+trash-no-tool = ゴミ箱ツールが見つかりません（gio、kioclient、trash-cli をインストールしてください）
+
+## 日付と期間
+
+# { $month } は 1 から 12 の数値。
+month-short = { $month ->
+    [1] 1月
+    [2] 2月
+    [3] 3月
+    [4] 4月
+    [5] 5月
+    [6] 6月
+    [7] 7月
+    [8] 8月
+    [9] 9月
+    [10] 10月
+    [11] 11月
+   *[12] 12月
+}
+# メッセージが送られたとき: 「11月12日 14:05」「2025年11月12日 14:05」、
+# ツールチップでは「2025年11月12日, 14:05:09」。
+time-this-year = { month-short }{ $day }日 { $time }
+time-other-year = { month-short }{ $day }日 { $year } { $time }
+time-full = { month-short }{ $day }日 { $year }, { $time }
+# サイドバーでセッションが最後に使われてからの時間: 「今」「5分」「2時間」「3日」。
+# 短く保ってください。
+age-now = 今
+age-minutes = { $count }分
+age-hours = { $count }時間
+age-days = { $count }日
+# ツールの実行時間: 「850 ms」「4.2 s」「3 m 05 s」。
+duration-ms = { $ms } ms
+duration-s = { $seconds } s
+duration-m-s = { $minutes } m { $seconds } s
+# 制限のリセットやプロンプトキャッシュの期限までの残り時間。
+until-under-a-minute = 1分未満
+until-minutes = { $minutes }分
+until-hours = { $hours }時間 { $minutes }分
+until-days = { $days }日 { $hours }時間
+# サブスクリプションプランの制限。
+limit-weekly = 週間制限
+limit-daily = 1日の制限
+limit-hours = { $hours }時間の制限
+limit-minutes = { $minutes }分の制限
+
+## pi セットアップ: プロジェクトごとの独自の pi
+
+setups-not-a-list = "pi_setups" はセットアップの一覧である必要があります。
+setups-no-name = "pi_setups" のセットアップ { $number } に "name" が無いため除外しました。
+setups-duplicate = 「{ $name }」という名前のセットアップが2つあります。2つ目は除外しました。
+setups-project-twice = { $project } はセットアップ「{ $first }」と「{ $second }」の両方にあります。「{ $first }」で実行します。
+# pi がこれらのプロジェクトで作業中のため、セッションは再起動されませんでした。
+setups-reload-to-apply = { $projects } の pi セットアップが変わりました。pi の作業が終わったらセッションを再読み込み（⌘⇧R）すると反映されます。
+# 設定のセクション。
+setups-title = pi セットアップ
+setups-about = セットアップはプロジェクトで pi をどう動かすかを定めます: どの pi を使い、どのエージェントフォルダー（独自のアカウント・設定・拡張機能を含む）を使うか。どのセットアップにも属さないプロジェクトはデフォルトの pi で動きます。pi の変数と引数は settings.json で設定します。
+# システムで見つかった pi（独自のエージェントフォルダー付き）。
+setups-default = デフォルト
+# サイドバーのプロジェクトのメニュー。
+setups-menu-title = このプロジェクトを実行する pi
+setups-manage = セットアップを管理…
+setups-new = 新しいセットアップ
+# 新しいセットアップに付く名前。
+setups-new-name = セットアップ { $number }
+setups-remove = セットアップを削除
+setups-field-name = 名前
+setups-field-agent-dir = エージェントフォルダー
+setups-field-pi = pi
+# セットアップの空の pi 欄に表示。
+setups-field-pi-placeholder = システムで見つかった pi
+setups-projects = { $count ->
+   *[other] { $count } 件のプロジェクト
+}
+# セットアップは settings.json で環境変数と引数も設定します。
+setups-extras = 変数: { $variables }、引数: { $arguments }
+# モデルプロバイダーの一覧の上: 誰のアカウントか。
+setups-providers-of = アカウントの持ち主:

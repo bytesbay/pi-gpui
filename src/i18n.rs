@@ -38,6 +38,7 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("es", include_str!("../assets/languages/es.ftl")),
     ("fr", include_str!("../assets/languages/fr.ftl")),
     ("pt-BR", include_str!("../assets/languages/pt-BR.ftl")),
+    ("ja", include_str!("../assets/languages/ja.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;
