@@ -664,11 +664,6 @@ impl ChatView {
         let selection =
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let selection_subscription = cx.observe(&selection, |_, _, cx| cx.notify());
-        let list_state = ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW));
-        let menu = selection.clone();
-        list_state.set_scroll_handler(move |_, _, cx| {
-            menu.update(cx, TextSelection::dismiss_markdown_menu);
-        });
         let mut this = Self {
             handle: remote::next_handle(),
             plugin_calls: HashMap::new(),
@@ -713,7 +708,7 @@ impl ChatView {
             picker_closed_at: None,
             running: false,
             rows: Vec::new(),
-            list_state,
+            list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
             tool_rows: HashMap::new(),
             next_request_id: 0,
@@ -3234,6 +3229,51 @@ impl ChatView {
         };
         // Only where a fork is possible: both need pi idle.
         let jump = self.jump_kind(index).filter(|_| forkable);
+        let copyable = match row {
+            Row::Assistant { text, .. } => !text.is_empty(),
+            Row::User { text, .. } => !text.is_empty(),
+            _ => false,
+        };
+        // The copy button sits in the time pill: the right gutter belongs
+        // to the scrollbar, which takes the pointer there.
+        let copy_message = copyable.then(|| {
+            div()
+                .id(("copy-message", index))
+                .flex()
+                .items_center()
+                .justify_center()
+                .h_full()
+                .w(px(20.))
+                .map(|this| match sent_at {
+                    Some(_) => this
+                        .rounded_r(px(4.))
+                        .border_l_1()
+                        .border_color(colors.border_variant),
+                    None => this.rounded(px(4.)),
+                })
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.ghost_element_hover))
+                .active(|style| style.bg(colors.ghost_element_active))
+                .tooltip(Tooltip::text(t!("chat-copy-message")))
+                // Keep focus where it is (e.g. in the composer), like other buttons.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let text = match this.rows.get(index) {
+                        Some(Row::Assistant { text, .. }) => text.clone(),
+                        Some(Row::User { text, .. }) => {
+                            attachments::display_text(&sessions::typed_text(text))
+                        }
+                        _ => return,
+                    };
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }))
+                .child(
+                    Icon::new(IconName::Copy)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                )
+        });
         div()
             .id(("row", index))
             .group(ROW_GROUP)
@@ -3251,43 +3291,53 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .child(content)
-                    .when_some(sent_at, |this, at| {
+                    .when(sent_at.is_some() || copy_message.is_some(), |this| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
                         this.child(
-                            div()
-                                .id(("time", index))
+                            h_flex()
                                 .absolute()
-                                .top(px(-9.))
+                                .top(px(-11.))
                                 .right(px(8.))
-                                .px(px(6.))
+                                .h(px(17.))
                                 .rounded(px(5.))
                                 .border_1()
                                 .border_color(colors.border_variant)
                                 .bg(colors.editor_background)
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
-                                // An answer also says how fast it was written.
-                                .tooltip(Tooltip::text(match speed {
-                                    Some(speed) => {
-                                        format!("{} · {}", format_time(at, true), speed.detail())
-                                    }
-                                    None => format_time(at, true),
-                                }))
-                                .child(
-                                    Label::new(match speed {
-                                        Some(speed) => {
-                                            format!(
-                                                "{} · {}",
-                                                format_time(at, false),
-                                                speed.label()
-                                            )
-                                        }
-                                        None => format_time(at, false),
-                                    })
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                                ),
+                                // A press on the pill does not start a selection
+                                // in the text line under it.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .when_some(sent_at, |this, at| {
+                                    this.child(
+                                        div()
+                                            .id(("time", index))
+                                            .px(px(6.))
+                                            // An answer also says how fast it was written.
+                                            .tooltip(Tooltip::text(match speed {
+                                                Some(speed) => format!(
+                                                    "{} · {}",
+                                                    format_time(at, true),
+                                                    speed.detail()
+                                                ),
+                                                None => format_time(at, true),
+                                            }))
+                                            .child(
+                                                Label::new(match speed {
+                                                    Some(speed) => format!(
+                                                        "{} · {}",
+                                                        format_time(at, false),
+                                                        speed.label()
+                                                    ),
+                                                    None => format_time(at, false),
+                                                })
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Muted),
+                                            ),
+                                    )
+                                })
+                                .children(copy_message),
                         )
                     })
                     .when(forkable, |this| {
@@ -3884,6 +3934,17 @@ impl Render for ChatView {
                 )
                 .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
                 .children(self.render_find_bar(cx))
+                .when(self.selection.read(cx).markdown_menu().is_some(), |this| {
+                    // Keep trackpad momentum from moving the row behind the open menu.
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation()),
+                    )
+                })
                 .into_any_element()
         };
 

@@ -289,6 +289,7 @@ chat-speed-rate = { $rate } token/秒
 chat-speed-detail = { $seconds } 秒输出 { $tokens } token
 chat-copy-code = 复制代码
 chat-copy-as-markdown = 复制为 Markdown
+chat-copy-message = 复制消息
 # Inside "Retry 2/3: …" when pi gives no reason.
 chat-provider-error-short = 提供商出错
 
