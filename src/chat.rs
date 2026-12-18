@@ -3234,20 +3234,34 @@ impl ChatView {
         };
         // Only where a fork is possible: both need pi idle.
         let jump = self.jump_kind(index).filter(|_| forkable);
-        let has_answer = matches!(row, Row::Assistant { text, .. } if !text.is_empty());
-        let copy_answer = has_answer.then(|| {
+        // Center the two-button stack around the first text line when both actions are available.
+        let action_top = px(if jump.is_some() { -8. } else { 0. });
+        let has_message = match row {
+            Row::Assistant { text, .. } => !text.is_empty(),
+            Row::User { text, .. } => !text.is_empty(),
+            _ => false,
+        };
+        let copy_message = has_message.then(|| {
             div()
                 .absolute()
-                .top_0()
+                .top(action_top)
                 .right(px(-(ROW_GUTTER - 2.)))
+                .opacity(0.)
+                .group_hover(ROW_GROUP, |style| style.opacity(1.))
                 .child(
-                    IconButton::new(("copy-answer", index), IconName::Copy)
-                        .tooltip(Tooltip::text(t!("chat-copy-answer")))
+                    IconButton::new(("copy-message", index), IconName::Copy)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(t!("chat-copy-message")))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(Row::Assistant { text, .. }) = this.rows.get(index) {
-                                let item = gpui::ClipboardItem::new_string(text.clone());
-                                cx.write_to_clipboard(item);
-                            }
+                            let text = match this.rows.get(index) {
+                                Some(Row::Assistant { text, .. }) => text.clone(),
+                                Some(Row::User { text, .. }) => {
+                                    attachments::display_text(&sessions::typed_text(text))
+                                }
+                                _ => return,
+                            };
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                         })),
                 )
         });
@@ -3268,7 +3282,7 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .child(content)
-                    .children(copy_answer)
+                    .children(copy_message)
                     .when_some(sent_at, |this, at| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
@@ -3314,9 +3328,7 @@ impl ChatView {
                         this.child(
                             v_flex()
                                 .absolute()
-                                // Two buttons sit around the middle of the
-                                // first text line, one is level with it.
-                                .top(px(if jump.is_some() { -8. } else { 0. }))
+                                .top(action_top)
                                 .left(px(-(ROW_GUTTER - 2.)))
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))

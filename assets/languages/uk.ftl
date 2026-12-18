@@ -311,7 +311,7 @@ chat-speed-rate = { $rate } ток/с
 chat-speed-detail = { $tokens } токенів за { $seconds } с
 chat-copy-code = Скопіювати код
 chat-copy-as-markdown = Скопіювати як Markdown
-chat-copy-answer = Скопіювати відповідь
+chat-copy-message = Скопіювати повідомлення
 # Inside "Retry 2/3: …" when pi gives no reason.
 chat-provider-error-short = помилка провайдера
 
