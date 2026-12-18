@@ -532,6 +532,9 @@ file-image-failed = 无法显示图片：{ $error }
 file-image-too-large = 这张图片太大，无法在此显示。
 file-preview = 预览
 file-source = 源码
+file-wrap = 自动换行
+file-wrap-hint-on = 长行会自动换行
+file-wrap-hint-off = 长行可横向滚动
 
 ## Settings
 

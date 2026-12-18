@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{
     AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
-    ListAlignment, ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
+    ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    TextRun, Window, actions, div, list, point, px,
 };
 
 use crate::markdown;
@@ -35,6 +36,10 @@ const SVG_SCALE: f32 = 2.;
 const MAX_ROW_BYTES: usize = 2_000;
 /// How often the file of the tab on screen is looked for changes on disk.
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+/// Left and right padding of a text row.
+const ROW_PADDING: f32 = 14.;
+/// Extra room beside the widest row when lines scroll sideways.
+const UNWRAPPED_WIDTH_SLACK: f32 = 24.;
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([KeyBinding::new(
@@ -60,6 +65,8 @@ enum Preview {
 struct TextRows {
     rows: Vec<SharedString>,
     spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
+    /// Widest row in monospace cells, for the unwrapped width.
+    max_columns: usize,
 }
 
 impl TextRows {
@@ -67,6 +74,11 @@ impl TextRows {
     /// background.
     fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
         let ranges = row_ranges(text);
+        let max_columns = ranges
+            .iter()
+            .map(|range| display_columns(&text[range.clone()]))
+            .max()
+            .unwrap_or(0);
         let spans = match crate::highlight::highlight_uncached(text, language, colors) {
             Some(highlights) => row_spans(&ranges, &highlights)
                 .into_iter()
@@ -90,7 +102,11 @@ impl TextRows {
             .into_iter()
             .map(|range| SharedString::from(text[range].to_string()))
             .collect();
-        Self { rows, spans }
+        Self {
+            rows,
+            spans,
+            max_columns,
+        }
     }
 }
 
@@ -140,6 +156,10 @@ pub struct FileView {
     /// The tab is on screen; only then is the file watched.
     shown: bool,
     preview: bool,
+    wrap: bool,
+    h_scroll: ScrollHandle,
+    /// Measured width of one monospace character: (generation, font size, width).
+    character_width: Option<(u64, f32, Pixels)>,
     markdown_nodes: Vec<markdown::Node>,
     /// The Markdown preview: one row per top-level block.
     markdown_list: ListState,
@@ -187,6 +207,9 @@ impl FileView {
             stamp: None,
             shown: false,
             preview,
+            wrap: true,
+            h_scroll: ScrollHandle::new(),
+            character_width: None,
             markdown_nodes: Vec::new(),
             markdown_list: ListState::new(0, ListAlignment::Top, px(400.)),
             animation: AnimationTicker::default(),
@@ -405,6 +428,56 @@ impl FileView {
         cx.notify();
     }
 
+    fn set_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        if self.wrap == wrap {
+            return;
+        }
+        self.wrap = wrap;
+        let top = self.list.logical_scroll_top();
+        self.h_scroll.set_offset(point(px(0.), px(0.)));
+        self.list.reset(self.text_rows.rows.len());
+        self.list.scroll_to(ListOffset {
+            item_ix: top.item_ix,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    }
+
+    /// Width of one monospace character in the buffer font, cached per font size.
+    fn character_width(&mut self, window: &Window, cx: &App) -> Pixels {
+        let settings = crate::settings::Settings::get(cx);
+        let size = settings.buffer_font_size;
+        if let Some((generation, cached_size, width)) = self.character_width
+            && generation == self.generation
+            && cached_size == size
+        {
+            return width;
+        }
+        let mut font = window.text_style().font();
+        font.family = settings.buffer_font_family.clone();
+        let run = TextRun {
+            len: 1,
+            font,
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = window
+            .text_system()
+            .shape_line(SharedString::new_static("m"), px(size), &[run], None)
+            .width;
+        self.character_width = Some((self.generation, size, width));
+        width
+    }
+
+    /// Width of the widest row, with its padding, when lines do not wrap.
+    fn unwrapped_width(&mut self, window: &Window, cx: &App) -> Pixels {
+        let columns = self.text_rows.max_columns.max(1);
+        (self.character_width(window, cx) * columns + px(2. * ROW_PADDING + UNWRAPPED_WIDTH_SLACK))
+            .max(px(0.))
+    }
+
     fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
         if self.preview == preview {
             return;
@@ -490,6 +563,19 @@ impl FileView {
                         .on_click(cx.listener(|this, _, _, cx| this.set_preview(false, cx))),
                 )
         });
+        let wrap_toggle = (matches!(self.state, State::Text)
+            && !(is_markdown(&self.path) && self.preview))
+            .then(|| {
+                Button::new("file-wrap-toggle", t!("file-wrap"))
+                    .size(ButtonSize::Compact)
+                    .toggle_state(self.wrap)
+                    .tooltip(Tooltip::text(if self.wrap {
+                        t!("file-wrap-hint-on")
+                    } else {
+                        t!("file-wrap-hint-off")
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx)))
+            });
         h_flex()
             .flex_none()
             .h(px(34.))
@@ -507,6 +593,7 @@ impl FileView {
                 ),
             )
             .children(preview_toggle)
+            .children(wrap_toggle)
             .child(
                 Button::new("file-open-in-editor", t!("files-open-in-editor"))
                     .icon(IconName::File)
@@ -515,7 +602,13 @@ impl FileView {
             .into_any_element()
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let wrap = self.wrap;
+        let unwrapped_width = if wrap {
+            px(0.)
+        } else {
+            self.unwrapped_width(window, cx)
+        };
         match &self.state {
             State::Loading => v_flex()
                 .flex_1()
@@ -598,33 +691,47 @@ impl FileView {
                         } else {
                             line
                         };
+                        let text = SelectableText::new(
+                            SharedString::from(format!("file:{}:{}", this.generation, index)),
+                            text,
+                            &this.selection,
+                        )
+                        .text_size(font_size, line_height)
+                        .monospace()
+                        .spans(spans);
                         div()
-                            .px(px(14.))
-                            .child(
-                                SelectableText::new(
-                                    SharedString::from(format!(
-                                        "file:{}:{}",
-                                        this.generation, index
-                                    )),
-                                    text,
-                                    &this.selection,
-                                )
-                                .text_size(font_size, line_height)
-                                .monospace()
-                                .spans(spans),
-                            )
+                            .px(px(ROW_PADDING))
+                            .child(if wrap { text } else { text.no_wrap() })
                             .into_any_element()
                     }),
                 )
                 .size_full()
                 .py(px(8.));
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(lines)
-                    .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
-                    .into_any_element()
+                if wrap {
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .child(lines)
+                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .into_any_element()
+                } else {
+                    let mut scroller = div()
+                        .id("file-view-scroll")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .track_scroll(&self.h_scroll)
+                        .child(div().h_full().min_w(unwrapped_width).child(lines));
+                    // Vertical wheel scrolling must keep moving the list.
+                    scroller.style().restrict_scroll_to_axis = Some(true);
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .child(scroller)
+                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .into_any_element()
+                }
             }
         }
     }
@@ -653,7 +760,7 @@ impl Focusable for FileView {
 }
 
 impl Render for FileView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         self.animation
             .set_active(matches!(self.state, State::Loading), cx);
@@ -664,7 +771,7 @@ impl Render for FileView {
             .size_full()
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
-            .child(self.render_body(cx))
+            .child(self.render_body(window, cx))
     }
 }
 
@@ -868,6 +975,18 @@ fn row_ranges(text: &str) -> Vec<Range<usize>> {
         line_start = newline + 1;
     }
     rows
+}
+
+/// A rough number of monospace cells: a tab is four, a non-ASCII character two.
+fn display_columns(text: &str) -> usize {
+    text.chars()
+        .map(|character| match character {
+            '\t' => 4,
+            character if character.is_ascii_control() => 0,
+            character if character.is_ascii() => 1,
+            _ => 2,
+        })
+        .sum()
 }
 
 /// The syntax color ranges of each row, relative to that row. `spans` are
@@ -1088,6 +1207,23 @@ mod tests {
         );
         let huge = "x".repeat(MAX_ROW_BYTES * 3 + 5);
         assert_eq!(row_ranges(&huge).len(), 4);
+    }
+
+    #[test]
+    fn widest_row_sets_the_unwrapped_columns() {
+        let colors = SyntaxColors::github_dark();
+        assert_eq!(display_columns("hello"), 5);
+        assert_eq!(display_columns("a\tb"), 6);
+        assert_eq!(display_columns("日本語"), 6);
+        let rows = TextRows::new("ab\n\tindented\n", None, &colors);
+        assert_eq!(rows.max_columns, 12);
+        let long = "x".repeat(MAX_ROW_BYTES + 10);
+        let rows = TextRows::new(&long, None, &colors);
+        assert_eq!(rows.rows.len(), 2);
+        assert_eq!(rows.max_columns, MAX_ROW_BYTES);
+        let cjk = "日".repeat(700);
+        let rows = TextRows::new(&cjk, None, &colors);
+        assert_eq!(rows.max_columns, 666 * 2);
     }
 
     #[test]

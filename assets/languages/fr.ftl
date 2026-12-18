@@ -570,6 +570,9 @@ file-image-failed = Impossible d’afficher l’image : { $error }
 file-image-too-large = Cette image est trop grande pour être affichée ici.
 file-preview = Aperçu
 file-source = Source
+file-wrap = Retour à la ligne
+file-wrap-hint-on = Les lignes longues sont coupées
+file-wrap-hint-off = Les lignes longues défilent horizontalement
 
 ## Settings
 

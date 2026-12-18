@@ -581,6 +581,9 @@ file-image-failed = Не вдалося показати зображення: {
 file-image-too-large = Це зображення завелике, щоб показати його тут.
 file-preview = Перегляд
 file-source = Джерело
+file-wrap = Перенос
+file-wrap-hint-on = Довгі рядки переносяться
+file-wrap-hint-off = Довгі рядки прокручуються горизонтально
 
 ## Settings
 

@@ -570,6 +570,9 @@ file-image-failed = Das Bild konnte nicht angezeigt werden: { $error }
 file-image-too-large = Dieses Bild ist zu groß, um es hier anzuzeigen.
 file-preview = Vorschau
 file-source = Quelltext
+file-wrap = Umbruch
+file-wrap-hint-on = Lange Zeilen werden umgebrochen
+file-wrap-hint-off = Lange Zeilen scrollen seitwärts
 
 ## Settings
 
