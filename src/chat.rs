@@ -3229,35 +3229,49 @@ impl ChatView {
         };
         // Only where a fork is possible: both need pi idle.
         let jump = self.jump_kind(index).filter(|_| forkable);
-        // Center the two-button stack around the first text line when both actions are available.
-        let action_top = px(if jump.is_some() { -8. } else { 0. });
-        let has_message = match row {
+        let copyable = match row {
             Row::Assistant { text, .. } => !text.is_empty(),
             Row::User { text, .. } => !text.is_empty(),
             _ => false,
         };
-        let copy_message = has_message.then(|| {
+        // The copy button sits in the time pill: the right gutter belongs
+        // to the scrollbar, which takes the pointer there.
+        let copy_message = copyable.then(|| {
             div()
-                .absolute()
-                .top(action_top)
-                .right(px(-(ROW_GUTTER - 2.)))
-                .opacity(0.)
-                .group_hover(ROW_GROUP, |style| style.opacity(1.))
+                .id(("copy-message", index))
+                .flex()
+                .items_center()
+                .justify_center()
+                .h_full()
+                .w(px(20.))
+                .map(|this| match sent_at {
+                    Some(_) => this
+                        .rounded_r(px(4.))
+                        .border_l_1()
+                        .border_color(colors.border_variant),
+                    None => this.rounded(px(4.)),
+                })
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.ghost_element_hover))
+                .active(|style| style.bg(colors.ghost_element_active))
+                .tooltip(Tooltip::text(t!("chat-copy-message")))
+                // Keep focus where it is (e.g. in the composer), like other buttons.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let text = match this.rows.get(index) {
+                        Some(Row::Assistant { text, .. }) => text.clone(),
+                        Some(Row::User { text, .. }) => {
+                            attachments::display_text(&sessions::typed_text(text))
+                        }
+                        _ => return,
+                    };
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }))
                 .child(
-                    IconButton::new(("copy-message", index), IconName::Copy)
-                        .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(t!("chat-copy-message")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let text = match this.rows.get(index) {
-                                Some(Row::Assistant { text, .. }) => text.clone(),
-                                Some(Row::User { text, .. }) => {
-                                    attachments::display_text(&sessions::typed_text(text))
-                                }
-                                _ => return,
-                            };
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                        })),
+                    Icon::new(IconName::Copy)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
                 )
         });
         div()
@@ -3277,44 +3291,53 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .child(content)
-                    .children(copy_message)
-                    .when_some(sent_at, |this, at| {
+                    .when(sent_at.is_some() || copy_message.is_some(), |this| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
                         this.child(
-                            div()
-                                .id(("time", index))
+                            h_flex()
                                 .absolute()
-                                .top(px(-9.))
+                                .top(px(-11.))
                                 .right(px(8.))
-                                .px(px(6.))
+                                .h(px(17.))
                                 .rounded(px(5.))
                                 .border_1()
                                 .border_color(colors.border_variant)
                                 .bg(colors.editor_background)
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
-                                // An answer also says how fast it was written.
-                                .tooltip(Tooltip::text(match speed {
-                                    Some(speed) => {
-                                        format!("{} · {}", format_time(at, true), speed.detail())
-                                    }
-                                    None => format_time(at, true),
-                                }))
-                                .child(
-                                    Label::new(match speed {
-                                        Some(speed) => {
-                                            format!(
-                                                "{} · {}",
-                                                format_time(at, false),
-                                                speed.label()
-                                            )
-                                        }
-                                        None => format_time(at, false),
-                                    })
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                                ),
+                                // A press on the pill does not start a selection
+                                // in the text line under it.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .when_some(sent_at, |this, at| {
+                                    this.child(
+                                        div()
+                                            .id(("time", index))
+                                            .px(px(6.))
+                                            // An answer also says how fast it was written.
+                                            .tooltip(Tooltip::text(match speed {
+                                                Some(speed) => format!(
+                                                    "{} · {}",
+                                                    format_time(at, true),
+                                                    speed.detail()
+                                                ),
+                                                None => format_time(at, true),
+                                            }))
+                                            .child(
+                                                Label::new(match speed {
+                                                    Some(speed) => format!(
+                                                        "{} · {}",
+                                                        format_time(at, false),
+                                                        speed.label()
+                                                    ),
+                                                    None => format_time(at, false),
+                                                })
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Muted),
+                                            ),
+                                    )
+                                })
+                                .children(copy_message),
                         )
                     })
                     .when(forkable, |this| {
@@ -3323,7 +3346,9 @@ impl ChatView {
                         this.child(
                             v_flex()
                                 .absolute()
-                                .top(action_top)
+                                // Two buttons sit around the middle of the
+                                // first text line, one is level with it.
+                                .top(px(if jump.is_some() { -8. } else { 0. }))
                                 .left(px(-(ROW_GUTTER - 2.)))
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
