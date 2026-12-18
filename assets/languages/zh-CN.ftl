@@ -593,6 +593,8 @@ settings-code-font = 代码字体
 settings-code-font-about = 代码块、工具输出和行内代码使用的字体。
 settings-code-size = 代码字号
 settings-code-size-about = 代码块和工具输出的文字大小。
+settings-ui-font-scale = 界面字体缩放
+settings-ui-font-scale-about = 缩放界面：文字、图标、行和按钮。消息和代码保持各自的字号。
 
 ## Settings: logging pi in to a model provider
 

@@ -642,6 +642,8 @@ settings-code-font = Шрифт коду
 settings-code-font-about = Шрифт блоків коду, виводу інструментів і коду в рядку.
 settings-code-size = Розмір коду
 settings-code-size-about = Розмір тексту в блоках коду й виводі інструментів.
+settings-ui-font-scale = Масштаб шрифтів інтерфейсу
+settings-ui-font-scale-about = Масштабує інтерфейс: його текст, значки, рядки й кнопки. Повідомлення та код зберігають свої розміри.
 
 ## Settings: logging pi in to a model provider
 

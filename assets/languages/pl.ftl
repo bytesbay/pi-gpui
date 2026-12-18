@@ -641,6 +641,8 @@ settings-code-font = Czcionka kodu
 settings-code-font-about = Krój czcionki bloków kodu, wyników narzędzi i kodu w wierszu.
 settings-code-size = Rozmiar kodu
 settings-code-size-about = Rozmiar tekstu bloków kodu i wyników narzędzi.
+settings-ui-font-scale = Skala fontów interfejsu
+settings-ui-font-scale-about = Skaluje interfejs: jego tekst, ikony, wiersze i przyciski. Wiadomości i kod zachowują własne rozmiary.
 
 ## Settings: logging pi in to a model provider
 

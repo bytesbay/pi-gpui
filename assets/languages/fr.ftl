@@ -631,6 +631,8 @@ settings-code-font = Police du code
 settings-code-font-about = Famille de police des blocs de code, de la sortie des outils et du code en ligne.
 settings-code-size = Taille du code
 settings-code-size-about = Taille du texte des blocs de code et de la sortie des outils.
+settings-ui-font-scale = Échelle des polices de l’interface
+settings-ui-font-scale-about = Met à l’échelle l’interface : son texte, ses icônes, ses lignes et ses boutons. Les messages et le code gardent leurs propres tailles.
 
 ## Settings: logging pi in to a model provider
 

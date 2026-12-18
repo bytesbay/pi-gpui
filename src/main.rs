@@ -48,7 +48,7 @@ use futures::StreamExt;
 
 use gpui::{
     App, Application, Bounds, Focusable, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 
 use crate::hub::HubView;
@@ -171,7 +171,9 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Pi GPUI".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(11.))),
+                traffic_light_position: Some(hub::traffic_light_position(settings::Settings::get(
+                    cx,
+                ))),
             }),
             // Linux: draw the frame ourselves where the compositor allows it
             // (window_frame.rs); app_id matches the .desktop file for the icon.
