@@ -1,4 +1,4 @@
-//! The slash command menu above the composer and the session tree overlay.
+//! The slash command and `@` mention menus above the composer, and the session tree overlay.
 
 use gpui::{ClickEvent, Hsla, Pixels, Point, relative};
 
@@ -105,6 +105,123 @@ impl ChatView {
                     })
                     .when(in_text, |this| {
                         this.child(hint("Enter", t!("chat-add-the-skill")))
+                    })
+                    .child(hint("Esc", t!("chat-close"))),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_mention_menu(
+        &self,
+        matches: &[usize],
+        loading: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let entries = match &self.mention_state {
+            mention::IndexState::Loaded { entries, .. } => entries.as_slice(),
+            _ => &[],
+        };
+        let highlighted = self.mention_highlight.min(matches.len().saturating_sub(1));
+        let highlighted_is_dir = matches
+            .get(highlighted)
+            .and_then(|&index| entries.get(index))
+            .is_some_and(|entry| entry.is_dir);
+
+        let body: AnyElement = if matches.is_empty() && loading {
+            h_flex()
+                .h(px(34.))
+                .px(px(12.))
+                .gap(px(8.))
+                .child(Spinner::new().size(IconSize::XSmall).color(Color::Muted))
+                .child(
+                    Label::new(t!("chat-loading-files"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element()
+        } else {
+            let rows = matches.iter().enumerate().filter_map(|(position, &index)| {
+                let entry = entries.get(index)?;
+                let active = position == highlighted;
+                let icon = if entry.is_dir {
+                    IconName::Folder
+                } else {
+                    IconName::File
+                };
+                Some(
+                    h_flex()
+                        .id(("mention-entry", index))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .when(active, |this| this.bg(colors.element_active))
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| this.accept_mention(index, cx)))
+                        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                        .child(
+                            div().flex_none().child(
+                                Label::new(entry.name.clone())
+                                    .size(LabelSize::Small)
+                                    .weight(FontWeight::MEDIUM),
+                            ),
+                        )
+                        .when(!entry.parent.is_empty(), |this| {
+                            this.child(
+                                div().flex_1().min_w(px(0.)).child(
+                                    Label::new(entry.parent.clone())
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                ),
+                            )
+                        }),
+                )
+            });
+            div()
+                .id("mention-entries")
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .track_scroll(&self.mention_scroll)
+                .p(px(4.))
+                .children(rows)
+                .into_any_element()
+        };
+
+        v_flex()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_full()
+            .mb(px(6.))
+            .occlude()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .overflow_hidden()
+            .child(body)
+            .child(
+                h_flex()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_t_1()
+                    .border_color(colors.border_variant)
+                    .when(!matches.is_empty(), |this| {
+                        this.child(hint("↑↓", t!("chat-select")))
+                            .child(hint("Tab", t!("chat-complete")))
+                            .child(hint(
+                                "Enter",
+                                if highlighted_is_dir {
+                                    t!("chat-complete")
+                                } else {
+                                    t!("chat-add-the-file")
+                                },
+                            ))
                     })
                     .child(hint("Esc", t!("chat-close"))),
             )
