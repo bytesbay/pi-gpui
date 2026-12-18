@@ -492,7 +492,7 @@ impl FileView {
         });
         h_flex()
             .flex_none()
-            .h(px(34.))
+            .h(ui_px(34., cx))
             .px(px(12.))
             .gap(px(8.))
             .border_b_1()

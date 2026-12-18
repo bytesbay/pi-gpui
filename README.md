@@ -127,11 +127,14 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "scrollbar": "system",          // "system" (macOS: as in System Settings; Windows, Linux: shown), "always", "never"
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
+  "ui_font_scale": 1,             // size of the interface, 0.8 to 2; messages and code keep their own sizes
   "pi_setups": [                  // optional, see below
     { "name": "Work", "agent_dir": "~/.pi/work", "projects": ["~/code/acme"] },
   ],
 }
 ```
+
+`ui_font_scale` makes the interface bigger or smaller: its text, icons, and the rows and buttons that hold them. Messages and code are not part of it; `agent_font_size` and `buffer_font_size` alone set their sizes. Change it on the Settings page or in this file.
 
 ### pi setups
 

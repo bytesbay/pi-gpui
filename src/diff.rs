@@ -234,7 +234,7 @@ impl DiffPanel {
 
         let header = h_flex()
             .id(ElementId::Name(format!("diff-file:{}", file.path).into()))
-            .h(px(28.))
+            .h(ui_px(28., cx))
             .px(px(8.))
             .gap(px(6.))
             .rounded(px(5.))
@@ -252,7 +252,8 @@ impl DiffPanel {
                 .color(Color::Muted),
             )
             .child(
-                div().flex_none().w(px(12.)).child(
+                // One scaled letter.
+                div().flex_none().w(ui_px(12., cx)).child(
                     Label::new(file.status.letter())
                         .size(LabelSize::XSmall)
                         .weight(FontWeight::MEDIUM)
@@ -351,7 +352,8 @@ impl DiffPanel {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(16.))
+                            // One character of the diff's scaled font.
+                            .w(ui_px(16., cx))
                             .text_center()
                             .text_color(colors.text_placeholder)
                             .child(sign),
@@ -388,8 +390,8 @@ impl DiffPanel {
             .border_1()
             .border_color(colors.border_variant)
             .font_family(font)
-            .text_size(px(11.5))
-            .line_height(px(17.))
+            .text_size(ui_px(11.5, cx))
+            .line_height(ui_px(17., cx))
             .children(lines)
             .when(hidden > 0, |this| {
                 this.child(
@@ -453,7 +455,7 @@ impl Render for DiffPanel {
         let toolbar = self.workspace.is_some().then(|| {
             h_flex()
                 .flex_none()
-                .h(px(30.))
+                .h(ui_px(30., cx))
                 .pl(px(12.))
                 .pr(px(6.))
                 .gap(px(6.))

@@ -631,6 +631,8 @@ settings-code-font = Code-Schrift
 settings-code-font-about = Schriftfamilie von Codeblöcken, Tool-Ausgaben und Inline-Code.
 settings-code-size = Codegröße
 settings-code-size-about = Textgröße von Codeblöcken und Tool-Ausgaben.
+settings-ui-font-scale = UI-Schriftskalierung
+settings-ui-font-scale-about = Skaliert die Oberfläche: Text, Symbole, Zeilen und Schaltflächen. Nachrichten und Code behalten ihre eigenen Größen.
 
 ## Settings: logging pi in to a model provider
 
