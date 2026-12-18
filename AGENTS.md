@@ -50,8 +50,8 @@ is never a string in the code:
 - Write `t!("area-what-it-says")`, or `t!("id", name = value)` when the text
   has a `{ $name }`. A number passed as a value picks the plural form.
 - Add the text to `assets/languages/en.ftl` and to every other file in that
-  folder (`zh-CN`, `uk`, `be`, `pl`, `ru`, `de`, `es`, `fr`, `pt-BR`),
-  translated. `cargo test` fails while a language misses a text or uses a
+  folder (`zh-CN`, `uk`, `be`, `pl`, `ru`, `de`, `es`, `fr`, `pt-BR`,
+  `ja`), translated. `cargo test` fails while a language misses a text or uses a
   `{ $name }` English does not have.
 - One sentence is one message. Don't glue translated pieces together.
 - Left in English: errors a plugin gets back from the app, stderr logs, and

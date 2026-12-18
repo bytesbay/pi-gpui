@@ -500,7 +500,8 @@ mod tests {
                 "Deutsch",
                 "Español",
                 "Français",
-                "Português (Brasil)"
+                "Português (Brasil)",
+                "日本語"
             ]
         );
     }

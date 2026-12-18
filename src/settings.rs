@@ -45,7 +45,7 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
 
   // Language of the interface: "system" follows the languages of your system,
   // or a code: "en", "zh-CN", "uk", "be", "pl", "ru", "de", "es", "fr",
-  // "pt-BR", or that of a file in the languages folder.
+  // "pt-BR", "ja", or that of a file in the languages folder.
   "language": "system",
 
   // pi setups: a pi of its own for some projects, for example one agent

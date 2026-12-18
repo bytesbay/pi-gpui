@@ -48,7 +48,7 @@ menu-bigger-text = 文字を大きく
 menu-smaller-text = 文字を小さく
 menu-default-text-size = デフォルトの文字サイズ
 menu-enter-full-screen = フルスクリーンにする
-menu-window = ウィンドウ
+menu-window = ウインドウ
 menu-minimize = 最小化
 menu-zoom = 拡大/縮小
 
@@ -282,7 +282,7 @@ chat-compact-context = コンテキストを圧縮
 chat-loading-session-history = セッション履歴を読み込み中…
 chat-ready = 準備完了
 chat-empty-hint = 下にタスクを書いてください。Enter で pi に送信します。
-chat-provider-error = プロバイダエラー
+chat-provider-error = プロバイダーエラー
 chat-response-interrupted = 応答が中断されました。
 chat-hide-output = 出力を隠す
 chat-show-output = 出力を表示
@@ -305,7 +305,7 @@ chat-copy-code = コードをコピー
 chat-copy-as-markdown = Markdown としてコピー
 chat-copy-message = メッセージをコピー
 # pi が理由を返さないときの「再試行 2/3: …」の中。
-chat-provider-error-short = プロバイダエラー
+chat-provider-error-short = プロバイダーエラー
 
 ## チャット: コマンドメニュー、セッションツリー、コンテキストリング
 
@@ -324,7 +324,7 @@ chat-session-tree = セッションツリー
 # タイトルの下: 「12 件のエントリ、2 件の分岐点」。
 chat-tree-summary = { $entries ->
    *[other] { $entries } 件のエントリ
-}, { $branches ->
+}、{ $branches ->
     [0] 分岐なし
    *[other] { $branches } 件の分岐点
 }
@@ -752,10 +752,10 @@ month-short = { $month ->
    *[12] 12月
 }
 # メッセージが送られたとき: 「11月12日 14:05」「2025年11月12日 14:05」、
-# ツールチップでは「2025年11月12日, 14:05:09」。
+# ツールチップでは「2025年11月12日 14:05:09」。
 time-this-year = { month-short }{ $day }日 { $time }
-time-other-year = { month-short }{ $day }日 { $year } { $time }
-time-full = { month-short }{ $day }日 { $year }, { $time }
+time-other-year = { $year }年{ month-short }{ $day }日 { $time }
+time-full = { $year }年{ month-short }{ $day }日 { $time }
 # サイドバーでセッションが最後に使われてからの時間: 「今」「5分」「2時間」「3日」。
 # 短く保ってください。
 age-now = 今
