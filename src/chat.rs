@@ -3234,6 +3234,23 @@ impl ChatView {
         };
         // Only where a fork is possible: both need pi idle.
         let jump = self.jump_kind(index).filter(|_| forkable);
+        let has_answer = matches!(row, Row::Assistant { text, .. } if !text.is_empty());
+        let copy_answer = has_answer.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .right(px(-(ROW_GUTTER - 2.)))
+                .child(
+                    IconButton::new(("copy-answer", index), IconName::Copy)
+                        .tooltip(Tooltip::text(t!("chat-copy-answer")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(Row::Assistant { text, .. }) = this.rows.get(index) {
+                                let item = gpui::ClipboardItem::new_string(text.clone());
+                                cx.write_to_clipboard(item);
+                            }
+                        })),
+                )
+        });
         div()
             .id(("row", index))
             .group(ROW_GROUP)
@@ -3251,6 +3268,7 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .child(content)
+                    .children(copy_answer)
                     .when_some(sent_at, |this, at| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
