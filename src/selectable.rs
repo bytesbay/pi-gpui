@@ -31,6 +31,8 @@ pub struct SpanStyle {
     pub strike: bool,
     /// Syntax highlighting color.
     pub color: Option<Hsla>,
+    /// Inline background tint (e.g. `@` file mentions).
+    pub background: Option<Hsla>,
     /// Opened on a plain click (one that selects nothing).
     /// Label start and destination. Adjacent links may have the same URL.
     pub link: Option<(usize, SharedString)>,
@@ -468,6 +470,9 @@ impl SelectableText {
             // Inline styles follow Zed's agent markdown style.
             if let Some(color) = span.color {
                 run.color = color;
+            }
+            if let Some(background) = span.background {
+                run.background_color = Some(background);
             }
             if span.bold {
                 run.font.weight = FontWeight::BOLD;

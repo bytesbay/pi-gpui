@@ -340,6 +340,12 @@ pub struct TextInput {
     plugin_insertion: Option<Range<usize>>,
     /// Pasting files and images inserts them as chips (message composer only).
     attachments_enabled: bool,
+    /// Highlight `@` file mentions in the composer with the user's chosen color.
+    mentions_enabled: bool,
+    /// Accepted `@file` tokens (`@path` or `@"path with spaces"`): treated as
+    /// single units by cursor movement and deletion while keeping plain text
+    /// for undo and redo.
+    committed_mentions: Vec<String>,
     /// Every attachment ever added; a chip is its `[label]` token in the text,
     /// so undo and redo keep working on plain text.
     attachments: Vec<Attachment>,
@@ -374,6 +380,8 @@ impl TextInput {
             scroll_to_cursor: false,
             plugin_insertion: None,
             attachments_enabled: false,
+            mentions_enabled: false,
+            committed_mentions: Vec::new(),
             attachments: Vec::new(),
             chip_bounds: Vec::new(),
             hovered_chip: None,
@@ -386,6 +394,94 @@ impl TextInput {
     pub fn with_attachments(mut self) -> Self {
         self.attachments_enabled = true;
         self
+    }
+
+    /// Highlights `@` file mentions in the field using the configured color.
+    pub fn with_mentions(mut self) -> Self {
+        self.mentions_enabled = true;
+        self
+    }
+
+    /// `@` mention ranges in the text that do not overlap any attachment chip.
+    fn mention_ranges(&self, chips: &[(Range<usize>, usize)]) -> Vec<Range<usize>> {
+        if !self.mentions_enabled || self.content.is_empty() || self.masked {
+            return Vec::new();
+        }
+        crate::chat::mention::find_mentions(&self.content)
+            .into_iter()
+            .filter(|mention| {
+                !chips
+                    .iter()
+                    .any(|(chip, _)| mention.start < chip.end && chip.start < mention.end)
+            })
+            .collect()
+    }
+
+    /// Accepted `@file` mention ranges in the text, sorted.
+    fn committed_mention_ranges(&self) -> Vec<Range<usize>> {
+        if !self.mentions_enabled
+            || self.committed_mentions.is_empty()
+            || self.content.is_empty()
+            || self.masked
+        {
+            return Vec::new();
+        }
+        let chips = self.chips();
+        self.mention_ranges(&chips)
+            .into_iter()
+            .filter(|range| {
+                self.committed_mentions
+                    .iter()
+                    .any(|token| token == &self.content[range.clone()])
+            })
+            .collect()
+    }
+
+    /// Ranges treated as single atomic units (attachment chips and accepted `@` mentions).
+    fn atomic_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> =
+            self.chips().into_iter().map(|(range, _)| range).collect();
+        ranges.extend(self.committed_mention_ranges());
+        ranges.sort_by_key(|range| range.start);
+        ranges
+    }
+
+    /// Whether an accepted `@file` mention ends right at `offset`.
+    pub fn has_committed_mention_ending_at(&self, offset: usize) -> bool {
+        self.committed_mention_ranges()
+            .into_iter()
+            .any(|range| range.end == offset)
+    }
+
+    /// Replaces `range` (or inserts at cursor) with an accepted `@file` mention
+    /// (adding a trailing space unless whitespace already follows) and marks
+    /// the token atomic for deletion and navigation.
+    pub fn replace_with_mention(
+        &mut self,
+        range: Option<Range<usize>>,
+        token: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.committed_mentions.iter().any(|known| known == token) {
+            self.committed_mentions.push(token.to_string());
+        }
+        let end = range
+            .as_ref()
+            .map_or(self.selected_range.end, |range| range.end);
+        let has_space_after = self
+            .content
+            .get(end..)
+            .and_then(|tail| tail.chars().next())
+            .is_some_and(char::is_whitespace);
+        let inserted = if has_space_after {
+            token.to_string()
+        } else {
+            format!("{token} ")
+        };
+        match range {
+            Some(range) => self.replace_range(range, &inserted, cx),
+            None => self.insert_text(&inserted, false, true, cx),
+        }
     }
 
     /// Chip ranges in the text, sorted, with their attachment index.
@@ -493,9 +589,9 @@ impl TextInput {
             .unwrap_or_default()
     }
 
-    /// Moves an offset that falls inside a chip to the chip's nearer edge.
-    fn snap_out_of_chip(&self, offset: usize, prefer_end: bool) -> usize {
-        for (range, _) in self.chips() {
+    /// Moves an offset that falls inside a chip or committed `@` mention to an edge.
+    fn snap_out_of_atomic(&self, offset: usize, prefer_end: bool) -> usize {
+        for range in self.atomic_ranges() {
             if range.start < offset && offset < range.end {
                 return if prefer_end { range.end } else { range.start };
             }
@@ -666,14 +762,14 @@ impl TextInput {
 
     fn select_range(&mut self, range: Range<usize>, reversed: bool) {
         let range = self.clamp_range(range);
-        // A chip is one unit: the cursor and selections never split it.
-        let range = if self.attachments.is_empty() {
+        // Chips and accepted `@` mentions are single units: cursor and selections never split them.
+        let range = if self.attachments.is_empty() && self.committed_mentions.is_empty() {
             range
         } else if range.is_empty() {
-            let offset = self.snap_out_of_chip(range.start, false);
+            let offset = self.snap_out_of_atomic(range.start, false);
             offset..offset
         } else {
-            self.snap_out_of_chip(range.start, false)..self.snap_out_of_chip(range.end, true)
+            self.snap_out_of_atomic(range.start, false)..self.snap_out_of_atomic(range.end, true)
         };
         self.selected_range = range;
         self.selection_reversed = reversed;
@@ -782,41 +878,21 @@ impl TextInput {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        if let Some((range, _)) = self
-            .chips()
-            .into_iter()
-            .find(|(range, _)| range.start < offset && offset <= range.end)
-        {
-            return range.start;
-        }
-        self.content[..offset]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(index, _)| index)
+        previous_boundary_with_atomics(&self.content, offset, &self.atomic_ranges())
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        if let Some((range, _)) = self
-            .chips()
-            .into_iter()
-            .find(|(range, _)| range.start <= offset && offset < range.end)
-        {
-            return range.end;
-        }
-        self.content[offset..]
-            .graphemes(true)
-            .next()
-            .map_or(self.content.len(), |grapheme| offset + grapheme.len())
+        next_boundary_with_atomics(&self.content, offset, &self.atomic_ranges())
     }
 
     fn previous_word_start(&self, offset: usize) -> usize {
         let target = previous_word_start(&self.content, offset);
-        self.snap_out_of_chip(target, false)
+        self.snap_out_of_atomic(target, false)
     }
 
     fn next_word_end(&self, offset: usize) -> usize {
         let target = next_word_end(&self.content, offset);
-        self.snap_out_of_chip(target, true)
+        self.snap_out_of_atomic(target, true)
     }
 
     fn word_range_at(&self, offset: usize) -> Range<usize> {
@@ -1363,6 +1439,8 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
+    /// Highlight pills behind `@` file mentions.
+    mention_pills: Vec<PaintQuad>,
 }
 
 impl TextElement {
@@ -1394,11 +1472,21 @@ impl TextElement {
         } else {
             input.chips()
         };
-        if !chips.is_empty() && input.marked_range.is_none() {
+        let mentions = input.mention_ranges(&chips);
+        if (!chips.is_empty() || !mentions.is_empty()) && input.marked_range.is_none() {
             let accent = cx.theme().colors.text_accent;
+            let mention_color = crate::settings::Settings::get(cx)
+                .mention_color
+                .resolve(cx.theme());
+            let mut styled: Vec<(Range<usize>, gpui::Hsla)> = chips
+                .into_iter()
+                .map(|(range, _)| (range, accent))
+                .chain(mentions.into_iter().map(|range| (range, mention_color)))
+                .collect();
+            styled.sort_by_key(|(range, _)| range.start);
             let mut runs = Vec::new();
             let mut position = 0;
-            for (range, _) in &chips {
+            for (range, span_color) in styled {
                 if range.start > position {
                     runs.push(TextRun {
                         len: range.start - position,
@@ -1407,7 +1495,7 @@ impl TextElement {
                 }
                 runs.push(TextRun {
                     len: range.len(),
-                    color: accent,
+                    color: span_color,
                     ..run.clone()
                 });
                 position = range.end;
@@ -1525,6 +1613,7 @@ impl Element for TextElement {
                 cursor: None,
                 selections: Vec::new(),
                 chips: Vec::new(),
+                mention_pills: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
@@ -1595,10 +1684,11 @@ impl Element for TextElement {
             }
         }
 
-        // A rounded tag behind each chip, one per visual row it spans.
+        // A rounded tag behind each chip and `@` mention, one per visual row it spans.
         let mut chips = Vec::new();
+        let mut mention_pills = Vec::new();
         if !input.content.is_empty() {
-            for (range, index) in input.chips() {
+            let push_pills = |range: Range<usize>, color: gpui::Hsla, out: &mut Vec<PaintQuad>| {
                 let start = layout.position_for_offset(range.start);
                 let end = layout.position_for_offset(range.end);
                 let mut row_top = start.y;
@@ -1610,23 +1700,34 @@ impl Element for TextElement {
                         bounds.size.width
                     };
                     if right > left {
-                        let chip = Bounds::from_corners(
+                        let pill = Bounds::from_corners(
                             bounds.origin + point(left - px(2.), row_top + px(1.)),
                             bounds.origin + point(right + px(2.), row_top + line_height - px(1.)),
                         );
-                        chips.push((
-                            gpui::quad(
-                                chip,
-                                px(4.),
-                                colors.text_accent.opacity(0.12),
-                                px(1.),
-                                colors.text_accent.opacity(0.3),
-                                gpui::BorderStyle::Solid,
-                            ),
-                            index,
+                        out.push(gpui::quad(
+                            pill,
+                            px(4.),
+                            color.opacity(0.12),
+                            px(1.),
+                            color.opacity(0.3),
+                            gpui::BorderStyle::Solid,
                         ));
                     }
                     row_top += line_height;
+                }
+            };
+            let input_chips = input.chips();
+            for (range, index) in &input_chips {
+                let mut quads = Vec::new();
+                push_pills(range.clone(), colors.text_accent, &mut quads);
+                chips.extend(quads.into_iter().map(|quad| (quad, *index)));
+            }
+            if input.marked_range.is_none() {
+                let mention_color = crate::settings::Settings::get(cx)
+                    .mention_color
+                    .resolve(cx.theme());
+                for range in input.mention_ranges(&input_chips) {
+                    push_pills(range, mention_color, &mut mention_pills);
                 }
             }
         }
@@ -1636,6 +1737,7 @@ impl Element for TextElement {
             cursor,
             selections,
             chips,
+            mention_pills,
         }
     }
 
@@ -1662,6 +1764,9 @@ impl Element for TextElement {
             .collect();
         for (chip, _) in prepaint.chips.drain(..) {
             window.paint_quad(chip);
+        }
+        for pill in prepaint.mention_pills.drain(..) {
+            window.paint_quad(pill);
         }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
@@ -1834,6 +1939,32 @@ impl Focusable for TextInput {
     }
 }
 
+fn previous_boundary_with_atomics(text: &str, offset: usize, atomics: &[Range<usize>]) -> usize {
+    if let Some(range) = atomics
+        .iter()
+        .find(|range| range.start < offset && offset <= range.end)
+    {
+        return range.start;
+    }
+    text[..offset]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(index, _)| index)
+}
+
+fn next_boundary_with_atomics(text: &str, offset: usize, atomics: &[Range<usize>]) -> usize {
+    if let Some(range) = atomics
+        .iter()
+        .find(|range| range.start <= offset && offset < range.end)
+    {
+        return range.end;
+    }
+    text[offset..]
+        .graphemes(true)
+        .next()
+        .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
 fn previous_word_start(text: &str, offset: usize) -> usize {
     text[..offset]
         .split_word_bound_indices()
@@ -1895,6 +2026,39 @@ mod tests {
         assert_eq!(
             &TEXT[paragraph_range_at(TEXT, 2)],
             "fix the größe bug,  now"
+        );
+    }
+
+    #[test]
+    fn atomic_mentions_delete_and_step_as_one_unit() {
+        let text = "Fix @src/chat.rs and @\"docs/my notes.md\" now";
+        let atomics = crate::chat::mention::find_mentions(text);
+        assert_eq!(atomics.len(), 2);
+        let first = &atomics[0];
+        let second = &atomics[1];
+
+        // Backspace at the end of a committed mention jumps to its start.
+        assert_eq!(
+            previous_boundary_with_atomics(text, first.end, &atomics),
+            first.start
+        );
+        assert_eq!(
+            previous_boundary_with_atomics(text, second.end, &atomics),
+            second.start
+        );
+        // Backspace after the trailing space only removes the space first.
+        assert_eq!(
+            previous_boundary_with_atomics(text, first.end + 1, &atomics),
+            first.end
+        );
+        // Delete at the start of a committed mention jumps to its end.
+        assert_eq!(
+            next_boundary_with_atomics(text, first.start, &atomics),
+            first.end
+        );
+        assert_eq!(
+            next_boundary_with_atomics(text, second.start, &atomics),
+            second.end
         );
     }
 }
