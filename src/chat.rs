@@ -1854,6 +1854,9 @@ impl ChatView {
             return None;
         }
         let cursor = composer.cursor()?;
+        if composer.has_committed_mention_ending_at(cursor) {
+            return None;
+        }
         let (start, query) = mention::typed_token(&text, cursor)?;
         Some((start..cursor, query.to_string()))
     }
@@ -1934,11 +1937,19 @@ impl ChatView {
         let Some(entry) = entries.get(index) else {
             return;
         };
+        let is_dir = entry.is_dir;
+        let token = mention::format_token(entry);
         let text = mention::format_insertion(entry);
         let typed = self.mention_token(cx).map(|(range, _)| range);
-        self.composer.update(cx, |composer, cx| match typed {
-            Some(range) => composer.replace_range(range, &text, cx),
-            None => composer.insert_text(&text, false, true, cx),
+        self.composer.update(cx, |composer, cx| {
+            if is_dir {
+                match typed {
+                    Some(range) => composer.replace_range(range, &text, cx),
+                    None => composer.insert_text(&text, false, true, cx),
+                }
+            } else {
+                composer.replace_with_mention(typed, &token, cx);
+            }
         });
         self.mention_highlight = 0;
         self.mention_scroll.scroll_to_item(0);

@@ -216,18 +216,30 @@ fn trim_trailing_punctuation(mut token: &str) -> &str {
     token
 }
 
+/// The mention token without any trailing space (`@path` or `@"path with spaces"`).
+/// Directories keep their trailing `/` (and unclosed opening quote if spaced)
+/// so the user can continue narrowing down inside them.
+pub(super) fn format_token(entry: &MentionEntry) -> String {
+    let needs_quotes = entry.path.chars().any(char::is_whitespace);
+    match (entry.is_dir, needs_quotes) {
+        (true, true) => format!("@\"{}", entry.path),
+        (true, false) => format!("@{}", entry.path),
+        (false, true) => format!("@\"{}\"", entry.path),
+        (false, false) => format!("@{}", entry.path),
+    }
+}
+
 /// Text inserted into the composer when accepting `entry`.
 ///
 /// Files get a trailing space so the menu closes and prose can follow; folders
 /// keep the trailing `/` without a space so the user can continue narrowing
 /// down inside them. Paths containing whitespace are quoted.
 pub(super) fn format_insertion(entry: &MentionEntry) -> String {
-    let needs_quotes = entry.path.chars().any(char::is_whitespace);
-    match (entry.is_dir, needs_quotes) {
-        (true, true) => format!("@\"{}", entry.path),
-        (true, false) => format!("@{}", entry.path),
-        (false, true) => format!("@\"{}\" ", entry.path),
-        (false, false) => format!("@{} ", entry.path),
+    let token = format_token(entry);
+    if entry.is_dir {
+        token
+    } else {
+        format!("{token} ")
     }
 }
 
