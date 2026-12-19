@@ -532,6 +532,9 @@ file-image-failed = 无法显示图片：{ $error }
 file-image-too-large = 这张图片太大，无法在此显示。
 file-preview = 预览
 file-source = 源码
+file-status-lines = { $shown } 行
+file-status-chars = { $shown } 个字符
+file-status-eol-mixed = 混合换行符
 
 ## Settings
 

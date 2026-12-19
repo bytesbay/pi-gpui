@@ -70,6 +70,8 @@ mod login;
 mod search;
 mod setups_page;
 
+pub(crate) use search::thousands;
+
 /// ⌘1…⌘9: the n-th open session tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = hub, no_json)]
