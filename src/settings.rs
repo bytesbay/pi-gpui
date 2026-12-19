@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use gpui::{App, Global, SharedString, Task};
+use gpui::{App, Global, Hsla, SharedString, Task};
 use serde_json::Value;
 
 use crate::pi::Launch;
@@ -74,6 +74,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // Windows and Linux always), "always" or "never".
   "scrollbar": "system",
 
+  // Highlight color for `@` file mentions in messages: "accent" (follows the
+  // theme), "blue", "green", "amber", "purple", "red", or any `#rrggbb` color.
+  "mention_color": "accent",
+
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
   "content_max_width": 820,
@@ -98,6 +102,7 @@ pub struct Settings {
     pub buffer_font_family: SharedString,
     pub buffer_font_size: f32,
     pub scrollbar: ScrollbarShow,
+    pub mention_color: MentionColor,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -118,6 +123,7 @@ impl Default for Settings {
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
             scrollbar: ScrollbarShow::System,
+            mention_color: MentionColor::Accent,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
@@ -176,6 +182,10 @@ impl Settings {
                 .as_str()
                 .and_then(ScrollbarShow::from_setting)
                 .unwrap_or(defaults.scrollbar),
+            mention_color: value["mention_color"]
+                .as_str()
+                .and_then(MentionColor::from_setting)
+                .unwrap_or(defaults.mention_color),
             plugin_values: value
                 .as_object()
                 .into_iter()
@@ -477,6 +487,91 @@ impl ScrollbarShow {
             Self::System => t!("settings-scrollbar-system"),
             Self::Always => t!("settings-scrollbar-always"),
             Self::Never => t!("settings-scrollbar-never"),
+        }
+    }
+}
+
+/// Highlight color for `@` file mentions (`"mention_color"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MentionColor {
+    /// Follows the active theme's accent color.
+    Accent,
+    Blue,
+    Green,
+    Amber,
+    Purple,
+    Red,
+    /// Any `#rgb`, `#rrggbb` or `#rrggbbaa` color written in `settings.json`.
+    Custom(Hsla),
+}
+
+impl MentionColor {
+    pub const PRESETS: [Self; 6] = [
+        Self::Accent,
+        Self::Blue,
+        Self::Green,
+        Self::Amber,
+        Self::Purple,
+        Self::Red,
+    ];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        let trimmed = text.trim();
+        if let Some(preset) = Self::PRESETS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(trimmed))
+        {
+            return Some(preset);
+        }
+        user_theme::parse_color_str(trimmed).map(|color| Self::Custom(Hsla::from(color)))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Accent => "accent",
+            Self::Blue => "blue",
+            Self::Green => "green",
+            Self::Amber => "amber",
+            Self::Purple => "purple",
+            Self::Red => "red",
+            Self::Custom(_) => "custom",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Accent => t!("settings-mention-color-accent"),
+            Self::Blue => t!("settings-mention-color-blue"),
+            Self::Green => t!("settings-mention-color-green"),
+            Self::Amber => t!("settings-mention-color-amber"),
+            Self::Purple => t!("settings-mention-color-purple"),
+            Self::Red => t!("settings-mention-color-red"),
+            Self::Custom(_) => String::new(),
+        }
+    }
+
+    /// Resolves to a color readable on `theme`'s light or dark surfaces.
+    pub fn resolve(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::Accent => theme.colors.text_accent,
+            Self::Blue => {
+                if theme.is_dark() {
+                    gpui::rgb(0x60a5fa).into()
+                } else {
+                    gpui::rgb(0x2563eb).into()
+                }
+            }
+            Self::Green => theme.colors.success,
+            Self::Amber => theme.colors.warning,
+            Self::Purple => {
+                if theme.is_dark() {
+                    gpui::rgb(0xc084fc).into()
+                } else {
+                    gpui::rgb(0x7c3aed).into()
+                }
+            }
+            Self::Red => theme.colors.error,
+            Self::Custom(color) => color,
         }
     }
 }
@@ -1060,5 +1155,34 @@ mod tests {
         assert_eq!(value["theme"], "Ayu Dark");
         assert_eq!(value["nested"]["theme"], "x");
         assert!(updated.contains("// note"));
+    }
+
+    #[test]
+    fn mention_color_parses_presets_hex_and_falls_back_to_accent() {
+        assert_eq!(
+            MentionColor::from_setting("green"),
+            Some(MentionColor::Green)
+        );
+        assert_eq!(
+            MentionColor::from_setting("AMBER"),
+            Some(MentionColor::Amber)
+        );
+        assert_eq!(
+            MentionColor::from_setting("#06b6d4"),
+            Some(MentionColor::Custom(Hsla::from(gpui::rgb(0x06b6d4))))
+        );
+        assert_eq!(MentionColor::from_setting("not-a-color"), None);
+        assert_eq!(
+            parse(r#"{ "mention_color": "not-a-color" }"#)
+                .unwrap()
+                .mention_color,
+            MentionColor::Accent
+        );
+        assert_eq!(
+            parse(r#"{ "mention_color": "purple" }"#)
+                .unwrap()
+                .mention_color,
+            MentionColor::Purple
+        );
     }
 }

@@ -340,6 +340,8 @@ pub struct TextInput {
     plugin_insertion: Option<Range<usize>>,
     /// Pasting files and images inserts them as chips (message composer only).
     attachments_enabled: bool,
+    /// Highlight `@` file mentions in the composer with the user's chosen color.
+    mentions_enabled: bool,
     /// Every attachment ever added; a chip is its `[label]` token in the text,
     /// so undo and redo keep working on plain text.
     attachments: Vec<Attachment>,
@@ -374,6 +376,7 @@ impl TextInput {
             scroll_to_cursor: false,
             plugin_insertion: None,
             attachments_enabled: false,
+            mentions_enabled: false,
             attachments: Vec::new(),
             chip_bounds: Vec::new(),
             hovered_chip: None,
@@ -386,6 +389,27 @@ impl TextInput {
     pub fn with_attachments(mut self) -> Self {
         self.attachments_enabled = true;
         self
+    }
+
+    /// Highlights `@` file mentions in the field using the configured color.
+    pub fn with_mentions(mut self) -> Self {
+        self.mentions_enabled = true;
+        self
+    }
+
+    /// `@` mention ranges in the text that do not overlap any attachment chip.
+    fn mention_ranges(&self, chips: &[(Range<usize>, usize)]) -> Vec<Range<usize>> {
+        if !self.mentions_enabled || self.content.is_empty() || self.masked {
+            return Vec::new();
+        }
+        crate::chat::mention::find_mentions(&self.content)
+            .into_iter()
+            .filter(|mention| {
+                !chips
+                    .iter()
+                    .any(|(chip, _)| mention.start < chip.end && chip.start < mention.end)
+            })
+            .collect()
     }
 
     /// Chip ranges in the text, sorted, with their attachment index.
@@ -1363,6 +1387,8 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
+    /// Highlight pills behind `@` file mentions.
+    mention_pills: Vec<PaintQuad>,
 }
 
 impl TextElement {
@@ -1394,11 +1420,21 @@ impl TextElement {
         } else {
             input.chips()
         };
-        if !chips.is_empty() && input.marked_range.is_none() {
+        let mentions = input.mention_ranges(&chips);
+        if (!chips.is_empty() || !mentions.is_empty()) && input.marked_range.is_none() {
             let accent = cx.theme().colors.text_accent;
+            let mention_color = crate::settings::Settings::get(cx)
+                .mention_color
+                .resolve(cx.theme());
+            let mut styled: Vec<(Range<usize>, gpui::Hsla)> = chips
+                .into_iter()
+                .map(|(range, _)| (range, accent))
+                .chain(mentions.into_iter().map(|range| (range, mention_color)))
+                .collect();
+            styled.sort_by_key(|(range, _)| range.start);
             let mut runs = Vec::new();
             let mut position = 0;
-            for (range, _) in &chips {
+            for (range, span_color) in styled {
                 if range.start > position {
                     runs.push(TextRun {
                         len: range.start - position,
@@ -1407,7 +1443,7 @@ impl TextElement {
                 }
                 runs.push(TextRun {
                     len: range.len(),
-                    color: accent,
+                    color: span_color,
                     ..run.clone()
                 });
                 position = range.end;
@@ -1525,6 +1561,7 @@ impl Element for TextElement {
                 cursor: None,
                 selections: Vec::new(),
                 chips: Vec::new(),
+                mention_pills: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
@@ -1595,10 +1632,11 @@ impl Element for TextElement {
             }
         }
 
-        // A rounded tag behind each chip, one per visual row it spans.
+        // A rounded tag behind each chip and `@` mention, one per visual row it spans.
         let mut chips = Vec::new();
+        let mut mention_pills = Vec::new();
         if !input.content.is_empty() {
-            for (range, index) in input.chips() {
+            let push_pills = |range: Range<usize>, color: gpui::Hsla, out: &mut Vec<PaintQuad>| {
                 let start = layout.position_for_offset(range.start);
                 let end = layout.position_for_offset(range.end);
                 let mut row_top = start.y;
@@ -1610,23 +1648,34 @@ impl Element for TextElement {
                         bounds.size.width
                     };
                     if right > left {
-                        let chip = Bounds::from_corners(
+                        let pill = Bounds::from_corners(
                             bounds.origin + point(left - px(2.), row_top + px(1.)),
                             bounds.origin + point(right + px(2.), row_top + line_height - px(1.)),
                         );
-                        chips.push((
-                            gpui::quad(
-                                chip,
-                                px(4.),
-                                colors.text_accent.opacity(0.12),
-                                px(1.),
-                                colors.text_accent.opacity(0.3),
-                                gpui::BorderStyle::Solid,
-                            ),
-                            index,
+                        out.push(gpui::quad(
+                            pill,
+                            px(4.),
+                            color.opacity(0.12),
+                            px(1.),
+                            color.opacity(0.3),
+                            gpui::BorderStyle::Solid,
                         ));
                     }
                     row_top += line_height;
+                }
+            };
+            let input_chips = input.chips();
+            for (range, index) in &input_chips {
+                let mut quads = Vec::new();
+                push_pills(range.clone(), colors.text_accent, &mut quads);
+                chips.extend(quads.into_iter().map(|quad| (quad, *index)));
+            }
+            if input.marked_range.is_none() {
+                let mention_color = crate::settings::Settings::get(cx)
+                    .mention_color
+                    .resolve(cx.theme());
+                for range in input.mention_ranges(&input_chips) {
+                    push_pills(range, mention_color, &mut mention_pills);
                 }
             }
         }
@@ -1636,6 +1685,7 @@ impl Element for TextElement {
             cursor,
             selections,
             chips,
+            mention_pills,
         }
     }
 
@@ -1662,6 +1712,9 @@ impl Element for TextElement {
             .collect();
         for (chip, _) in prepaint.chips.drain(..) {
             window.paint_quad(chip);
+        }
+        for pill in prepaint.mention_pills.drain(..) {
+            window.paint_quad(pill);
         }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);

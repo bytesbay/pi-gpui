@@ -342,6 +342,7 @@ impl Builder {
                 code,
                 strike: self.strike > 0,
                 color: None,
+                background: None,
                 link: self.links.last().cloned(),
             }
         };

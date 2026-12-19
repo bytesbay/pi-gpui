@@ -4472,6 +4472,52 @@ impl HubView {
                 .collect(),
             cx,
         );
+        let mention_swatches: Vec<_> = settings::MentionColor::PRESETS
+            .into_iter()
+            .map(|option| (option, option.resolve(cx.theme())))
+            .collect();
+        let mention_color_control = h_flex()
+            .flex_wrap()
+            .max_w(px(320.))
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded(px(7.))
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(colors.element_background)
+            .children(mention_swatches.into_iter().map(|(option, swatch)| {
+                let selected = current.mention_color == option;
+                let value = json!(option.setting());
+                let label = option.label();
+                h_flex()
+                    .id(ElementId::Name(
+                        format!("mention_color-{}", option.setting()).into(),
+                    ))
+                    .h(px(24.))
+                    .px(px(10.))
+                    .gap(px(6.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .cursor_pointer()
+                    .when(selected, |this| {
+                        this.bg(colors.elevated_surface_background)
+                            .border_color(colors.border)
+                    })
+                    .when(!selected, |this| {
+                        this.border_color(gpui::transparent_black())
+                            .hover(|style| style.bg(colors.ghost_element_hover))
+                    })
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        settings::set(cx, "mention_color", value.clone());
+                    }))
+                    .child(div().size(px(8.)).rounded(px(4.)).bg(swatch))
+                    .child(Label::new(label).size(LabelSize::Small).color(if selected {
+                        Color::Default
+                    } else {
+                        Color::Muted
+                    }))
+            }))
+            .into_any_element();
 
         let custom_chips = (!theme_names.is_empty()).then(|| {
             h_flex()
@@ -4839,6 +4885,11 @@ impl HubView {
                         t!("settings-scrollbar").into(),
                         t!("settings-scrollbar-about").into(),
                         scrollbar_control,
+                    ))
+                    .child(row(
+                        t!("settings-mention-color").into(),
+                        t!("settings-mention-color-about").into(),
+                        mention_color_control,
                     ))
                     .child(group(t!("settings-fonts").into()))
                     .child(row(

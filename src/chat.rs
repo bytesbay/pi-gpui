@@ -3,7 +3,7 @@
 mod dialog;
 mod find;
 mod log_viewer;
-mod mention;
+pub(crate) mod mention;
 mod overlays;
 mod plugin_form;
 mod plugin_prompt;
@@ -605,7 +605,11 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(composer_placeholder(), cx).with_attachments());
+        let composer = cx.new(|cx| {
+            TextInput::new(composer_placeholder(), cx)
+                .with_attachments()
+                .with_mentions()
+        });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
@@ -3013,11 +3017,27 @@ impl ChatView {
                                 )
                             })
                             .when(!body.is_empty(), |this| {
-                                this.child(SelectableText::new(
-                                    key("user"),
-                                    attachments::display_text(body),
-                                    &self.selection,
-                                ))
+                                let display = attachments::display_text(body);
+                                let mention_color = crate::settings::Settings::get(cx)
+                                    .mention_color
+                                    .resolve(cx.theme());
+                                let spans = mention::find_mentions(&display)
+                                    .into_iter()
+                                    .map(|range| {
+                                        (
+                                            range,
+                                            crate::selectable::SpanStyle {
+                                                color: Some(mention_color),
+                                                background: Some(mention_color.opacity(0.12)),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                this.child(
+                                    SelectableText::new(key("user"), display, &self.selection)
+                                        .spans(spans),
+                                )
                             })
                         }),
                 )

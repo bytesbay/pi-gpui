@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -148,6 +149,71 @@ fn has_trigger_boundary(before: &str, at: usize) -> bool {
         .chars()
         .next_back()
         .is_none_or(|previous| previous.is_whitespace() || "([{".contains(previous))
+}
+
+/// Byte ranges of `@file` and `@"file with spaces"` mentions in `text`, in order.
+///
+/// Uses the same trigger boundary as [`typed_token`] so emails
+/// (`user@example.com`) and mid-word `@` characters are ignored. Bare `@`
+/// without a following name is skipped.
+pub(crate) fn find_mentions(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < text.len() {
+        let Some(offset) = text[index..].find('@') else {
+            break;
+        };
+        let at = index + offset;
+        if !has_trigger_boundary(text, at) {
+            index = at + 1;
+            continue;
+        }
+        let rest = &text[at + 1..];
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let line_end = quoted.find('\n').unwrap_or(quoted.len());
+            let line = &quoted[..line_end];
+            let (content_len, end) = match line.find('"') {
+                Some(close) => (close, at + 2 + close + 1),
+                None => (line.len(), at + 2 + line.len()),
+            };
+            if content_len > 0 {
+                ranges.push(at..end);
+            }
+            index = end;
+        } else {
+            let token_len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let trimmed = trim_trailing_punctuation(&rest[..token_len]);
+            if !trimmed.is_empty() && !trimmed.starts_with('@') {
+                ranges.push(at..at + 1 + trimmed.len());
+            }
+            index = at + 1 + token_len;
+        }
+    }
+    ranges
+}
+
+/// Strips trailing sentence punctuation from an unquoted mention while keeping
+/// closing brackets that balance an opening bracket inside the path
+/// (e.g. `@app/[id]` keeps `]`, whereas `(@src/chat.rs)` drops `)`).
+fn trim_trailing_punctuation(mut token: &str) -> &str {
+    loop {
+        let Some(last) = token.chars().next_back() else {
+            break;
+        };
+        let strip = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' => true,
+            ')' => token.matches(')').count() > token.matches('(').count(),
+            ']' => token.matches(']').count() > token.matches('[').count(),
+            '}' => token.matches('}').count() > token.matches('{').count(),
+            _ => false,
+        };
+        if strip {
+            token = &token[..token.len() - last.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    token
 }
 
 /// Text inserted into the composer when accepting `entry`.
@@ -478,5 +544,27 @@ mod tests {
         let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_ref()).collect();
         assert_eq!(paths, vec!["src/", "README.md", "src/main.rs"]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_mention_ranges_without_emails_or_trailing_punctuation() {
+        fn extract(text: &str) -> Vec<&str> {
+            find_mentions(text)
+                .into_iter()
+                .map(|range| &text[range])
+                .collect()
+        }
+        assert_eq!(
+            extract("Fix @src/chat.rs, and check (@README.md)."),
+            vec!["@src/chat.rs", "@README.md"]
+        );
+        assert_eq!(
+            extract("Read @\"docs/my notes.md\" and @app/[id]/page.tsx!"),
+            vec!["@\"docs/my notes.md\"", "@app/[id]/page.tsx"]
+        );
+        assert_eq!(extract("Edit (@app/[id])"), vec!["@app/[id]"]);
+        assert_eq!(extract("Typing @\"my notes"), vec!["@\"my notes"]);
+        assert_eq!(extract("привет @src/chat.rs 你好"), vec!["@src/chat.rs"]);
+        assert!(extract("Email user@example.com or bare @ or @\"\" or @@foo").is_empty());
     }
 }
