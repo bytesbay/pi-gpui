@@ -314,6 +314,17 @@ fn push_percent_encoded(uri: &mut String, bytes: &[u8], safe: &[u8]) {
     }
 }
 
+/// Puts text on the clipboard. On Wayland gpui 0.2.2 sets the selection with
+/// the last key press serial, which wlroots rejects after a mouse click, so
+/// when `wl-copy` is installed it takes the text instead.
+pub fn write_clipboard(cx: &mut gpui::App, text: String) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if wl_copy(&text) {
+        return;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+}
+
 /// Files copied in Finder (file URLs on the general pasteboard).
 #[cfg(target_os = "macos")]
 pub fn clipboard_file_paths() -> Vec<std::path::PathBuf> {
@@ -429,6 +440,70 @@ pub fn clipboard_file_paths() -> Vec<std::path::PathBuf> {
         }
     }
     Vec::new()
+}
+
+/// Wayland only; false elsewhere so the gpui clipboard is used.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn should_use_wl_copy(wayland_display: Option<&std::ffi::OsStr>) -> bool {
+    wayland_display.is_some_and(|display| !display.is_empty())
+}
+
+/// Copies through `wl-copy` (from `wl-clipboard`) without a shell. A missing,
+/// failing or stuck tool returns false so the caller falls back to gpui; the
+/// short timeout and off-thread stdin write keep the UI thread free.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn wl_copy(text: &str) -> bool {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const TIMEOUT: Duration = Duration::from_millis(1000);
+
+    if !should_use_wl_copy(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+        return false;
+    }
+    let Ok(mut child) = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    };
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let written = stdin.write_all(text.as_bytes()).is_ok();
+            drop(stdin);
+            written
+        });
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let written = writer.join().unwrap_or(false);
+                    return written && status.success();
+                }
+                Ok(None) if started.elapsed() >= TIMEOUT => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = writer.join();
+                    return false;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = writer.join();
+                    return false;
+                }
+            }
+        }
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -806,6 +881,14 @@ mod tests {
         let path = canonical(&std::env::temp_dir()).unwrap();
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
         assert!(path.is_dir());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn wl_copy_is_only_tried_on_wayland() {
+        assert!(!should_use_wl_copy(None));
+        assert!(!should_use_wl_copy(Some(std::ffi::OsStr::new(""))));
+        assert!(should_use_wl_copy(Some(std::ffi::OsStr::new("wayland-0"))));
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
