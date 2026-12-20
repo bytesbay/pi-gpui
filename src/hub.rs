@@ -95,78 +95,37 @@ const TRAFFIC_LIGHT_PADDING: f32 = 84.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(
-            &crate::keys::binding("cmd-o"),
-            AddWorkspace,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(&crate::keys::binding("cmd-n"), NewChat, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-o", AddWorkspace, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-n", NewChat, Some(KEY_CONTEXT)),
         // ⌘+ is ⌘= on most layouts; both work, as in Zed.
-        KeyBinding::new(
-            &crate::keys::binding("cmd-="),
-            IncreaseTextSize,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-+"),
-            IncreaseTextSize,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd--"),
-            DecreaseTextSize,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-0"),
-            ResetTextSize,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-shift-e"),
-            ToggleDetails,
-            Some(KEY_CONTEXT),
-        ),
+        crate::keys::binding(cx, "cmd-=", IncreaseTextSize, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-+", IncreaseTextSize, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd--", DecreaseTextSize, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-0", ResetTextSize, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-w", CloseChat, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-shift-e", ToggleDetails, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CancelRename, Some(RENAME_CONTEXT)),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-,"),
-            OpenSettings,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-b"),
-            ToggleLeftDock,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-r"),
-            ToggleRightDock,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-shift-r"),
-            ReloadSessions,
-            Some(KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            &crate::keys::binding("cmd-shift-f"),
-            SearchSessions,
-            Some(KEY_CONTEXT),
-        ),
+        crate::keys::binding(cx, "cmd-,", OpenSettings, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-b", ToggleLeftDock, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-r", ToggleRightDock, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-shift-r", ReloadSessions, Some(KEY_CONTEXT)),
+        crate::keys::binding(cx, "cmd-shift-f", SearchSessions, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
-        KeyBinding::new(
-            &crate::keys::binding("alt-cmd-c"),
+        crate::keys::binding(
+            cx,
+            "alt-cmd-c",
             ToggleSearchCase,
             Some(search::SEARCH_CONTEXT),
         ),
-        KeyBinding::new(
-            &crate::keys::binding("alt-cmd-w"),
+        crate::keys::binding(
+            cx,
+            "alt-cmd-w",
             ToggleSearchWord,
             Some(search::SEARCH_CONTEXT),
         ),
-        KeyBinding::new(
-            &crate::keys::binding("alt-cmd-x"),
+        crate::keys::binding(
+            cx,
+            "alt-cmd-x",
             ToggleSearchRegex,
             Some(search::SEARCH_CONTEXT),
         ),
@@ -178,13 +137,17 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, Some(KEY_CONTEXT))]);
-    cx.bind_keys((1..=9).map(|index| {
-        KeyBinding::new(
-            &crate::keys::binding(&format!("cmd-{index}")),
-            SelectSession { index },
-            Some(KEY_CONTEXT),
-        )
-    }));
+    let sessions = (1..=9)
+        .map(|index| {
+            crate::keys::binding(
+                cx,
+                &format!("cmd-{index}"),
+                SelectSession { index },
+                Some(KEY_CONTEXT),
+            )
+        })
+        .collect::<Vec<_>>();
+    cx.bind_keys(sessions);
 }
 
 enum InstallationState {
@@ -740,9 +703,7 @@ impl HubView {
         );
         cx.spawn(async move |_, cx| {
             if answer.await.ok() == Some(0) {
-                updater
-                    .update(cx, |updater, cx| updater.restart_to_update(cx))
-                    .ok();
+                updater.update(cx, |updater, cx| updater.restart_to_update(cx));
             }
         })
         .detach();
@@ -1842,7 +1803,7 @@ impl HubView {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(800))
                 .await;
-            updater.update(cx, |updater, cx| updater.restart(cx)).ok();
+            updater.update(cx, |updater, cx| updater.restart(cx));
         })
         .detach();
     }
@@ -2053,14 +2014,14 @@ impl HubView {
         cx.notify();
     }
 
-    fn focus_file(&self, window: &mut Window, cx: &App) {
+    fn focus_file(&self, window: &mut Window, cx: &mut App) {
         match self
             .active_file
             .as_ref()
             .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
         {
-            Some(tab) => window.focus(&tab.view.read(cx).focus_handle(cx)),
-            None => window.focus(&self.focus_handle),
+            Some(tab) => window.focus(&tab.view.read(cx).focus_handle(cx), cx),
+            None => window.focus(&self.focus_handle, cx),
         }
     }
 
@@ -2900,7 +2861,7 @@ impl HubView {
         deferred(
             anchored()
                 .position(position)
-                .anchor(gpui::Corner::TopRight)
+                .anchor(gpui::Anchor::TopRight)
                 .child(
                     v_flex()
                         .id("app-menu")
@@ -3606,7 +3567,7 @@ impl HubView {
             input.set_text(row.title.clone(), cx);
             input
         });
-        window.focus(&input.read(cx).focus_handle(cx));
+        window.focus(&input.read(cx).focus_handle(cx), cx);
         input.update(cx, |input, cx| input.select_all_text(cx));
         self.renaming = Some(Renaming { row, input });
         cx.notify();
@@ -4187,7 +4148,7 @@ impl HubView {
             self.ensure_setup_fields(cx);
         }
         self.ensure_providers(cx);
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -4771,13 +4732,13 @@ impl HubView {
             .flex()
             .justify_center()
             // Scrolling over the empty sides moves the column too.
-            .on_scroll_wheel(move |event, window, _| {
+            .on_scroll(move |event, window, _| {
                 if scroll.bounds().contains(&event.position) {
                     return;
                 }
                 let delta = event.delta.pixel_delta(window.line_height()).y;
                 let mut offset = scroll.offset();
-                offset.y = (offset.y + delta).clamp(-scroll.max_offset().height, px(0.));
+                offset.y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
                 scroll.set_offset(offset);
                 window.refresh();
             })
@@ -5233,7 +5194,7 @@ impl HubView {
                     div().absolute().top_0().left_0().child(
                         deferred(
                             anchored()
-                                .anchor(gpui::Corner::BottomLeft)
+                                .anchor(gpui::Anchor::BottomLeft)
                                 .snap_to_window_with_margin(px(8.))
                                 .child(div().pb(px(6.)).child(content)),
                         )
@@ -5789,9 +5750,9 @@ impl Render for HubView {
             match self.shown_tab() {
                 ShownTab::File(_) => self.focus_file(window, cx),
                 _ => match &self.active_chat {
-                    Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
+                    Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx), cx),
                     // Keep hub shortcuts (⌘N, ⌘1…) working without a chat.
-                    None => window.focus(&self.focus_handle),
+                    None => window.focus(&self.focus_handle, cx),
                 },
             }
         }
@@ -5944,7 +5905,7 @@ impl Render for HubView {
                         modifiers.platform
                     };
                     let held =
-                        modifiers.secondary() && !modifiers.shift && !modifiers.alt && !other;
+                        modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt && !other;
                     if held != this.command_held {
                         this.command_held = held;
                         cx.notify();

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
-    ListAlignment, ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
+    AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, ListAlignment,
+    ListState, SharedString, Subscription, Task, Window, actions, div, list, px,
 };
 
 use crate::markdown;
@@ -37,8 +37,9 @@ const MAX_ROW_BYTES: usize = 2_000;
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new(
-        &crate::keys::binding("cmd-c"),
+    cx.bind_keys([crate::keys::binding(
+        cx,
+        "cmd-c",
         CopySelection,
         Some(KEY_CONTEXT),
     )]);

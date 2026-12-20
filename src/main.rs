@@ -47,8 +47,8 @@ use std::path::PathBuf;
 use futures::StreamExt;
 
 use gpui::{
-    App, Application, Bounds, Focusable, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    App, Bounds, Focusable, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
 };
 
 use crate::hub::HubView;
@@ -120,7 +120,7 @@ fn main() {
     if let Some(link) = &initial_link {
         url_sender.unbounded_send(vec![link.clone()]).ok();
     }
-    let app = Application::new().with_assets(Assets);
+    let app = gpui_platform::application().with_assets(Assets);
     app.on_open_urls(move |urls| {
         url_sender.unbounded_send(urls).ok();
     });
@@ -131,7 +131,7 @@ fn main() {
         file_tree::bind_keys(cx);
         file_view::bind_keys(cx);
         hub::bind_keys(cx);
-        cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);
+        cx.bind_keys([crate::keys::binding(cx, "cmd-q", Quit, None)]);
         // Windows users close a window with Alt+F4; the custom title bar does
         // not leave that to the system.
         #[cfg(target_os = "windows")]
@@ -157,7 +157,7 @@ fn main() {
         // The menus are in the language of the interface.
         cx.observe_global::<i18n::UserLanguages>(|cx| cx.set_menus(app_menus()))
             .detach();
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -167,7 +167,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1180.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // Draw our own title bar; macOS keeps the traffic lights.
+            // Only the title bar is transparent. Windows needs an opaque window for ClearType.
             titlebar: Some(TitlebarOptions {
                 title: Some("Pi GPUI".into()),
                 appears_transparent: true,
@@ -181,35 +181,36 @@ fn main() {
             ..Default::default()
         };
 
-        let window = match cx.open_window(options, |window, cx| {
-            cx.new(|cx| HubView::new(initial_workspace.clone(), window, cx))
-        }) {
-            Ok(window) => window,
-            Err(error) => {
-                eprintln!("pi-gpui: failed to open a window: {error:#}");
-                cx.quit();
-                return;
-            }
-        };
-
-        // A window driven by automation stays behind the user's work.
-        #[cfg(all(debug_assertions, target_os = "macos"))]
-        let activate = automation::folder().is_none();
-        #[cfg(not(all(debug_assertions, target_os = "macos")))]
-        let activate = true;
-        let focused = window.update(cx, |view, window, cx| {
-            window.focus(&view.focus_handle(cx));
-            if activate {
-                cx.activate(true);
-            }
+        let opening = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| HubView::new(initial_workspace, window, cx))
         });
-        if let Err(error) = focused {
-            eprintln!("pi-gpui: failed to focus the window: {error:#}");
-        }
-        #[cfg(all(debug_assertions, target_os = "macos"))]
-        automation::start(window.into(), cx);
-
         cx.spawn(async move |cx| {
+            let window = match opening.await {
+                Ok(window) => window,
+                Err(error) => {
+                    eprintln!("pi-gpui: failed to open a window: {error:#}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+
+            // A window driven by automation stays behind the user's work.
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            let activate = automation::folder().is_none();
+            #[cfg(not(all(debug_assertions, target_os = "macos")))]
+            let activate = true;
+            let focused = window.update(cx, |view, window, cx| {
+                window.focus(&view.focus_handle(cx), cx);
+                if activate {
+                    cx.activate(true);
+                }
+            });
+            if let Err(error) = focused {
+                eprintln!("pi-gpui: failed to focus the window: {error:#}");
+            }
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            cx.update(|cx| automation::start(window.into(), cx));
+
             while let Some(urls) = url_receiver.next().await {
                 let opened = window.update(cx, |view, window, cx| {
                     // "activate" (single_instance.rs) only brings the window forward.
@@ -221,7 +222,7 @@ fn main() {
                 if opened.is_err() {
                     break;
                 }
-                cx.update(|cx| cx.activate(true)).ok();
+                cx.update(|cx| cx.activate(true));
             }
         })
         .detach();
@@ -250,6 +251,7 @@ fn app_menus() -> Vec<Menu> {
     vec![
         Menu {
             name: "Pi GPUI".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(t!("menu-about"), About),
                 MenuItem::action(t!("menu-check-for-updates"), CheckForUpdates),
@@ -267,6 +269,7 @@ fn app_menus() -> Vec<Menu> {
         },
         Menu {
             name: t!("menu-file").into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(t!("menu-new-session"), hub::NewChat),
                 MenuItem::action(t!("menu-close-session"), hub::CloseChat),
@@ -279,6 +282,7 @@ fn app_menus() -> Vec<Menu> {
         },
         Menu {
             name: t!("menu-edit").into(),
+            disabled: false,
             items: vec![
                 MenuItem::os_action(t!("menu-undo"), Undo, OsAction::Undo),
                 MenuItem::os_action(t!("menu-redo"), Redo, OsAction::Redo),
@@ -295,6 +299,7 @@ fn app_menus() -> Vec<Menu> {
         },
         Menu {
             name: t!("menu-view").into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(t!("menu-left-panel"), hub::ToggleLeftDock),
                 MenuItem::action(t!("menu-right-panel"), hub::ToggleRightDock),
@@ -314,6 +319,7 @@ fn app_menus() -> Vec<Menu> {
         },
         Menu {
             name: t!("menu-window").into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(t!("menu-minimize"), hub::Minimize),
                 MenuItem::action(t!("menu-zoom"), hub::Zoom),

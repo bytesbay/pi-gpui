@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, IntoElement, LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollHandle, Style, UniformListScrollHandle, Window, point, px, size,
+    HitboxBehavior, LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, ScrollHandle, Style, UniformListScrollHandle, Window, point, px, size,
 };
 
 use crate::settings::{ScrollbarShow, Settings};
@@ -48,7 +48,7 @@ pub trait ScrollSource: 'static {
 
 impl ScrollSource for ListState {
     fn overflow(&self) -> Pixels {
-        self.max_offset_for_scrollbar().height
+        self.max_offset_for_scrollbar().y
     }
 
     fn scroll_top(&self) -> Pixels {
@@ -72,7 +72,7 @@ impl ScrollSource for ListState {
 
 impl ScrollSource for ScrollHandle {
     fn overflow(&self) -> Pixels {
-        self.max_offset().height
+        self.max_offset().y
     }
 
     fn scroll_top(&self) -> Pixels {
@@ -173,14 +173,6 @@ fn system_overlays() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
-    }
-}
-
-impl IntoElement for Scrollbar {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
