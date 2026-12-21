@@ -580,6 +580,25 @@ file-image-failed = Nie udało się wyświetlić obrazu: { $error }
 file-image-too-large = Ten obraz jest za duży, by go tu wyświetlić.
 file-preview = Podgląd
 file-source = Źródło
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } wiersz
+    [few] { $shown } wiersze
+   *[many] { $shown } wierszy
+}
+file-status-chars = { $count ->
+    [one] { $shown } znak
+    [few] { $shown } znaki
+   *[many] { $shown } znaków
+}
+file-status-eol-mixed = mieszane końce wierszy
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
