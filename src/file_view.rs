@@ -39,6 +39,8 @@ const MAX_ROW_BYTES: usize = 2_000;
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// Left and right padding of a text row.
 const ROW_PADDING: f32 = 14.;
+/// Space between the line numbers and the text.
+const GUTTER_GAP: f32 = 10.;
 /// Extra room beside the widest row when lines scroll sideways.
 const UNWRAPPED_WIDTH_SLACK: f32 = 24.;
 
@@ -84,8 +86,10 @@ struct TextRows {
     /// line split for being longer than `MAX_ROW_BYTES`.
     line_numbers: Vec<Option<u32>>,
     line_count: usize,
-    /// Widest row in monospace cells, for the unwrapped width.
-    max_columns: usize,
+    /// The row with the most monospace cells and its cell count, for the
+    /// width of the text when lines do not wrap.
+    widest_row: usize,
+    widest_cells: usize,
 }
 
 impl TextRows {
@@ -94,11 +98,12 @@ impl TextRows {
     fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
         let (ranges, line_numbers) = row_ranges(text);
         let line_count = line_numbers.iter().flatten().count();
-        let max_columns = ranges
+        let (widest_row, widest_cells) = ranges
             .iter()
-            .map(|range| display_columns(&text[range.clone()]))
-            .max()
-            .unwrap_or(0);
+            .map(|range| display_cells(&text[range.clone()]))
+            .enumerate()
+            .max_by_key(|&(_, cells)| cells)
+            .unwrap_or((0, 0));
         let spans = match crate::highlight::highlight_uncached(text, language, colors) {
             Some(highlights) => row_spans(&ranges, &highlights)
                 .into_iter()
@@ -125,7 +130,8 @@ impl TextRows {
         Self {
             rows,
             spans,
-            max_columns,
+            widest_row,
+            widest_cells,
             line_numbers,
             line_count,
         }
@@ -212,9 +218,10 @@ pub struct FileView {
     shown: bool,
     preview: bool,
     wrap: bool,
+    /// Sideways scrolling of the text while lines do not wrap.
     h_scroll: ScrollHandle,
-    /// Measured width of one monospace character: (generation, font size, width).
-    character_width: Option<(u64, f32, Pixels)>,
+    /// Widths measured in the buffer font, kept until the text or the font changes.
+    text_widths: Option<(TextWidthsKey, TextWidths)>,
     markdown_nodes: Vec<markdown::Node>,
     /// The Markdown preview: one row per top-level block.
     markdown_list: ListState,
@@ -265,7 +272,7 @@ impl FileView {
             preview,
             wrap: true,
             h_scroll: ScrollHandle::new(),
-            character_width: None,
+            text_widths: None,
             markdown_nodes: Vec::new(),
             markdown_list: ListState::new(0, ListAlignment::Top, px(400.)),
             animation: AnimationTicker::default(),
@@ -516,39 +523,51 @@ impl FileView {
         cx.notify();
     }
 
-    /// Width of one monospace character in the buffer font, cached per font size.
-    fn character_width(&mut self, window: &Window, cx: &App) -> Pixels {
+    /// The width of the line numbers and of the widest row in the buffer font.
+    fn text_widths(&mut self, window: &Window, cx: &App) -> TextWidths {
         let settings = crate::settings::Settings::get(cx);
-        let size = settings.buffer_font_size;
-        if let Some((generation, cached_size, width)) = self.character_width
-            && generation == self.generation
-            && cached_size == size
-        {
-            return width;
-        }
-        let mut font = window.text_style().font();
-        font.family = settings.buffer_font_family.clone();
-        let run = TextRun {
-            len: 1,
-            font,
-            color: Hsla::default(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let key = TextWidthsKey {
+            generation: self.generation,
+            font_size: px(settings.buffer_font_size),
+            font_family: settings.buffer_font_family.clone(),
         };
-        let width = window
-            .text_system()
-            .shape_line(SharedString::new_static("m"), px(size), &[run], None)
-            .width;
-        self.character_width = Some((self.generation, size, width));
-        width
-    }
-
-    /// Width of the widest row, with its padding, when lines do not wrap.
-    fn unwrapped_width(&mut self, window: &Window, cx: &App) -> Pixels {
-        let columns = self.text_rows.max_columns.max(1);
-        (self.character_width(window, cx) * columns + px(2. * ROW_PADDING + UNWRAPPED_WIDTH_SLACK))
-            .max(px(0.))
+        if let Some((cached, widths)) = &self.text_widths
+            && *cached == key
+        {
+            return *widths;
+        }
+        // The font SelectableText uses for monospace text.
+        let mut font = window.text_style().font();
+        font.family = key.font_family.clone();
+        let shape = |text: SharedString| {
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window
+                .text_system()
+                .shape_line(text, key.font_size, &[run], None)
+                .width
+        };
+        let cell = shape(SharedString::new_static("m"));
+        let widest_row = self
+            .text_rows
+            .rows
+            .get(self.text_rows.widest_row)
+            .cloned()
+            .filter(|row| !row.is_empty())
+            .map_or(px(0.), shape);
+        let widths = TextWidths {
+            gutter: cell * gutter_digits(self.text_rows.line_count),
+            // The cell count catches rows that are wider than the one measured.
+            text: widest_row.max(cell * self.text_rows.widest_cells),
+        };
+        self.text_widths = Some((key, widths));
+        widths
     }
 
     fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
@@ -637,6 +656,7 @@ impl FileView {
                 )
         });
         let wrap_toggle = (matches!(self.state, State::Text)
+            && !self.text_rows.rows.is_empty()
             && !(is_markdown(&self.path) && self.preview))
             .then(|| {
                 Button::new("file-wrap-toggle", t!("file-wrap"))
@@ -677,10 +697,9 @@ impl FileView {
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wrap = self.wrap;
-        let unwrapped_width = if wrap {
-            px(0.)
-        } else {
-            self.unwrapped_width(window, cx)
+        let widths = match self.state {
+            State::Text => self.text_widths(window, cx),
+            _ => TextWidths::default(),
         };
         match &self.state {
             State::Loading => v_flex()
@@ -756,7 +775,10 @@ impl FileView {
                 let line_height = px(settings.buffer_line_height());
                 let font_family = settings.buffer_font_family.clone();
                 let gutter_color = cx.theme().colors.text_placeholder;
-                let gutter_width = self.text_rows.line_count.max(1).to_string().len();
+                let gutter_background = cx.theme().colors.editor_background;
+                let gutter_digits = gutter_digits(self.text_rows.line_count);
+                // Padding, numbers and the gap before the text.
+                let gutter_width = px(ROW_PADDING + GUTTER_GAP) + widths.gutter;
                 let lines = list(
                     self.list.clone(),
                     cx.processor(move |this, index: usize, _, _| {
@@ -775,30 +797,39 @@ impl FileView {
                         .text_size(font_size, line_height)
                         .monospace()
                         .spans(spans);
-                        let gutter = match this.text_rows.line_numbers.get(index).copied().flatten()
+                        let number = match this.text_rows.line_numbers.get(index).copied().flatten()
                         {
-                            Some(number) => format!("{number:>gutter_width$}"),
-                            None => " ".repeat(gutter_width),
+                            Some(number) => format!("{number:>gutter_digits$}"),
+                            None => String::new(),
                         };
-                        h_flex()
-                            .w_full()
-                            .items_start()
-                            .gap(px(10.))
-                            .px(px(ROW_PADDING))
+                        // The numbers stay in place while the text scrolls sideways
+                        // under them, as in an editor.
+                        let scrolled = if wrap {
+                            px(0.)
+                        } else {
+                            -this.h_scroll.offset().x
+                        };
+                        div()
+                            .relative()
+                            .pl(gutter_width)
+                            .pr(px(ROW_PADDING))
+                            .child(if wrap { text } else { text.no_wrap() })
                             .child(
                                 div()
-                                    .flex_none()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(scrolled)
+                                    .w(gutter_width)
+                                    .pl(px(ROW_PADDING))
+                                    .bg(gutter_background)
+                                    .block_mouse_except_scroll()
                                     .font_family(font_family.clone())
                                     .text_size(font_size)
                                     .line_height(line_height)
                                     .text_color(gutter_color)
-                                    .child(gutter),
+                                    .child(number),
                             )
-                            .child(div().flex_1().min_w(px(0.)).child(if wrap {
-                                text
-                            } else {
-                                text.no_wrap()
-                            }))
                             .into_any_element()
                     }),
                 )
@@ -813,6 +844,8 @@ impl FileView {
                         .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
                         .into_any_element()
                 } else {
+                    let unwrapped_width =
+                        gutter_width + widths.text + px(ROW_PADDING + UNWRAPPED_WIDTH_SLACK);
                     let mut scroller = div()
                         .id("file-view-scroll")
                         .size_full()
@@ -1250,16 +1283,62 @@ fn row_ranges(text: &str) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
     (rows, line_numbers)
 }
 
-/// A rough number of monospace cells: a tab is four, a non-ASCII character two.
-fn display_columns(text: &str) -> usize {
+/// What the text widths were measured for.
+#[derive(Clone, PartialEq)]
+struct TextWidthsKey {
+    generation: u64,
+    font_size: Pixels,
+    font_family: SharedString,
+}
+
+/// Widths of the text view in the buffer font.
+#[derive(Clone, Copy, Default)]
+struct TextWidths {
+    /// The line numbers, without the padding around them.
+    gutter: Pixels,
+    /// The widest row when lines do not wrap.
+    text: Pixels,
+}
+
+/// How many digits the line numbers of `line_count` lines take.
+fn gutter_digits(line_count: usize) -> usize {
+    line_count.max(1).to_string().len()
+}
+
+/// About how many monospace cells a row takes, to find the widest one: a tab
+/// is four, an East Asian wide character (CJK, Hangul, fullwidth forms,
+/// emoji) two, a control character none, any other character one.
+fn display_cells(text: &str) -> usize {
     text.chars()
         .map(|character| match character {
             '\t' => 4,
-            character if character.is_ascii_control() => 0,
-            character if character.is_ascii() => 1,
-            _ => 2,
+            character if character.is_control() => 0,
+            character if is_wide(character) => 2,
+            _ => 1,
         })
         .sum()
+}
+
+/// Characters that take two cells in a monospace font, by the main blocks of
+/// Unicode's East Asian Width "W" and "F".
+fn is_wide(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F64F
+            | 0x1F900..=0x1F9FF
+            | 0x20000..=0x3FFFD
+    )
 }
 
 /// The syntax color ranges of each row, relative to that row. `spans` are
@@ -1567,20 +1646,32 @@ mod tests {
     }
 
     #[test]
-    fn widest_row_sets_the_unwrapped_columns() {
+    fn widest_row_is_the_one_with_the_most_cells() {
         let colors = SyntaxColors::github_dark();
-        assert_eq!(display_columns("hello"), 5);
-        assert_eq!(display_columns("a\tb"), 6);
-        assert_eq!(display_columns("日本語"), 6);
+        assert_eq!(display_cells("hello"), 5);
+        assert_eq!(display_cells("a\tb"), 6);
+        assert_eq!(display_cells("日本語"), 6);
+        assert_eq!(display_cells("한글"), 4);
+        // Cyrillic and accented letters take one cell, like ASCII.
+        assert_eq!(display_cells("привет"), 6);
+        assert_eq!(display_cells("café"), 4);
         let rows = TextRows::new("ab\n\tindented\n", None, &colors);
-        assert_eq!(rows.max_columns, 12);
+        assert_eq!((rows.widest_row, rows.widest_cells), (1, 12));
+        // A long Russian comment is narrower than a longer line of code.
+        let rows = TextRows::new(
+            &format!("// {}\n{}\n", "ж".repeat(30), "x".repeat(40)),
+            None,
+            &colors,
+        );
+        assert_eq!((rows.widest_row, rows.widest_cells), (1, 40));
         let long = "x".repeat(MAX_ROW_BYTES + 10);
         let rows = TextRows::new(&long, None, &colors);
         assert_eq!(rows.rows.len(), 2);
-        assert_eq!(rows.max_columns, MAX_ROW_BYTES);
+        assert_eq!((rows.widest_row, rows.widest_cells), (0, MAX_ROW_BYTES));
         let cjk = "日".repeat(700);
         let rows = TextRows::new(&cjk, None, &colors);
-        assert_eq!(rows.max_columns, 666 * 2);
+        assert_eq!(rows.widest_cells, 666 * 2);
+        assert_eq!(TextRows::new("", None, &colors).widest_cells, 0);
     }
 
     #[test]
