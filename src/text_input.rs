@@ -11,11 +11,11 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ScrollHandle, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    App, AvailableSpace, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle,
+    SharedString, Style, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -35,6 +35,16 @@ const MASK_CHAR: char = '•';
 const UNDO_LIMIT: usize = 200;
 /// Consecutive typing within this window is undone as one step.
 const UNDO_COALESCE: Duration = Duration::from_millis(1000);
+/// Window after an IME composition ends during which a trailing Enter/Esc
+/// from the OS or IME must not submit a message or abort a run.
+const IME_COMMIT_GUARD: Duration = Duration::from_millis(80);
+/// Only Windows gets `IME_COMMIT_GUARD`: gpui 0.2.2 there maps a key the IME
+/// already used (`VK_PROCESSKEY`) back to the real key, so the Enter that
+/// picked a candidate can arrive after the commit. On macOS and Linux the IME
+/// gets every key while text is marked, and Korean-style IMEs commit the last
+/// syllable and pass Enter on in the same keystroke, so that Enter must still
+/// send.
+const GUARD_AFTER_IME_COMMIT: bool = cfg!(windows);
 
 actions!(
     text_input,
@@ -324,9 +334,15 @@ pub struct TextInput {
     /// Up and Down go to the parent even in a multi-line field (e.g. while a
     /// completion menu is open).
     vertical_passthrough: bool,
+    /// Up on the first row and Down on the last row go to the parent (prompt
+    /// history) instead of jumping to the start or end of the text.
+    edge_passthrough: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    /// When the last active IME composition committed or cleared, to swallow a
+    /// trailing Enter/Esc that some Windows IMEs emit right after committing.
+    ime_committed_at: Option<Instant>,
     last_layout: Option<TextLayout>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
@@ -343,6 +359,12 @@ pub struct TextInput {
     plugin_insertion: Option<Range<usize>>,
     /// Pasting files and images inserts them as chips (message composer only).
     attachments_enabled: bool,
+    /// Highlight `@` file mentions in the composer, like chips.
+    mentions_enabled: bool,
+    /// Accepted `@file` tokens (`@path` or `@"path with spaces"`): treated as
+    /// single units by cursor movement and deletion while keeping plain text
+    /// for undo and redo.
+    committed_mentions: Vec<String>,
     /// Every attachment ever added; a chip is its `[label]` token in the text,
     /// so undo and redo keep working on plain text.
     attachments: Vec<Attachment>,
@@ -363,9 +385,11 @@ impl TextInput {
             single_line: false,
             masked: false,
             vertical_passthrough: false,
+            edge_passthrough: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            ime_committed_at: None,
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
@@ -377,6 +401,8 @@ impl TextInput {
             scroll_to_cursor: false,
             plugin_insertion: None,
             attachments_enabled: false,
+            mentions_enabled: false,
+            committed_mentions: Vec::new(),
             attachments: Vec::new(),
             chip_bounds: Vec::new(),
             hovered_chip: None,
@@ -389,6 +415,94 @@ impl TextInput {
     pub fn with_attachments(mut self) -> Self {
         self.attachments_enabled = true;
         self
+    }
+
+    /// Highlights `@` file mentions in the field in the accent color, like chips.
+    pub fn with_mentions(mut self) -> Self {
+        self.mentions_enabled = true;
+        self
+    }
+
+    /// `@` mention ranges in the text that do not overlap any attachment chip.
+    fn mention_ranges(&self, chips: &[(Range<usize>, usize)]) -> Vec<Range<usize>> {
+        if !self.mentions_enabled || self.content.is_empty() || self.masked {
+            return Vec::new();
+        }
+        crate::chat::mention::find_mentions(&self.content)
+            .into_iter()
+            .filter(|mention| {
+                !chips
+                    .iter()
+                    .any(|(chip, _)| mention.start < chip.end && chip.start < mention.end)
+            })
+            .collect()
+    }
+
+    /// Accepted `@file` mention ranges in the text, sorted.
+    fn committed_mention_ranges(&self) -> Vec<Range<usize>> {
+        if !self.mentions_enabled
+            || self.committed_mentions.is_empty()
+            || self.content.is_empty()
+            || self.masked
+        {
+            return Vec::new();
+        }
+        let chips = self.chips();
+        self.mention_ranges(&chips)
+            .into_iter()
+            .filter(|range| {
+                self.committed_mentions
+                    .iter()
+                    .any(|token| token == &self.content[range.clone()])
+            })
+            .collect()
+    }
+
+    /// Ranges treated as single atomic units (attachment chips and accepted `@` mentions).
+    fn atomic_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> =
+            self.chips().into_iter().map(|(range, _)| range).collect();
+        ranges.extend(self.committed_mention_ranges());
+        ranges.sort_by_key(|range| range.start);
+        ranges
+    }
+
+    /// Whether an accepted `@file` mention ends right at `offset`.
+    pub fn has_committed_mention_ending_at(&self, offset: usize) -> bool {
+        self.committed_mention_ranges()
+            .into_iter()
+            .any(|range| range.end == offset)
+    }
+
+    /// Replaces `range` (or inserts at cursor) with an accepted `@file` mention
+    /// (adding a trailing space unless whitespace already follows) and marks
+    /// the token atomic for deletion and navigation.
+    pub fn replace_with_mention(
+        &mut self,
+        range: Option<Range<usize>>,
+        token: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.committed_mentions.iter().any(|known| known == token) {
+            self.committed_mentions.push(token.to_string());
+        }
+        let end = range
+            .as_ref()
+            .map_or(self.selected_range.end, |range| range.end);
+        let has_space_after = self
+            .content
+            .get(end..)
+            .and_then(|tail| tail.chars().next())
+            .is_some_and(char::is_whitespace);
+        let inserted = if has_space_after {
+            token.to_string()
+        } else {
+            format!("{token} ")
+        };
+        match range {
+            Some(range) => self.replace_range(range, &inserted, cx),
+            None => self.insert_text(&inserted, false, true, cx),
+        }
     }
 
     /// Chip ranges in the text, sorted, with their attachment index.
@@ -496,9 +610,9 @@ impl TextInput {
             .unwrap_or_default()
     }
 
-    /// Moves an offset that falls inside a chip to the chip's nearer edge.
-    fn snap_out_of_chip(&self, offset: usize, prefer_end: bool) -> usize {
-        for (range, _) in self.chips() {
+    /// Moves an offset that falls inside a chip or committed `@` mention to an edge.
+    fn snap_out_of_atomic(&self, offset: usize, prefer_end: bool) -> usize {
+        for range in self.atomic_ranges() {
             if range.start < offset && offset < range.end {
                 return if prefer_end { range.end } else { range.start };
             }
@@ -542,6 +656,10 @@ impl TextInput {
         self.vertical_passthrough = passthrough;
     }
 
+    pub fn set_edge_passthrough(&mut self, passthrough: bool) {
+        self.edge_passthrough = passthrough;
+    }
+
     pub fn text(&self) -> SharedString {
         self.content.clone()
     }
@@ -551,6 +669,17 @@ impl TextInput {
         self.selected_range
             .is_empty()
             .then_some(self.selected_range.start)
+    }
+
+    /// True while an IME composition is active or, on Windows, has just
+    /// committed within `IME_COMMIT_GUARD`, so Enter/Esc meant for the IME never
+    /// submits or aborts.
+    pub fn is_ime_composing_or_just_committed(&self) -> bool {
+        ime_guards_submit(
+            self.marked_range.is_some(),
+            self.ime_committed_at,
+            Instant::now(),
+        )
     }
 
     /// Replaces `range` of `text()` and puts the cursor after the new text.
@@ -567,9 +696,15 @@ impl TextInput {
         self.content = self.normalize(text.into().as_ref()).into();
         let end = self.content.len();
         self.select_range(end..end, false);
+        // A column kept from the old text means nothing in the new one.
+        self.goal_x = None;
         self.marked_range = None;
         self.plugin_insertion = None;
         cx.notify();
+    }
+
+    pub fn move_cursor_to_start(&mut self, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
     }
 
     /// Clears the field. Undoable, so a message sent by mistake can be recovered.
@@ -669,14 +804,14 @@ impl TextInput {
 
     fn select_range(&mut self, range: Range<usize>, reversed: bool) {
         let range = self.clamp_range(range);
-        // A chip is one unit: the cursor and selections never split it.
-        let range = if self.attachments.is_empty() {
+        // Chips and accepted `@` mentions are single units: cursor and selections never split them.
+        let range = if self.attachments.is_empty() && self.committed_mentions.is_empty() {
             range
         } else if range.is_empty() {
-            let offset = self.snap_out_of_chip(range.start, false);
+            let offset = self.snap_out_of_atomic(range.start, false);
             offset..offset
         } else {
-            self.snap_out_of_chip(range.start, false)..self.snap_out_of_chip(range.end, true)
+            self.snap_out_of_atomic(range.start, false)..self.snap_out_of_atomic(range.end, true)
         };
         self.selected_range = range;
         self.selection_reversed = reversed;
@@ -785,41 +920,21 @@ impl TextInput {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        if let Some((range, _)) = self
-            .chips()
-            .into_iter()
-            .find(|(range, _)| range.start < offset && offset <= range.end)
-        {
-            return range.start;
-        }
-        self.content[..offset]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(index, _)| index)
+        previous_boundary_with_atomics(&self.content, offset, &self.atomic_ranges())
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        if let Some((range, _)) = self
-            .chips()
-            .into_iter()
-            .find(|(range, _)| range.start <= offset && offset < range.end)
-        {
-            return range.end;
-        }
-        self.content[offset..]
-            .graphemes(true)
-            .next()
-            .map_or(self.content.len(), |grapheme| offset + grapheme.len())
+        next_boundary_with_atomics(&self.content, offset, &self.atomic_ranges())
     }
 
     fn previous_word_start(&self, offset: usize) -> usize {
         let target = previous_word_start(&self.content, offset);
-        self.snap_out_of_chip(target, false)
+        self.snap_out_of_atomic(target, false)
     }
 
     fn next_word_end(&self, offset: usize) -> usize {
         let target = next_word_end(&self.content, offset);
-        self.snap_out_of_chip(target, true)
+        self.snap_out_of_atomic(target, true)
     }
 
     fn word_range_at(&self, offset: usize) -> Range<usize> {
@@ -931,6 +1046,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(0, cx),
         }
     }
@@ -947,6 +1063,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(self.content.len(), cx),
         }
     }
@@ -1043,6 +1160,9 @@ impl TextInput {
     }
 
     fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_ime_composing_or_just_committed() {
+            return;
+        }
         if self.single_line {
             // A one-line field's parent may use Shift+Enter (find: previous match).
             cx.propagate();
@@ -1115,17 +1235,19 @@ impl TextInput {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() && !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
+            crate::platform::write_clipboard(
+                cx,
                 self.content[self.selected_range.clone()].to_string(),
-            ));
+            );
         }
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() && !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
+            crate::platform::write_clipboard(
+                cx,
                 self.content[self.selected_range.clone()].to_string(),
-            ));
+            );
             self.delete_range(self.selected_range.clone(), cx);
         }
     }
@@ -1192,16 +1314,7 @@ impl TextInput {
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-        for character in self.content.chars() {
-            if utf16_count >= offset {
-                break;
-            }
-            utf16_count += character.len_utf16();
-            utf8_offset += character.len_utf8();
-        }
-        utf8_offset
+        offset_from_utf16_in(&self.content, offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
@@ -1261,8 +1374,11 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_to_utf16(range))
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.marked_range = None;
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.take().is_some() {
+            self.ime_committed_at = Some(Instant::now());
+            cx.notify();
+        }
     }
 
     fn replace_text_in_range(
@@ -1274,6 +1390,7 @@ impl EntityInputHandler for TextInput {
     ) {
         // Typing by the user ends any streaming plugin insertion.
         self.plugin_insertion = None;
+        let had_marked = self.marked_range.is_some();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -1286,6 +1403,9 @@ impl EntityInputHandler for TextInput {
             EditKind::Typing
         });
         self.replace(range, &new_text);
+        if had_marked {
+            self.ime_committed_at = Some(Instant::now());
+        }
         self.goal_x = None;
         cx.notify();
     }
@@ -1300,6 +1420,7 @@ impl EntityInputHandler for TextInput {
     ) {
         // Typing by the user ends any streaming plugin insertion.
         self.plugin_insertion = None;
+        let had_marked = self.marked_range.is_some();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -1317,9 +1438,13 @@ impl EntityInputHandler for TextInput {
         .into();
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        if had_marked && self.marked_range.is_none() {
+            self.ime_committed_at = Some(Instant::now());
+        }
+        // `new_selected_range_utf16` is relative to `new_text`, not `self.content`.
         let selection = new_selected_range_utf16
             .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
+            .map(|range_utf16| range_from_utf16_in(new_text, range_utf16))
             .map(|new_range| new_range.start + range.start..new_range.end + range.start)
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
         self.select_range(selection, false);
@@ -1366,6 +1491,8 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
+    /// Highlight pills behind `@` file mentions.
+    mention_pills: Vec<PaintQuad>,
 }
 
 impl TextElement {
@@ -1397,11 +1524,18 @@ impl TextElement {
         } else {
             input.chips()
         };
-        if !chips.is_empty() && input.marked_range.is_none() {
+        let mentions = input.mention_ranges(&chips);
+        if (!chips.is_empty() || !mentions.is_empty()) && input.marked_range.is_none() {
             let accent = cx.theme().colors.text_accent;
+            let mut styled: Vec<Range<usize>> = chips
+                .into_iter()
+                .map(|(range, _)| range)
+                .chain(mentions)
+                .collect();
+            styled.sort_by_key(|range| range.start);
             let mut runs = Vec::new();
             let mut position = 0;
-            for (range, _) in &chips {
+            for range in styled {
                 if range.start > position {
                     runs.push(TextRun {
                         len: range.start - position,
@@ -1528,6 +1662,7 @@ impl Element for TextElement {
                 cursor: None,
                 selections: Vec::new(),
                 chips: Vec::new(),
+                mention_pills: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
@@ -1598,10 +1733,11 @@ impl Element for TextElement {
             }
         }
 
-        // A rounded tag behind each chip, one per visual row it spans.
+        // A rounded tag behind each chip and `@` mention, one per visual row it spans.
         let mut chips = Vec::new();
+        let mut mention_pills = Vec::new();
         if !input.content.is_empty() {
-            for (range, index) in input.chips() {
+            let push_pills = |range: Range<usize>, color: gpui::Hsla, out: &mut Vec<PaintQuad>| {
                 let start = layout.position_for_offset(range.start);
                 let end = layout.position_for_offset(range.end);
                 let mut row_top = start.y;
@@ -1613,23 +1749,31 @@ impl Element for TextElement {
                         bounds.size.width
                     };
                     if right > left {
-                        let chip = Bounds::from_corners(
+                        let pill = Bounds::from_corners(
                             bounds.origin + point(left - px(2.), row_top + px(1.)),
                             bounds.origin + point(right + px(2.), row_top + line_height - px(1.)),
                         );
-                        chips.push((
-                            gpui::quad(
-                                chip,
-                                px(4.),
-                                colors.text_accent.opacity(0.12),
-                                px(1.),
-                                colors.text_accent.opacity(0.3),
-                                gpui::BorderStyle::Solid,
-                            ),
-                            index,
+                        out.push(gpui::quad(
+                            pill,
+                            px(4.),
+                            color.opacity(0.12),
+                            px(1.),
+                            color.opacity(0.3),
+                            gpui::BorderStyle::Solid,
                         ));
                     }
                     row_top += line_height;
+                }
+            };
+            let input_chips = input.chips();
+            for (range, index) in &input_chips {
+                let mut quads = Vec::new();
+                push_pills(range.clone(), colors.text_accent, &mut quads);
+                chips.extend(quads.into_iter().map(|quad| (quad, *index)));
+            }
+            if input.marked_range.is_none() {
+                for range in input.mention_ranges(&input_chips) {
+                    push_pills(range, colors.text_accent, &mut mention_pills);
                 }
             }
         }
@@ -1639,6 +1783,7 @@ impl Element for TextElement {
             cursor,
             selections,
             chips,
+            mention_pills,
         }
     }
 
@@ -1665,6 +1810,9 @@ impl Element for TextElement {
             .collect();
         for (chip, _) in prepaint.chips.drain(..) {
             window.paint_quad(chip);
+        }
+        for pill in prepaint.mention_pills.drain(..) {
+            window.paint_quad(pill);
         }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
@@ -1816,6 +1964,13 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_to_document_start))
             .on_action(cx.listener(Self::select_to_document_end))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
+                // Swallow Enter that belongs to the IME so no parent (chat,
+                // rename, search, forms) submits early.
+                if !this.is_ime_composing_or_just_committed() {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
@@ -1848,6 +2003,55 @@ impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
+}
+
+fn previous_boundary_with_atomics(text: &str, offset: usize, atomics: &[Range<usize>]) -> usize {
+    if let Some(range) = atomics
+        .iter()
+        .find(|range| range.start < offset && offset <= range.end)
+    {
+        return range.start;
+    }
+    text[..offset]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(index, _)| index)
+}
+
+fn next_boundary_with_atomics(text: &str, offset: usize, atomics: &[Range<usize>]) -> usize {
+    if let Some(range) = atomics
+        .iter()
+        .find(|range| range.start <= offset && offset < range.end)
+    {
+        return range.end;
+    }
+    text[offset..]
+        .graphemes(true)
+        .next()
+        .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
+fn offset_from_utf16_in(text: &str, offset: usize) -> usize {
+    let mut utf8_offset = 0;
+    let mut utf16_count = 0;
+    for character in text.chars() {
+        if utf16_count >= offset {
+            break;
+        }
+        utf16_count += character.len_utf16();
+        utf8_offset += character.len_utf8();
+    }
+    utf8_offset
+}
+
+fn range_from_utf16_in(text: &str, range_utf16: &Range<usize>) -> Range<usize> {
+    offset_from_utf16_in(text, range_utf16.start)..offset_from_utf16_in(text, range_utf16.end)
+}
+
+fn ime_guards_submit(has_marked: bool, committed_at: Option<Instant>, now: Instant) -> bool {
+    has_marked
+        || (GUARD_AFTER_IME_COMMIT
+            && committed_at.is_some_and(|at| now.saturating_duration_since(at) < IME_COMMIT_GUARD))
 }
 
 fn previous_word_start(text: &str, offset: usize) -> usize {
@@ -1939,5 +2143,63 @@ mod tests {
             &TEXT[paragraph_range_at(TEXT, 2)],
             "fix the größe bug,  now"
         );
+    }
+
+    #[test]
+    fn atomic_mentions_delete_and_step_as_one_unit() {
+        let text = "Fix @src/chat.rs and @\"docs/my notes.md\" now";
+        let atomics = crate::chat::mention::find_mentions(text);
+        assert_eq!(atomics.len(), 2);
+        let first = &atomics[0];
+        let second = &atomics[1];
+
+        // Backspace at the end of a committed mention jumps to its start.
+        assert_eq!(
+            previous_boundary_with_atomics(text, first.end, &atomics),
+            first.start
+        );
+        assert_eq!(
+            previous_boundary_with_atomics(text, second.end, &atomics),
+            second.start
+        );
+        // Backspace after the trailing space only removes the space first.
+        assert_eq!(
+            previous_boundary_with_atomics(text, first.end + 1, &atomics),
+            first.end
+        );
+        // Delete at the start of a committed mention jumps to its end.
+        assert_eq!(
+            next_boundary_with_atomics(text, first.start, &atomics),
+            first.end
+        );
+        assert_eq!(
+            next_boundary_with_atomics(text, second.start, &atomics),
+            second.end
+        );
+    }
+
+    #[test]
+    fn ime_preedit_selection_uses_new_text_utf16_offsets_and_guards_submit() {
+        // UTF-16 offset 2 inside ASCII preedit "nihao" is byte 2, even when
+        // Chinese text precedes the preedit in the field.
+        assert_eq!(range_from_utf16_in("nihao", &(2..2)), 2..2);
+        // Surrogate-pair emoji takes 2 UTF-16 units and 4 UTF-8 bytes.
+        assert_eq!(range_from_utf16_in("🙂a", &(2..3)), 4..5);
+
+        let now = Instant::now();
+        assert!(ime_guards_submit(true, None, now));
+        assert!(ime_guards_submit(true, Some(now), now + IME_COMMIT_GUARD));
+        // Right after a commit only Windows holds Enter back: a Korean IME's
+        // Enter that commits the last syllable must still send elsewhere.
+        assert_eq!(
+            ime_guards_submit(false, Some(now), now),
+            GUARD_AFTER_IME_COMMIT
+        );
+        assert_eq!(
+            ime_guards_submit(false, Some(now), now + Duration::from_millis(30)),
+            GUARD_AFTER_IME_COMMIT
+        );
+        assert!(!ime_guards_submit(false, Some(now), now + IME_COMMIT_GUARD));
+        assert!(!ime_guards_submit(false, None, now));
     }
 }

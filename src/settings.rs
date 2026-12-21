@@ -51,7 +51,7 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
 
   // Language of the interface: "system" follows the languages of your system,
   // or a code: "en", "zh-CN", "uk", "be", "pl", "ru", "de", "es", "fr",
-  // "pt-BR", or that of a file in the languages folder.
+  // "pt-BR", "ja", or that of a file in the languages folder.
   "language": "system",
 
   // pi setups: a pi of its own for some projects, for example one agent
@@ -79,6 +79,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // When scrollbars show: "system" (on macOS as set in System Settings, on
   // Windows and Linux always), "always" or "never".
   "scrollbar": "system",
+
+  // Where files opened from the Files panel open: "tabs" in the main tab bar
+  // or "pane" in a pane of their own next to the main area.
+  "file_tabs": "tabs",
 
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
@@ -113,6 +117,7 @@ pub struct Settings {
     /// `agent_font_size` and `buffer_font_size`. Applied by [`Self::ui_px`].
     pub ui_font_scale: f32,
     pub scrollbar: ScrollbarShow,
+    pub file_tabs: FileTabsPlacement,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -134,6 +139,7 @@ impl Default for Settings {
             buffer_font_size: 12.,
             ui_font_scale: 1.,
             scrollbar: ScrollbarShow::System,
+            file_tabs: FileTabsPlacement::Tabs,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
@@ -196,6 +202,10 @@ impl Settings {
                 .as_str()
                 .and_then(ScrollbarShow::from_setting)
                 .unwrap_or(defaults.scrollbar),
+            file_tabs: value["file_tabs"]
+                .as_str()
+                .and_then(FileTabsPlacement::from_setting)
+                .unwrap_or(defaults.file_tabs),
             plugin_values: value
                 .as_object()
                 .into_iter()
@@ -535,6 +545,39 @@ impl ScrollbarShow {
             Self::System => t!("settings-scrollbar-system"),
             Self::Always => t!("settings-scrollbar-always"),
             Self::Never => t!("settings-scrollbar-never"),
+        }
+    }
+}
+
+/// Where files opened from the Files panel go (`"file_tabs"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileTabsPlacement {
+    /// In the main tab bar, next to the sessions.
+    Tabs,
+    /// In a pane of their own, to the right of the main area.
+    Pane,
+}
+
+impl FileTabsPlacement {
+    pub const OPTIONS: [Self; 2] = [Self::Tabs, Self::Pane];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Tabs => "tabs",
+            Self::Pane => "pane",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Tabs => t!("settings-file-tabs-tabs"),
+            Self::Pane => t!("settings-file-tabs-pane"),
         }
     }
 }
@@ -1037,6 +1080,36 @@ mod tests {
             MIN_UI_SCALE
         );
         assert_eq!(parse("{}").unwrap().ui_font_scale, 1.);
+    }
+
+    #[test]
+    fn file_tabs_setting_is_tabs_or_pane() {
+        let placement = |text: &str| parse(text).unwrap().file_tabs;
+        assert_eq!(placement("{}"), FileTabsPlacement::Tabs);
+        assert_eq!(
+            placement(r#"{ "file_tabs": "tabs" }"#),
+            FileTabsPlacement::Tabs
+        );
+        assert_eq!(
+            placement(r#"{ "file_tabs": "pane" }"#),
+            FileTabsPlacement::Pane
+        );
+        assert_eq!(
+            placement(r#"{ "file_tabs": " Pane " }"#),
+            FileTabsPlacement::Pane
+        );
+        assert_eq!(
+            placement(r#"{ "file_tabs": "split" }"#),
+            FileTabsPlacement::Tabs
+        );
+        assert_eq!(placement(r#"{ "file_tabs": 3 }"#), FileTabsPlacement::Tabs);
+
+        let updated = set_top_level_value(
+            DEFAULT_FILE,
+            "file_tabs",
+            &json!(FileTabsPlacement::Pane.setting()),
+        );
+        assert_eq!(parse(&updated).unwrap().file_tabs, FileTabsPlacement::Pane);
     }
 
     #[test]

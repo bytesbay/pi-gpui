@@ -3,6 +3,7 @@
 mod dialog;
 mod find;
 mod log_viewer;
+pub(crate) mod mention;
 mod overlays;
 mod plugin_form;
 mod plugin_prompt;
@@ -12,9 +13,10 @@ mod slash;
 mod tree;
 mod usage;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -64,6 +66,8 @@ actions!(
         SlashDown,
         SlashComplete,
         SlashDismiss,
+        HistoryUp,
+        HistoryDown,
         DialogUp,
         DialogDown,
         DialogConfirm,
@@ -80,6 +84,7 @@ const KEY_CONTEXT: &str = "Chat";
 const MODEL_PICKER_CONTEXT: &str = "ModelPicker";
 const TREE_CONTEXT: &str = "SessionTree";
 const SLASH_CONTEXT: &str = "SlashMenu";
+const HISTORY_CONTEXT: &str = "ComposerHistory";
 /// What the message field says while it is empty.
 fn composer_placeholder() -> String {
     t!("chat-message-placeholder")
@@ -155,6 +160,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", SlashDown, Some(SLASH_CONTEXT)),
         KeyBinding::new("tab", SlashComplete, Some(SLASH_CONTEXT)),
         KeyBinding::new("escape", SlashDismiss, Some(SLASH_CONTEXT)),
+        KeyBinding::new("up", HistoryUp, Some(HISTORY_CONTEXT)),
+        KeyBinding::new("down", HistoryDown, Some(HISTORY_CONTEXT)),
         KeyBinding::new("up", DialogUp, Some(dialog::DIALOG_CONTEXT)),
         KeyBinding::new("down", DialogDown, Some(dialog::DIALOG_CONTEXT)),
         KeyBinding::new("enter", DialogConfirm, Some(dialog::DIALOG_CONTEXT)),
@@ -551,6 +558,18 @@ pub struct ChatView {
     /// Composer text at which the user closed the menu with Esc.
     slash_dismissed: Option<SharedString>,
     slash_scroll: ScrollHandle,
+    /// Project file index for `@` mentions, loaded lazily in the background.
+    mention_state: mention::IndexState,
+    mention_highlight: usize,
+    /// Composer text at which the user closed the `@` menu with Esc.
+    mention_dismissed: Option<SharedString>,
+    mention_scroll: ScrollHandle,
+    _mention_task: Task<()>,
+    /// Position while stepping through previous user messages with Up/Down.
+    history_index: Option<usize>,
+    /// Exact composer text placed by history navigation; any edit leaves
+    /// history mode, so Up and Down never overwrite text the user typed.
+    history_recalled: Option<SharedString>,
     compacting: bool,
     tree: Option<TreeView>,
     /// The full output of one tool call (the row's log button).
@@ -630,14 +649,25 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(composer_placeholder(), cx).with_attachments());
+        let composer = cx.new(|cx| {
+            TextInput::new(composer_placeholder(), cx)
+                .with_attachments()
+                .with_mentions()
+        });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
-            let menu_open = !this.slash_matches(cx).is_empty();
-            composer.update(cx, |composer, _| {
-                composer.set_vertical_passthrough(menu_open)
-            });
+            this.mention_highlight = 0;
+            if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
+                this.ensure_mention_index(cx);
+            }
+            if this.history_index.is_some()
+                && this.history_recalled.as_ref() != Some(&composer.read(cx).text())
+            {
+                this.history_index = None;
+                this.history_recalled = None;
+            }
+            this.sync_composer_vertical_passthrough(cx);
             cx.notify();
         });
         // Plugin buttons in the composer reflect plugin state (e.g. recording),
@@ -716,6 +746,13 @@ impl ChatView {
             slash_highlight: 0,
             slash_dismissed: None,
             slash_scroll: ScrollHandle::new(),
+            mention_state: mention::IndexState::Unloaded,
+            mention_highlight: 0,
+            mention_dismissed: None,
+            mention_scroll: ScrollHandle::new(),
+            _mention_task: Task::ready(()),
+            history_index: None,
+            history_recalled: None,
             compacting: false,
             tree: None,
             log_viewer: None,
@@ -1080,6 +1117,8 @@ impl ChatView {
         self.tree = None;
         self.log_viewer = None;
         self.model_picker = None;
+        self.history_index = None;
+        self.history_recalled = None;
         self.rows.clear();
         self.tool_rows.clear();
         self.active_assistant = None;
@@ -1167,6 +1206,10 @@ impl ChatView {
             self.accept_slash(index, true, window, cx);
             return;
         }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
+            return;
+        }
         // Chips for pasted files and images become their paths here.
         let text = self.composer.read(cx).submit_text();
         let message = text.trim();
@@ -1207,6 +1250,8 @@ impl ChatView {
                         .collect(),
                 });
                 self.pending_prompt = true;
+                self.history_index = None;
+                self.history_recalled = None;
                 self.composer.update(cx, |composer, cx| composer.clear(cx));
                 // Sending is an explicit "show me the latest": re-enter follow mode.
                 self.list_state.reset(self.rows.len());
@@ -1221,6 +1266,9 @@ impl ChatView {
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.read(cx).is_ime_composing_or_just_committed() {
+            return;
+        }
         if self
             .selection
             .update(cx, TextSelection::dismiss_markdown_menu)
@@ -1417,7 +1465,7 @@ impl ChatView {
                             links.push(link);
                         }
                     }
-                    let text = content_text(result);
+                    let text = tool_result_text(name, result);
                     // Live output shows its newest lines; a finished bash
                     // too, since the end (errors, exit code) matters most.
                     *output = if !finished || is_shell(name) {
@@ -1585,6 +1633,7 @@ impl ChatView {
                 self.rows = rows;
                 self.needs_list_reset = true;
                 self.history_loaded = true;
+                self.sync_composer_vertical_passthrough(cx);
                 self.request_stats();
             }
             "get_available_models" => {
@@ -1708,7 +1757,7 @@ impl ChatView {
             }
             "get_last_assistant_text" => match data["text"].as_str() {
                 Some(text) if !text.is_empty() => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+                    crate::platform::write_clipboard(cx, text.to_string());
                     self.push_notice(Tone::Info, t!("chat-copied-the-last-answer"));
                 }
                 _ => self.push_notice(Tone::Info, t!("chat-nothing-to-copy")),
@@ -1784,7 +1833,7 @@ impl ChatView {
     /// text, and the commands it matches: any command at the start of the
     /// message, skills anywhere after.
     fn slash_typed(&self, cx: &App) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
-        if self.tree.is_some() || self.model_picker.is_some() {
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
             return None;
         }
         let composer = self.composer.read(cx);
@@ -1803,6 +1852,9 @@ impl ChatView {
     fn move_slash_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count = self.slash_matches(cx).len();
         if count == 0 {
+            if self.move_mention_highlight(delta, cx) {
+                return;
+            }
             cx.propagate();
             return;
         }
@@ -1821,20 +1873,224 @@ impl ChatView {
     }
 
     fn slash_complete(&mut self, _: &SlashComplete, window: &mut Window, cx: &mut Context<Self>) {
-        match self.slash_matches(cx).get(self.slash_highlight) {
-            Some(&index) => self.accept_slash(index, false, window, cx),
-            None => cx.propagate(),
+        if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
+            self.accept_slash(index, false, window, cx);
+            return;
         }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
+            return;
+        }
+        cx.propagate();
     }
 
     fn slash_dismiss(&mut self, _: &SlashDismiss, _: &mut Window, cx: &mut Context<Self>) {
-        if self.slash_matches(cx).is_empty() {
+        if !self.slash_matches(cx).is_empty() {
+            self.slash_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
+            return;
+        }
+        if !self.mention_matches(cx).is_empty() || self.mention_loading_visible(cx) {
+            self.mention_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
+            return;
+        }
+        cx.propagate();
+    }
+
+    /// The `@query` being typed at the cursor, as its range and query string.
+    pub(super) fn mention_token(&self, cx: &App) -> Option<(std::ops::Range<usize>, String)> {
+        // A recalled message keeps Up and Down for history, like the slash menu.
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
+            return None;
+        }
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        if self.mention_dismissed.as_ref() == Some(&text) {
+            return None;
+        }
+        let cursor = composer.cursor()?;
+        if composer.has_committed_mention_ending_at(cursor) {
+            return None;
+        }
+        let (start, query) = mention::typed_token(&text, cursor)?;
+        Some((start..cursor, query.to_string()))
+    }
+
+    fn mention_matches(&self, cx: &App) -> Vec<usize> {
+        let mention::IndexState::Loaded {
+            entries, matches, ..
+        } = &self.mention_state
+        else {
+            return Vec::new();
+        };
+        let Some((_, query)) = self.mention_token(cx) else {
+            return Vec::new();
+        };
+        matches.matching(entries, &query)
+    }
+
+    fn mention_loading_visible(&self, cx: &App) -> bool {
+        matches!(self.mention_state, mention::IndexState::Loading)
+            && self.mention_token(cx).is_some()
+    }
+
+    fn ensure_mention_index(&mut self, cx: &mut Context<Self>) {
+        match &mut self.mention_state {
+            mention::IndexState::Loading => return,
+            mention::IndexState::Loaded {
+                loaded_at,
+                refreshing,
+                ..
+            } => {
+                if *refreshing || loaded_at.elapsed() < mention::INDEX_TTL {
+                    return;
+                }
+                *refreshing = true;
+            }
+            mention::IndexState::Unloaded => {
+                self.mention_state = mention::IndexState::Loading;
+            }
+        }
+        let workspace = self.workspace.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let load = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move { mention::list_workspace_files(&workspace, &cancel) }
+        });
+        self._mention_task = cx.spawn(async move |this, cx| {
+            let _cancel = mention::CancelOnDrop(cancel);
+            let entries = load.await;
+            this.update(cx, |this, cx| {
+                let was_loading = matches!(this.mention_state, mention::IndexState::Loading);
+                this.mention_state = mention::IndexState::Loaded {
+                    entries,
+                    loaded_at: Instant::now(),
+                    refreshing: false,
+                    matches: mention::MatchCache::default(),
+                };
+                if was_loading {
+                    this.mention_highlight = 0;
+                }
+                this.sync_composer_vertical_passthrough(cx);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn move_mention_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let count = self.mention_matches(cx).len();
+        if count == 0 {
+            return false;
+        }
+        self.mention_highlight =
+            (self.mention_highlight as isize + delta).rem_euclid(count as isize) as usize;
+        self.mention_scroll.scroll_to_item(self.mention_highlight);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn accept_mention(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mention::IndexState::Loaded { entries, .. } = &self.mention_state else {
+            return;
+        };
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let is_dir = entry.is_dir;
+        let token = mention::format_token(entry);
+        let text = mention::format_insertion(entry);
+        let typed = self.mention_token(cx).map(|(range, _)| range);
+        self.composer.update(cx, |composer, cx| {
+            if is_dir {
+                match typed {
+                    Some(range) => composer.replace_range(range, &text, cx),
+                    None => composer.insert_text(&text, false, true, cx),
+                }
+            } else {
+                composer.replace_with_mention(typed, &token, cx);
+            }
+        });
+        self.mention_highlight = 0;
+        self.mention_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn has_prompt_history(&self) -> bool {
+        self.rows.iter().any(|row| match row {
+            Row::User { text, .. } => !sessions::typed_text(text).trim().is_empty(),
+            _ => false,
+        })
+    }
+
+    fn history_passthrough(&self, cx: &App) -> bool {
+        if self.tree.is_some() || self.model_picker.is_some() || self.dialog.is_some() {
+            return false;
+        }
+        if self.history_index.is_some() {
+            return true;
+        }
+        self.composer.read(cx).text().is_empty() && self.has_prompt_history()
+    }
+
+    /// Up and Down go to the slash or `@` menu while it is open; prompt history only
+    /// gets them at the first and last row, so a recalled multi-line message
+    /// can still be walked line by line.
+    fn sync_composer_vertical_passthrough(&mut self, cx: &mut Context<Self>) {
+        let menu_open = !self.slash_matches(cx).is_empty() || !self.mention_matches(cx).is_empty();
+        let history = !menu_open && self.history_passthrough(cx);
+        self.composer.update(cx, |composer, _| {
+            composer.set_vertical_passthrough(menu_open);
+            composer.set_edge_passthrough(history);
+        });
+    }
+
+    fn history_up(&mut self, _: &HistoryUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_prompt_history(-1, cx);
+    }
+
+    fn history_down(&mut self, _: &HistoryDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_prompt_history(1, cx);
+    }
+
+    fn step_prompt_history(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.slash_matches(cx).is_empty()
+            || !self.mention_matches(cx).is_empty()
+            || self.tree.is_some()
+            || self.model_picker.is_some()
+            || self.dialog.is_some()
+        {
             cx.propagate();
             return;
         }
-        self.slash_dismissed = Some(self.composer.read(cx).text());
-        self.composer
-            .update(cx, |composer, _| composer.set_vertical_passthrough(false));
+        let entries = collect_prompt_history(&self.rows);
+        let next = step_history_index(self.history_index, entries.len(), delta);
+        if next == self.history_index {
+            return;
+        }
+        self.history_index = next;
+        match next {
+            Some(index) => {
+                let normalized: SharedString = entries[index].replace("\r\n", "\n").into();
+                self.history_recalled = Some(normalized.clone());
+                // Like pi's terminal: the cursor lands where the next press
+                // in the same direction leaves the message.
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_text(normalized, cx);
+                    if delta < 0 {
+                        composer.move_cursor_to_start(cx);
+                    }
+                });
+            }
+            None => {
+                self.history_recalled = None;
+                self.composer.update(cx, |composer, cx| composer.clear(cx));
+            }
+        }
+        self.sync_composer_vertical_passthrough(cx);
         cx.notify();
     }
 
@@ -2445,7 +2701,7 @@ impl ChatView {
 
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selection.read(cx).selected_text() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::platform::write_clipboard(cx, text);
         }
     }
 
@@ -2910,11 +3166,25 @@ impl ChatView {
                                 )
                             })
                             .when(!body.is_empty(), |this| {
-                                this.child(SelectableText::new(
-                                    key("user"),
-                                    attachments::display_text(body),
-                                    &self.selection,
-                                ))
+                                let display = attachments::display_text(body);
+                                let mention_color = cx.theme().colors.text_accent;
+                                let spans = mention::find_mentions(&display)
+                                    .into_iter()
+                                    .map(|range| {
+                                        (
+                                            range,
+                                            crate::selectable::SpanStyle {
+                                                color: Some(mention_color),
+                                                background: Some(mention_color.opacity(0.12)),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                this.child(
+                                    SelectableText::new(key("user"), display, &self.selection)
+                                        .spans(spans),
+                                )
                             })
                         }),
                 )
@@ -3085,6 +3355,12 @@ impl ChatView {
                             }),
                     )
                     .when(open, |this| {
+                        let spans = tool_output_spans(name, detail, output, &colors);
+                        let base_color = if spans.is_empty() {
+                            Color::Muted
+                        } else {
+                            Color::Default
+                        };
                         this.child(
                             div()
                                 .px(px(8.))
@@ -3097,8 +3373,9 @@ impl ChatView {
                                         SharedString::from(output.clone()),
                                         &self.selection,
                                     )
+                                    .spans(spans)
                                     .size(LabelSize::XSmall)
-                                    .color(Color::Muted)
+                                    .color(base_color)
                                     .monospace(),
                                 )
                                 .when(!images.is_empty(), |this| {
@@ -3303,7 +3580,7 @@ impl ChatView {
                         }
                         _ => return,
                     };
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    crate::platform::write_clipboard(cx, text);
                 }))
                 .child(
                     Icon::new(IconName::Copy)
@@ -3731,6 +4008,20 @@ impl ChatView {
         let slash_matches = self.slash_matches(cx);
         let slash_menu =
             (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx));
+        let mention_menu = if slash_menu.is_none() {
+            let mention_matches = self.mention_matches(cx);
+            let loading = self.mention_loading_visible(cx);
+            (!mention_matches.is_empty() || loading)
+                .then(|| self.render_mention_menu(&mention_matches, loading, cx))
+        } else {
+            None
+        };
+        let menu_open = slash_menu.is_some() || mention_menu.is_some();
+        let history_active = !menu_open && self.history_passthrough(cx);
+        // Opening a dialog, the tree or the model picker turns history off too.
+        self.composer.update(cx, |composer, _| {
+            composer.set_edge_passthrough(history_active)
+        });
         let has_text = !self.composer.read(cx).text().trim().is_empty();
 
         // Fixed height, so the list does not jump when activity appears.
@@ -3837,7 +4128,8 @@ impl ChatView {
                     .child(
                         v_flex()
                             .relative()
-                            .when(slash_menu.is_some(), |this| this.key_context(SLASH_CONTEXT))
+                            .when(menu_open, |this| this.key_context(SLASH_CONTEXT))
+                            .when(history_active, |this| this.key_context(HISTORY_CONTEXT))
                             // Files dropped from Finder become chips, like pasted ones.
                             .on_drop(cx.listener(
                                 |this, paths: &gpui::ExternalPaths, window, cx| {
@@ -3853,6 +4145,7 @@ impl ChatView {
                                 move |style, _, _, _| style.border_color(border)
                             })
                             .children(slash_menu)
+                            .children(mention_menu)
                             .w_full()
                             .rounded(px(8.))
                             .border_1()
@@ -3996,7 +4289,8 @@ impl Render for ChatView {
             || self.compacting
             || self.navigating.is_some()
             || self.forking.is_some()
-            || self.tree.as_ref().is_some_and(|view| view.lines.is_none());
+            || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
+            || self.mention_loading_visible(cx);
         self.animation.set_active(animating, cx);
         // The picker scrolled to its highlight during this render's layout.
         if let Some(picker) = &mut self.model_picker {
@@ -4048,6 +4342,8 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::slash_down))
             .on_action(cx.listener(Self::slash_complete))
             .on_action(cx.listener(Self::slash_dismiss))
+            .on_action(cx.listener(Self::history_up))
+            .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
@@ -4222,7 +4518,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                             links.push(link);
                         }
                     }
-                    let text = content_text(message);
+                    let text = tool_result_text(name, message);
                     *output = if is_shell(name) {
                         tail_lines(&text)
                     } else {
@@ -4525,6 +4821,103 @@ fn content_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Text shown for a tool call result: includes `details.diff` (or `details.patch`)
+/// for `edit` results when not already present in `content`.
+fn tool_result_text(name: &str, result: &Value) -> String {
+    let text = content_text(result);
+    if name == "edit"
+        && let Some(diff) = result["details"]["diff"]
+            .as_str()
+            .or_else(|| result["details"]["patch"].as_str())
+            .filter(|diff| !diff.trim().is_empty())
+        && !text.contains(diff)
+    {
+        if text.is_empty() {
+            return diff.to_string();
+        }
+        return format!("{text}\n{diff}");
+    }
+    text
+}
+
+/// Language token inferred from a file-oriented tool's detail string (e.g.
+/// `src/chat.rs` or `src/chat.rs:10-40`). The detail is the whole path, which
+/// may contain spaces.
+fn tool_output_language(detail: &str) -> Option<&str> {
+    let trimmed = detail.trim().trim_matches(['"', '\'']);
+    let without_lines = match trimmed.rsplit_once(':') {
+        Some((head, tail))
+            if !head.is_empty()
+                && tail
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '-') =>
+        {
+            head
+        }
+        _ => trimmed,
+    };
+    let path = Path::new(without_lines);
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        return Some(extension);
+    }
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("Makefile" | "GNUmakefile") => Some("makefile"),
+        Some("Dockerfile") => Some("dockerfile"),
+        _ => None,
+    }
+}
+
+/// Syntax or diff highlights for a tool call's output preview.
+fn tool_output_spans(
+    name: &str,
+    detail: &str,
+    output: &str,
+    colors: &crate::ui::ThemeColors,
+) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
+    if crate::highlight::looks_like_diff(output, name == "edit") {
+        return crate::highlight::highlight_diff(output, colors)
+            .iter()
+            .map(|(range, color, background)| {
+                (
+                    range.clone(),
+                    crate::selectable::SpanStyle {
+                        color: Some(*color),
+                        background: *background,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
+    // Only `read` shows file content; `write` answers with a status line.
+    if name != "read" {
+        return Vec::new();
+    }
+    // A longer preview ends with a "… N more lines" note, which is not code.
+    let code = if output.lines().count() > TOOL_OUTPUT_PREVIEW_LINES {
+        output.rsplit_once('\n').map_or(output, |(code, _)| code)
+    } else {
+        output
+    };
+    if let Some(language) = tool_output_language(detail)
+        && let Some(highlights) = crate::highlight::highlight(code, Some(language), &colors.syntax)
+    {
+        return highlights
+            .iter()
+            .map(|(range, color)| {
+                (
+                    range.clone(),
+                    crate::selectable::SpanStyle {
+                        color: Some(*color),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
 fn tool_detail(args: &Value) -> String {
     const PREFERRED_KEYS: [&str; 7] = [
         "command",
@@ -4609,6 +5002,49 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     match text.char_indices().nth(limit) {
         Some((index, _)) => format!("{}…", &text[..index]),
         None => text.to_string(),
+    }
+}
+
+/// Previous user prompts in chronological order, restoring `/skill:` commands
+/// from expanded skill blocks. Like pi's terminal, a repeated prompt appears
+/// once, at the place it was last sent.
+fn collect_prompt_history(rows: &[Row]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut history: Vec<String> = Vec::new();
+    for row in rows.iter().rev() {
+        let Row::User { text, .. } = row else {
+            continue;
+        };
+        let typed = sessions::typed_text(text);
+        let trimmed = typed.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            history.push(trimmed.to_string());
+        }
+    }
+    history.reverse();
+    history
+}
+
+/// Moves `current` backward (`delta < 0`, Up) or forward (`delta > 0`, Down)
+/// over `len` entries, returning `None` when stepping past the newest entry.
+fn step_history_index(current: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    if delta < 0 {
+        match current {
+            None => Some(len - 1),
+            // The history can shrink while browsing (moving in the session tree).
+            Some(index) => Some(index.min(len).saturating_sub(1)),
+        }
+    } else if delta > 0 {
+        match current {
+            None => None,
+            Some(index) if index + 1 < len => Some(index + 1),
+            Some(_) => None,
+        }
+    } else {
+        current
     }
 }
 
@@ -4793,5 +5229,82 @@ mod tests {
             tool_detail(&json!({ "path": "src/main.rs" })),
             "src/main.rs"
         );
+    }
+
+    #[test]
+    fn tool_outputs_detect_languages_and_edit_diffs() {
+        assert_eq!(tool_output_language("src/chat.rs"), Some("rs"));
+        assert_eq!(tool_output_language("src/chat.rs:10-40"), Some("rs"));
+        assert_eq!(tool_output_language("Cargo.toml"), Some("toml"));
+        assert_eq!(tool_output_language("Makefile"), Some("makefile"));
+        assert_eq!(tool_output_language("README"), None);
+        assert_eq!(tool_output_language("My Docs/notes.rs"), Some("rs"));
+
+        let edit_result = json!({
+            "content": [{ "type": "text", "text": "Successfully replaced text in src/a.rs." }],
+            "details": { "diff": "-1 old\n+1 new" }
+        });
+        let text = tool_result_text("edit", &edit_result);
+        assert_eq!(
+            text,
+            "Successfully replaced text in src/a.rs.\n-1 old\n+1 new"
+        );
+
+        let colors = crate::ui::Theme::ayu_dark().colors;
+        let diff_spans = tool_output_spans("edit", "src/a.rs", &text, &colors);
+        assert_eq!(diff_spans.len(), 2);
+        let code_spans = tool_output_spans("read", "src/a.rs", "fn main() {}\n", &colors);
+        assert!(!code_spans.is_empty());
+        // `write` answers with a status line, not the file.
+        let write_spans = tool_output_spans(
+            "write",
+            "src/new.go",
+            "Successfully wrote to src/new.go",
+            &colors,
+        );
+        assert!(write_spans.is_empty());
+        // The "… N more lines" note under a long read stays plain.
+        let preview = preview_lines(&"let x = 1;\n".repeat(TOOL_OUTPUT_PREVIEW_LINES + 9));
+        let note_start = preview.rfind('\n').unwrap() + 1;
+        let read_spans = tool_output_spans("read", "src/a.rs", &preview, &colors);
+        assert!(!read_spans.is_empty());
+        assert!(read_spans.iter().all(|(range, _)| range.end <= note_start));
+    }
+
+    #[test]
+    fn prompt_history_keeps_last_occurrence_and_steps_cleanly() {
+        let user = |text: &str| Row::User {
+            at: None,
+            text: SharedString::from(text.to_string()),
+            steering: false,
+            images: Vec::new(),
+        };
+        let rows = vec![
+            user("first"),
+            user("first"),
+            user("   "),
+            user(
+                "<skill name=\"commit\" location=\"/tmp/SKILL.md\">\nReferences are relative to /tmp.\n\nbody\n</skill>\n\nfix bug",
+            ),
+            user("second"),
+            user("first"),
+        ];
+        let history = collect_prompt_history(&rows);
+        assert_eq!(history, vec!["/skill:commit fix bug", "second", "first"]);
+
+        // Stepping Up from empty starts at the newest and stops at 0.
+        assert_eq!(step_history_index(None, 3, -1), Some(2));
+        assert_eq!(step_history_index(Some(2), 3, -1), Some(1));
+        assert_eq!(step_history_index(Some(1), 3, -1), Some(0));
+        assert_eq!(step_history_index(Some(0), 3, -1), Some(0));
+        // Stepping Down returns to newer entries and then back to empty (None).
+        assert_eq!(step_history_index(Some(0), 3, 1), Some(1));
+        assert_eq!(step_history_index(Some(2), 3, 1), None);
+        assert_eq!(step_history_index(None, 3, 1), None);
+        // Empty history stays None.
+        assert_eq!(step_history_index(None, 0, -1), None);
+        // A history that shrank while browsing never yields an index past its end.
+        assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
+        assert_eq!(step_history_index(Some(5), 3, 1), None);
     }
 }

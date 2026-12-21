@@ -549,7 +549,7 @@ impl FilesPanel {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(relative.clone()));
+            crate::platform::write_clipboard(cx, relative.clone());
             cx.notify();
         }));
         deferred(

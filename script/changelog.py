@@ -55,7 +55,7 @@ NAMES = {"zed": "Zed", "zed's": "Zed's", "macos": "macOS", "linux": "Linux", "gp
          "ukrainian": "Ukrainian", "chinese": "Chinese",
          "belarusian": "Belarusian", "german": "German",
          "spanish": "Spanish", "french": "French", "portuguese": "Portuguese",
-         "brazilian": "Brazilian"}
+         "brazilian": "Brazilian", "japanese": "Japanese"}
 
 
 def line(text):

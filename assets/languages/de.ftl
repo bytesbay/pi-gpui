@@ -317,6 +317,8 @@ chat-select = Auswählen
 chat-complete = Vervollständigen
 chat-run = Ausführen
 chat-add-the-skill = Skill hinzufügen
+chat-add-the-file = Datei hinzufügen
+chat-loading-files = Dateien werden geladen…
 chat-close = Schließen
 chat-loading-the-session-tree = Sitzungsbaum wird geladen…
 chat-tree-empty = Noch nichts hier: zuerst eine Nachricht senden.
@@ -570,6 +572,26 @@ file-image-failed = Das Bild konnte nicht angezeigt werden: { $error }
 file-image-too-large = Dieses Bild ist zu groß, um es hier anzuzeigen.
 file-preview = Vorschau
 file-source = Quelltext
+file-wrap = Umbruch
+file-wrap-hint-on = Lange Zeilen werden umgebrochen
+file-wrap-hint-off = Lange Zeilen scrollen seitwärts
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } Zeile
+   *[other] { $shown } Zeilen
+}
+file-status-chars = { $count ->
+    [one] { $shown } Zeichen
+   *[other] { $shown } Zeichen
+}
+file-status-eol-mixed = gemischte Zeilenenden
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -622,6 +644,10 @@ settings-scrollbar-about = System folgt dem Gerät: unter macOS die Einstellung 
 settings-scrollbar-system = System
 settings-scrollbar-always = Immer
 settings-scrollbar-never = Nie
+settings-file-tabs = Datei-Tabs
+settings-file-tabs-about = Wo Dateien aus dem Datei-Panel geöffnet werden.
+settings-file-tabs-tabs = Tabs
+settings-file-tabs-pane = Seitenbereich
 settings-fonts = Schriften
 settings-interface-font = Oberflächenschrift
 settings-interface-font-about = Schriftfamilie der ganzen Oberfläche. ".SystemUIFont" ist die Systemschrift.

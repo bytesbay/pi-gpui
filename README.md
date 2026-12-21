@@ -63,10 +63,11 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`.
 - Skills anywhere in a message, and several at once: type `/` in the middle of a sentence to pick one. pi itself loads a skill only from `/skill:name` at the very start; for the others the app puts their instructions before your message, the same way.
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it.
-- Read-only file tabs from the Files panel: text with syntax colors, Markdown with a Source/Preview toggle, and images or SVGs. A tab reloads when the file changes on disk, and "Open in editor" is still there.
+- Read-only file tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there. File tabs open in the main tab bar or, with "Side pane" in Settings, in a pane beside the chat; drag its edge to resize it.
 - Session tree with keyboard navigation and branch summaries.
 - Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one.
 - Search every session of every project (`⌘⇧F`), like Zed's project search: plain text or a regular expression, match case and whole words. Matching lines are grouped by session; `↩` or a click opens the session at that line. Your messages and pi's answers are searched, tool output is not.
+- Type `@` in the message field to pick a file or folder of the project, like in pi's terminal. The message gets `@path` as text and pi reads the file with its tools. Picking a folder lets you keep typing inside it; a picked file is one unit, like a chip, so Backspace deletes it whole.
 - Paste or drop files and images into the message field. They show up as chips in the text (hover an image to preview it) and are sent as paths, like in pi's terminal: a pasted image is saved to `$TMPDIR/pi-clipboard-*.png`, a file gets a temporary link. Images in messages and tool results are shown in the transcript.
 - Fork from any message, or go back to it in the same session: hover a message for both buttons. Going back to your message puts it in the message field to edit; going back to an answer continues after it. It is `/tree` in one click, and the branch you leave stays in the tree.
 - Copy a whole chat message: hover it and click the copy button at its top right, next to the time. Your messages are copied as text without attachments; pi's answers are copied as Markdown.
@@ -83,7 +84,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Command output streams into the transcript while it runs; the log button opens the full output, live or once the command ends, even past pi's 2,000-line cut.
 - Nine built-in theme palettes with light and dark variants, plus your own themes (six colors are enough) and Zed themes.
 - Scrollbars in the chat, the sidebar, Settings and the panels: drag the thumb, or click the track to jump there. They follow the system by default (on macOS they show while scrolling unless System Settings says otherwise); Settings can make them always or never visible.
-- The interface in English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian, German, Spanish, French and Brazilian Portuguese. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
+- The interface in English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian, German, Spanish, French, Brazilian Portuguese and Japanese. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
 - Sessions can be renamed, hidden, closed (⌘W stops their pi, the session stays) or deleted (to the Trash).
 - Updates for pi and its extensions next to the pi version, with versions and whether this app supports the new pi. Applied with pi's own `pi update`, only when you click.
 
@@ -106,6 +107,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘⇧M` | Model and thinking level |
 | `⌘⇧E` | Expand or collapse step details |
 | `↩` / `⇧↩` | Send / new line (sending while pi works steers it) |
+| `↑` / `↓` | In an empty message field, step through your earlier messages in this session, as in pi's terminal |
 | `Esc` | Stop the run |
 | `/` | Command menu |
 
@@ -120,11 +122,12 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
 ```jsonc
 {
   "theme": "system",              // or "Nord", "system:nord", "Ayu Dark", or a custom theme
-  "language": "system",           // or "en", "zh-CN", "uk", "be", "pl", "ru", "de", "es", "fr", "pt-BR", or your own
+  "language": "system",           // or "en", "zh-CN", "uk", "be", "pl", "ru", "de", "es", "fr", "pt-BR", "ja", or your own
   "ui_font_family": ".SystemUIFont",
   "agent_font_size": 14,          // messages and answers
   "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
   "scrollbar": "system",          // "system" (macOS: as in System Settings; Windows, Linux: shown), "always", "never"
+  "file_tabs": "tabs",            // "tabs" in the main tab bar, "pane" in a side pane next to the chat
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
   "ui_font_scale": 1,             // size of the interface, 0.8 to 2; messages and code keep their own sizes
@@ -190,7 +193,7 @@ A theme is a JSON file in the `themes` folder next to `settings.json`; "New them
 
 ### Languages
 
-**Settings → Language** switches between English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian, German, Spanish, French and Brazilian Portuguese, or follows the system. What pi and the model write stays as it is.
+**Settings → Language** switches between English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian, German, Spanish, French, Brazilian Portuguese and Japanese, or follows the system. What pi and the model write stays as it is.
 
 A language is a [Fluent](https://projectfluent.org) text file. "New language" on the Settings page writes one with the English texts into the `languages` folder next to `settings.json` and opens it; a file named after a built-in language (`ru.ftl`) changes single texts of it. Changes apply on save. [docs/LANGUAGES.md](docs/LANGUAGES.md) has the details, and how to send a translation.
 
@@ -210,6 +213,7 @@ The Linux app is the same code as the Mac app. What differs:
 - Settings, projects and plugins live in `~/.config/pi-gpui` (or `$XDG_CONFIG_HOME/pi-gpui`).
 - Deleted sessions go to the Trash through `gio`, `kioclient` or `trash-put`; without any of them nothing is deleted.
 - Pasting files copied in a file manager needs `wl-clipboard` (`wl-paste`) on Wayland or `xclip` on X11; without them only text and images paste.
+- Copying with the mouse on Wayland uses `wl-clipboard` (`wl-copy`) when it is installed; without it the toolkit clipboard is used, which some compositors only accept after a recent key press.
 - Only one app runs per user: starting `pi-gpui` again, with a folder or a `pi-gpui://` link, hands it to the running app.
 - A copy that was not installed into a `pi-gpui.app` folder (a distro package, a `cargo build`) does not update itself.
 
