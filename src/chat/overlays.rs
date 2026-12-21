@@ -134,7 +134,7 @@ impl ChatView {
 
         let body: AnyElement = if matches.is_empty() && loading {
             h_flex()
-                .h(px(34.))
+                .h(ui_px(34., cx))
                 .px(px(12.))
                 .gap(px(8.))
                 .child(Spinner::new().size(IconSize::XSmall).color(Color::Muted))
@@ -156,7 +156,7 @@ impl ChatView {
                 Some(
                     h_flex()
                         .id(("mention-entry", index))
-                        .h(px(30.))
+                        .h(ui_px(30., cx))
                         .px(px(10.))
                         .gap(px(8.))
                         .rounded(px(5.))

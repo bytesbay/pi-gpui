@@ -828,7 +828,7 @@ impl HubView {
     /// ⌘+ / ⌘− make the messages and the code in them a point bigger or
     /// smaller together, so code keeps its size next to the text; ⌘0 goes
     /// back to the default sizes. Saved in settings.json like the steppers
-    /// on the Settings page.
+    /// on the Settings page. The interface size (`ui_font_scale`) stays.
     fn change_text_size(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
         let current = Settings::get(cx);
         let defaults = Settings::default();
@@ -2669,7 +2669,7 @@ impl HubView {
                                 .id("file-pane-tabs")
                                 .flex_none()
                                 .w_full()
-                                .h(px(TAB_BAR_HEIGHT))
+                                .h(ui_px(TAB_BAR_HEIGHT, cx))
                                 .bg(colors.panel_background)
                                 .overflow_x_scroll()
                                 .children(tabs)
@@ -5144,6 +5144,11 @@ impl HubView {
                         field("ui_font_family", &page.ui_font, cx),
                     ))
                     .child(row(
+                        t!("settings-interface-size").into(),
+                        t!("settings-interface-size-about").into(),
+                        scale_stepper(current.ui_font_scale, cx),
+                    ))
+                    .child(row(
                         t!("settings-message-size").into(),
                         t!("settings-message-size-about").into(),
                         size_stepper("agent_font_size", current.agent_font_size, cx),
@@ -5157,11 +5162,6 @@ impl HubView {
                         t!("settings-code-size").into(),
                         t!("settings-code-size-about").into(),
                         size_stepper("buffer_font_size", current.buffer_font_size, cx),
-                    ))
-                    .child(row(
-                        t!("settings-ui-font-scale").into(),
-                        t!("settings-ui-font-scale-about").into(),
-                        scale_stepper(current.ui_font_scale, cx),
                     ))
                     .children(plugin_rows),
             )

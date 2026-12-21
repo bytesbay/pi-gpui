@@ -651,14 +651,14 @@ settings-file-tabs-pane = Painel lateral
 settings-fonts = Fontes
 settings-interface-font = Fonte da interface
 settings-interface-font-about = Família de fonte de toda a interface. ".SystemUIFont" é a do sistema.
+settings-interface-size = Tamanho da interface
+settings-interface-size-about = Aumenta ou diminui a interface: texto, ícones, linhas e botões. As mensagens e o código mantêm seus próprios tamanhos.
 settings-message-size = Tamanho das mensagens
 settings-message-size-about = Tamanho do texto das suas mensagens e das respostas do agente.
 settings-code-font = Fonte do código
 settings-code-font-about = Família de fonte dos blocos de código, da saída das ferramentas e do código em linha.
 settings-code-size = Tamanho do código
 settings-code-size-about = Tamanho do texto dos blocos de código e da saída das ferramentas.
-settings-ui-font-scale = Escala de fonte da interface
-settings-ui-font-scale-about = Escala a interface: texto, ícones, linhas e botões. As mensagens e o código mantêm seus próprios tamanhos.
 
 ## Settings: logging pi in to a model provider
 

@@ -166,6 +166,16 @@ mod tests {
             ".text_size(font_size, line_height)",
             "code size",
         ),
+        (
+            "src/file_view.rs",
+            ".text_size(font_size)",
+            "code size: the line numbers beside the code",
+        ),
+        (
+            "src/file_view.rs",
+            ".line_height(line_height)",
+            "code size: the line numbers beside the code",
+        ),
         // Pictures: sized by their content.
         (
             "src/markdown.rs",
@@ -189,6 +199,11 @@ mod tests {
             "src/chat/overlays.rs",
             ".max_h(px(280.))",
             "the command list scrolls",
+        ),
+        (
+            "src/chat/overlays.rs",
+            ".max_h(px(280.))",
+            "the list of files for @ scrolls",
         ),
         // No text in them.
         (
@@ -370,9 +385,18 @@ mod tests {
         );
         let (new, gone) = disagreements(&found, &listed);
         assert!(
-            new.is_empty() && gone.is_empty(),
-            "sizes that neither use ui_px nor are in NOT_UI_PX (src/ui/scale.rs): {new:#?}\n\
-             entries of NOT_UI_PX with no such call left: {gone:#?}"
+            new.is_empty(),
+            "These heights and text sizes do not follow the interface scale: {new:#?}\n\
+             Write each one as ui_px(n, cx) instead of px(n) when it sizes interface text, \
+             an icon, or a row or control that holds them. If it must not scale (message or \
+             code text, a picture, the height limit of a list that scrolls), add it to \
+             NOT_UI_PX in src/ui/scale.rs with the reason. See the module docs there."
+        );
+        assert!(
+            gone.is_empty(),
+            "These entries of NOT_UI_PX in src/ui/scale.rs match no call in the source any \
+             more (it was removed, changed or now uses ui_px): {gone:#?}\n\
+             Remove them, or update them to the call as it now stands."
         );
     }
 
