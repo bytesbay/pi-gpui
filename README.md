@@ -63,7 +63,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`.
 - Skills anywhere in a message, and several at once: type `/` in the middle of a sentence to pick one. pi itself loads a skill only from `/skill:name` at the very start; for the others the app puts their instructions before your message, the same way.
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it.
-- Read-only file tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there.
+- Read-only file tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there. File tabs open in the main tab bar or, with "Side pane" in Settings, in a pane beside the chat; drag its edge to resize it.
 - Session tree with keyboard navigation and branch summaries.
 - Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one.
 - Search every session of every project (`⌘⇧F`), like Zed's project search: plain text or a regular expression, match case and whole words. Matching lines are grouped by session; `↩` or a click opens the session at that line. Your messages and pi's answers are searched, tool output is not.
@@ -126,6 +126,7 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "agent_font_size": 14,          // messages and answers
   "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
   "scrollbar": "system",          // "system" (macOS: as in System Settings; Windows, Linux: shown), "always", "never"
+  "file_tabs": "tabs",            // "tabs" in the main tab bar, "pane" in a side pane next to the chat
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
   "pi_setups": [                  // optional, see below
