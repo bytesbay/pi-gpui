@@ -1,36 +1,38 @@
-//! A replacement for gpui's built-in prompt overlay.
+//! Confirmation dialogs (`window.prompt`) drawn inside the window on Linux.
 //!
-//! gpui's `FallbackPromptRenderer` — used on every platform without a native
-//! prompt (Linux, and any app that does not register its own builder) — puts
-//! the message and detail in a fixed 288 px column with `overflow_hidden` and
-//! no wrapping. A long title or detail is therefore cut off instead of
-//! wrapping, which is what the delete/close confirmations hit on Linux.
-//!
-//! This renderer keeps gpui's prompt contract (a `Prompt` view that answers
-//! with [`PromptResponse`]) but bounds the text to the window and lets it
-//! wrap, so long messages stay readable. It is registered once with
-//! [`gpui::App::set_prompt_builder`]; gpui then routes every `window.prompt`
-//! here instead of the platform or fallback renderer.
+//! Linux has no native prompt, so gpui falls back to its own
+//! `FallbackPromptRenderer`: a fixed 288 px column with `overflow_hidden`
+//! and no theme colors, which cuts off a long message such as the delete
+//! question with a session title in it. This renderer wraps the text in a
+//! themed card instead. macOS (an `NSAlert` sheet) and Windows (a task
+//! dialog) keep their native prompts, so it is only installed on Linux, the
+//! same split Zed's `ui_prompt` makes.
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, PromptButton,
-    PromptHandle, PromptResponse, Render, SharedString, Window, div, prelude::*, px,
+    App, Context, Decorations, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyBinding, Pixels, PromptButton, PromptHandle, PromptResponse, Render, SharedString, Window,
+    actions, div, prelude::*, px,
 };
 
 use super::theme::ActiveTheme as _;
-use super::{Color, Label, LabelSize};
+use super::{Button, ButtonSize, ButtonStyle, Color, Label, LabelSize, TintColor, v_flex};
+use crate::window_frame;
+
+actions!(prompt, [Confirm, Cancel, SelectNext, SelectPrevious]);
+
+const PROMPT_CONTEXT: &str = "Prompt";
 
 /// The widest the dialog grows before it wraps. gpui wraps text once a width
 /// is known, so bounding the column is what turns the clip into a wrap.
 /// 380 px matches the widest popup in the app (the model picker).
 const MAX_WIDTH: Pixels = px(380.);
 
-/// gpui's prompt renderer, minus the clipping: the message and detail wrap
-/// inside a column bounded by the window instead of being cut at 288 px.
 struct PromptOverlay {
     message: SharedString,
     detail: Option<SharedString>,
     actions: Vec<PromptButton>,
+    /// The button Enter answers; Tab and the arrows move it.
+    active: usize,
     focus: FocusHandle,
 }
 
@@ -43,11 +45,50 @@ impl PromptOverlay {
     ) -> Entity<Self> {
         cx.new(|cx| Self {
             message: SharedString::from(message.to_string()),
-            detail: detail.map(|d| SharedString::from(d.to_string())),
+            detail: detail
+                .filter(|detail| !detail.is_empty())
+                .map(|detail| SharedString::from(detail.to_string())),
             actions: actions.to_vec(),
+            active: 0,
             focus: cx.focus_handle(),
         })
     }
+
+    fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
+        if self.active < self.actions.len() {
+            cx.emit(PromptResponse(self.active));
+        }
+    }
+
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = cancel_index(&self.actions) {
+            cx.emit(PromptResponse(index));
+        }
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.actions.is_empty() {
+            self.active = (self.active + 1) % self.actions.len();
+            cx.notify();
+        }
+    }
+
+    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.actions.is_empty() {
+            self.active = self.active.checked_sub(1).unwrap_or(self.actions.len() - 1);
+            cx.notify();
+        }
+    }
+}
+
+/// The button Esc answers. gpui marks a button as cancel only when its label
+/// is the English "Cancel", so in other languages it is the last one: the
+/// app's prompts all put Cancel last.
+fn cancel_index(actions: &[PromptButton]) -> Option<usize> {
+    actions
+        .iter()
+        .position(|action| matches!(action, PromptButton::Cancel(_)))
+        .or(actions.len().checked_sub(1))
 }
 
 impl EventEmitter<PromptResponse> for PromptOverlay {}
@@ -59,109 +100,136 @@ impl Focusable for PromptOverlay {
 }
 
 impl Render for PromptOverlay {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
-        let message = self.message.clone();
-        let detail = self.detail.clone();
-        let actions = self.actions.clone();
 
-        // A dim scrim over the whole window; the dialog is centered on top.
-        let scrim = div()
-            .size_full()
-            .absolute()
-            .top_0()
-            .left_0()
-            .bg(gpui::black())
-            .opacity(0.45);
-
-        // The card is a block container, like gpui's original fallback prompt.
-        // A flex column would mis-size its content height around the trailing
-        // action row (Taffy drops the last child's extent), which paints the
-        // final button past the card's border; block flow sizes to fit every
-        // child, including the last one's margin.
+        // A block container, as in gpui's own fallback: in a flex column
+        // the card is sized before its text wraps, so the wrapped lines push
+        // the buttons out past its bottom edge.
         let card = div()
+            .key_context(PROMPT_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
             .w_full()
             .max_w(MAX_WIDTH)
             .p(px(16.))
-            .rounded_lg()
-            .bg(colors.elevated_surface_background)
+            .rounded(px(10.))
             .border_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .cursor_default()
             .child(
-                div().whitespace_normal().mb(px(12.)).child(
-                    Label::new(message)
-                        .size(LabelSize::Default)
-                        .color(Color::Default),
-                ),
+                div()
+                    .mb(px(12.))
+                    .child(Label::new(self.message.clone()).weight(FontWeight::MEDIUM)),
             )
-            .when_some(detail, |this, detail| {
+            .when_some(self.detail.clone(), |this, detail| {
                 this.child(
-                    div().whitespace_normal().mb(px(12.)).child(
+                    div().mb(px(12.)).child(
                         Label::new(detail)
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     ),
                 )
             })
-            // Actions match the original gpui fallback renderer: full-width
-            // bordered rows stacked under the text, rather than inline pills.
-            .children(actions.into_iter().enumerate().map(|(index, action)| {
-                let label = action.label().clone();
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(colors.border)
-                    .mt(px(8.))
-                    .rounded_sm()
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.element_hover))
-                    .child(
-                        Label::new(label)
-                            .size(LabelSize::Small)
-                            .color(Color::Default),
-                    )
-                    .id(("prompt-action", index))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(PromptResponse(index));
-                    }))
-            }));
-
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .child(scrim)
             .child(
-                div()
-                    .size_full()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(card),
-            )
-            .into_any_element()
+                v_flex()
+                    .gap(px(6.))
+                    .children(self.actions.iter().enumerate().map(|(index, action)| {
+                        Button::new(("prompt-action", index), action.label().clone())
+                            .full_width()
+                            .size(ButtonSize::Medium)
+                            .style(if index == self.active {
+                                ButtonStyle::Tinted(TintColor::Accent)
+                            } else {
+                                ButtonStyle::Outlined
+                            })
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(PromptResponse(index));
+                            }))
+                    })),
+            );
+
+        // With client-side decorations (Linux) the window has a transparent
+        // shadow margin around a rounded frame; the scrim covers only the
+        // frame's inside, like the content, so it does not darken the desktop.
+        let inset = window.client_inset().unwrap_or(px(0.));
+        let tiling = match window.window_decorations() {
+            Decorations::Client { tiling } => Some(tiling),
+            Decorations::Server => None,
+        };
+        let edge = |tiled: bool| {
+            if tiling.is_some() && !tiled {
+                inset + px(1.)
+            } else {
+                px(0.)
+            }
+        };
+        let tiling = tiling.unwrap_or_default();
+        let corners = window_frame::content_corners(window);
+
+        div().size_full().child(
+            div()
+                .absolute()
+                .top(edge(tiling.top))
+                .bottom(edge(tiling.bottom))
+                .left(edge(tiling.left))
+                .right(edge(tiling.right))
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .bg(gpui::black().opacity(0.45))
+                // Clicks, hovers and scrolls must not reach the window below:
+                // a click there could replace this prompt and drop its answer.
+                .occlude()
+                .child(card),
+        )
     }
 }
 
-/// The builder handed to [`gpui::App::set_prompt_builder`]. It renders
-/// [`PromptOverlay`] and wires its answer back to gpui's prompt channel.
-pub fn install(app: &mut App) {
-    app.set_prompt_builder(
-        move |_level: gpui::PromptLevel,
-              message: &str,
-              detail: Option<&str>,
-              actions: &[PromptButton],
-              handle: PromptHandle,
-              window: &mut Window,
-              cx: &mut App| {
+/// Draws every `window.prompt` of the app with [`PromptOverlay`]. Linux only;
+/// see the module comment.
+pub fn install(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", Confirm, Some(PROMPT_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(PROMPT_CONTEXT)),
+        KeyBinding::new("tab", SelectNext, Some(PROMPT_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(PROMPT_CONTEXT)),
+        KeyBinding::new("shift-tab", SelectPrevious, Some(PROMPT_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(PROMPT_CONTEXT)),
+    ]);
+    cx.set_prompt_builder(
+        |_level, message, detail, actions, handle: PromptHandle, window, cx| {
             let view = PromptOverlay::new(message, detail, actions, cx);
             handle.with_view(view, window, cx)
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_index_prefers_the_cancel_button() {
+        let actions: Vec<PromptButton> = ["Cancel", "Delete"].map(PromptButton::from).to_vec();
+        assert_eq!(cancel_index(&actions), Some(0));
+    }
+
+    #[test]
+    fn cancel_index_falls_back_to_the_last_button() {
+        // A translated "Cancel" is an ordinary button for gpui.
+        let actions: Vec<PromptButton> = ["Löschen", "Abbrechen"].map(PromptButton::from).to_vec();
+        assert_eq!(cancel_index(&actions), Some(1));
+        assert_eq!(cancel_index(&[]), None);
+    }
 }
