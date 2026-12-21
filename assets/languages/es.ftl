@@ -570,6 +570,26 @@ file-image-failed = No se pudo mostrar la imagen: { $error }
 file-image-too-large = Esta imagen es demasiado grande para mostrarla aquí.
 file-preview = Vista previa
 file-source = Código
+file-wrap = Ajuste
+file-wrap-hint-on = Las líneas largas se ajustan
+file-wrap-hint-off = Las líneas largas se desplazan horizontalmente
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } línea
+   *[other] { $shown } líneas
+}
+file-status-chars = { $count ->
+    [one] { $shown } carácter
+   *[other] { $shown } caracteres
+}
+file-status-eol-mixed = finales de línea mixtos
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -622,6 +642,10 @@ settings-scrollbar-about = Sistema sigue a tu dispositivo: en macOS, el ajuste �
 settings-scrollbar-system = Sistema
 settings-scrollbar-always = Siempre
 settings-scrollbar-never = Nunca
+settings-file-tabs = Pestañas de archivos
+settings-file-tabs-about = Dónde se abren los archivos del panel Archivos.
+settings-file-tabs-tabs = Pestañas
+settings-file-tabs-pane = Panel lateral
 settings-fonts = Tipos de letra
 settings-interface-font = Letra de la interfaz
 settings-interface-font-about = Familia tipográfica de toda la interfaz. ".SystemUIFont" es la del sistema.

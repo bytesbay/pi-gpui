@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
-    GlobalElementId, Hsla, LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun,
-    Window, anchored, deferred, div, px,
+    AnyElement, App, Bounds, Element, ElementId, Entity, FontWeight, GlobalElementId, Hsla,
+    LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun, Window, anchored, deferred,
+    div, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -507,7 +507,7 @@ pub fn render(
             .child(Label::new(t!("chat-copy-as-markdown")).size(LabelSize::Small))
             .on_click(move |_, _, cx| {
                 if let Some(markdown) = clipboard::selected_markdown(&nodes, range.clone()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
+                    crate::platform::write_clipboard(cx, markdown);
                 }
                 copy.update(cx, |selection, cx| {
                     selection.dismiss_markdown_menu(cx);
@@ -818,7 +818,7 @@ impl Renderer<'_> {
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::text(t!("chat-copy-code")))
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
+                            crate::platform::write_clipboard(cx, code.clone())
                         }),
                     ),
             )

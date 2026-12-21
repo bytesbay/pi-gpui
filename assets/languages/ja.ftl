@@ -556,6 +556,23 @@ file-image-failed = 画像を表示できませんでした: { $error }
 file-image-too-large = この画像は大きすぎるため、ここでは表示できません。
 file-preview = プレビュー
 file-source = ソース
+file-wrap = 折り返し
+file-wrap-hint-on = 長い行を折り返します
+file-wrap-hint-off = 長い行を横にスクロールします
+# { $count } は数値で文の形を選びます。{ $shown } は読みやすい形で書いた
+# { $count }: 「1,204」。
+file-status-lines = { $count ->
+   *[other] { $shown } 行
+}
+file-status-chars = { $count ->
+   *[other] { $shown } 文字
+}
+file-status-eol-mixed = 混在した改行コード
+# ファイルタブの下部に表示するファイルサイズ。{ $size } はその単位での数値: 「512」「1.5」。
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## 設定
 
@@ -608,6 +625,10 @@ settings-scrollbar-about = システムは端末に従います: macOS では「
 settings-scrollbar-system = システム
 settings-scrollbar-always = 常に表示
 settings-scrollbar-never = 表示しない
+settings-file-tabs = ファイルタブ
+settings-file-tabs-about = ファイルパネルから開いたファイルを表示する場所です。
+settings-file-tabs-tabs = タブ
+settings-file-tabs-pane = サイドペイン
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。

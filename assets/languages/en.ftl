@@ -581,6 +581,26 @@ file-image-failed = Could not show the image: { $error }
 file-image-too-large = This image is too large to show here.
 file-preview = Preview
 file-source = Source
+file-wrap = Wrap
+file-wrap-hint-on = Long lines wrap
+file-wrap-hint-off = Long lines scroll sideways
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } line
+   *[other] { $shown } lines
+}
+file-status-chars = { $count ->
+    [one] { $shown } character
+   *[other] { $shown } characters
+}
+file-status-eol-mixed = mixed line endings
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -633,6 +653,10 @@ settings-scrollbar-about = System follows your device: on macOS the "Show scroll
 settings-scrollbar-system = System
 settings-scrollbar-always = Always
 settings-scrollbar-never = Never
+settings-file-tabs = File tabs
+settings-file-tabs-about = Where files from the Files panel open.
+settings-file-tabs-tabs = Tabs
+settings-file-tabs-pane = Side pane
 settings-fonts = Fonts
 settings-interface-font = Interface font
 settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.

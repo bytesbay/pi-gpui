@@ -581,6 +581,28 @@ file-image-failed = Не удалось показать изображение:
 file-image-too-large = Это изображение слишком велико, чтобы показать его здесь.
 file-preview = Просмотр
 file-source = Исходник
+file-wrap = Перенос
+file-wrap-hint-on = Длинные строки переносятся
+file-wrap-hint-off = Длинные строки прокручиваются по горизонтали
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } строка
+    [few] { $shown } строки
+   *[many] { $shown } строк
+}
+file-status-chars = { $count ->
+    [one] { $shown } символ
+    [few] { $shown } символа
+   *[many] { $shown } символов
+}
+file-status-eol-mixed = смешанные окончания строк
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } Б
+file-status-kilobytes = { $size } КБ
+file-status-megabytes = { $size } МБ
+file-status-gigabytes = { $size } ГБ
 
 ## Settings
 
@@ -633,6 +655,10 @@ settings-scrollbar-about = «Как в системе» следует устр�
 settings-scrollbar-system = Как в системе
 settings-scrollbar-always = Всегда
 settings-scrollbar-never = Никогда
+settings-file-tabs = Вкладки файлов
+settings-file-tabs-about = Где открываются файлы из панели файлов.
+settings-file-tabs-tabs = Вкладки
+settings-file-tabs-pane = Боковая панель
 settings-fonts = Шрифты
 settings-interface-font = Шрифт интерфейса
 settings-interface-font-about = Шрифт всего интерфейса. ".SystemUIFont" означает системный шрифт.
