@@ -94,9 +94,33 @@ const MAIN_MIN_WIDTH: f32 = 260.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
 /// How long the first sessions wait for plugin manifests to be read.
 const PLUGIN_LOAD_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
-/// Our own title bar replaces the native one (see `main.rs`). The traffic
-/// lights are placed at (12, 11) so they sit centered in this height.
+/// Our own title bar replaces the native one (see `main.rs`). This is its
+/// height at scale 1; it follows `ui_font_scale`, and the macOS traffic
+/// lights are placed for it by `traffic_light_position`.
 pub const TITLE_BAR_HEIGHT: f32 = 38.;
+/// The frame of a traffic light is this tall.
+const TRAFFIC_LIGHT_HEIGHT: f32 = 16.;
+/// Height of the native title bar on macOS 11 and later. The traffic lights
+/// live in it: gpui moves them and does not make it taller, and AppKit sends
+/// no clicks to a view outside its parent, so they are never put below it.
+const NATIVE_TITLE_BAR_HEIGHT: f32 = 28.;
+
+/// Where the macOS traffic lights go in a window opened with these settings:
+/// centered in our title bar, as far as the native title bar lets them.
+/// That is (12, 11) at scale 1 and higher up in a smaller bar. In a bigger
+/// one they stop 12 px down, just above scale 1, and stay near the top of
+/// the bar from there on; centering them in it takes native code that makes
+/// the system title bar taller, which this app does not have.
+///
+/// gpui 0.2.2 takes the position when the window is created and has no call
+/// to change it. A scale changed while the app runs resizes the title bar at
+/// once, and the lights move at the next start: until then they are up to
+/// 5 px off (the whole range of this function).
+pub fn traffic_light_position(settings: &Settings) -> Point<Pixels> {
+    let centered = (settings.ui_px(TITLE_BAR_HEIGHT) - px(TRAFFIC_LIGHT_HEIGHT)) / 2.;
+    let lowest = px(NATIVE_TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_HEIGHT);
+    point(px(12.), centered.round().min(lowest))
+}
 /// Room for the macOS traffic lights, as in Zed's `TRAFFIC_LIGHT_PADDING`.
 const TRAFFIC_LIGHT_PADDING: f32 = 84.;
 
@@ -318,7 +342,7 @@ impl Render for DraggedWorkspace {
         let colors = cx.theme().colors.clone();
         h_flex()
             .gap(px(6.))
-            .h(px(26.))
+            .h(ui_px(26., cx))
             .px(px(8.))
             .rounded(px(5.))
             .bg(colors.elevated_surface_background)
@@ -350,7 +374,7 @@ impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         h_flex()
-            .h(px(26.))
+            .h(ui_px(26., cx))
             .max_w(px(220.))
             .px(px(10.))
             .rounded(px(5.))
@@ -804,7 +828,7 @@ impl HubView {
     /// ⌘+ / ⌘− make the messages and the code in them a point bigger or
     /// smaller together, so code keeps its size next to the text; ⌘0 goes
     /// back to the default sizes. Saved in settings.json like the steppers
-    /// on the Settings page.
+    /// on the Settings page. The interface size (`ui_font_scale`) stays.
     fn change_text_size(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
         let current = Settings::get(cx);
         let defaults = Settings::default();
@@ -2445,7 +2469,7 @@ impl HubView {
                 .id("session-tabs")
                 .flex_none()
                 .w_full()
-                .h(px(TAB_BAR_HEIGHT))
+                .h(ui_px(TAB_BAR_HEIGHT, cx))
                 .bg(colors.panel_background)
                 .overflow_x_scroll()
                 .children(close_all)
@@ -2645,7 +2669,7 @@ impl HubView {
                                 .id("file-pane-tabs")
                                 .flex_none()
                                 .w_full()
-                                .h(px(TAB_BAR_HEIGHT))
+                                .h(ui_px(TAB_BAR_HEIGHT, cx))
                                 .bg(colors.panel_background)
                                 .overflow_x_scroll()
                                 .children(tabs)
@@ -2912,7 +2936,7 @@ impl HubView {
                         h_flex()
                             .id(ElementId::Name(format!("dock-tab:{kind:?}").into()))
                             .flex_none()
-                            .h(px(24.))
+                            .h(ui_px(24., cx))
                             .px(px(6.))
                             .gap(px(5.))
                             .rounded(px(5.))
@@ -2975,7 +2999,7 @@ impl HubView {
                 DockSide::Right => "right-dock-header",
             })
             .flex_none()
-            .h(px(40.))
+            .h(ui_px(40., cx))
             .pl(px(if tabbed { 8. } else { 12. }))
             .pr(px(8.))
             .gap(px(4.))
@@ -3009,7 +3033,7 @@ impl HubView {
         let item = |id: &'static str, icon: IconName, label: String| {
             h_flex()
                 .id(id)
-                .h(px(28.))
+                .h(ui_px(28., cx))
                 .px(px(8.))
                 .gap(px(8.))
                 .rounded(px(5.))
@@ -3071,7 +3095,7 @@ impl HubView {
         let item = |id: &'static str, label: String, keys: Option<&'static str>| {
             h_flex()
                 .id(id)
-                .h(px(28.))
+                .h(ui_px(28., cx))
                 .px(px(8.))
                 .gap(px(8.))
                 .rounded(px(5.))
@@ -3367,7 +3391,8 @@ impl HubView {
                     ListItem::new(("show-hidden", index))
                         .indent_level(1)
                         .start_slot(
-                            div().w(px(12.)).flex().justify_center().child(
+                            // As wide as the icon, like a session's marker.
+                            div().w(ui_px(12., cx)).flex().justify_center().child(
                                 Icon::new(if show_hidden {
                                     IconName::Eye
                                 } else {
@@ -3411,8 +3436,9 @@ impl HubView {
                 rows.push(
                     div()
                         .id(("sessions-placeholder", index))
-                        .h(px(26.))
-                        .pl(px(26.))
+                        .h(ui_px(26., cx))
+                        // As far in as a session row, and 6 px more.
+                        .pl(px(12.) + indent_step(Settings::get(cx)))
                         .flex()
                         .items_center()
                         .child(placeholder)
@@ -3672,7 +3698,14 @@ impl HubView {
         let item = ListItem::new(row.id.clone())
             .indent_level(1)
             .toggle_state(is_active)
-            .start_slot(div().w(px(12.)).flex().justify_center().child(marker))
+            // The marker's column: as wide as the spinner it can hold.
+            .start_slot(
+                div()
+                    .w(ui_px(12., cx))
+                    .flex()
+                    .justify_center()
+                    .child(marker),
+            )
             .child(title)
             .on_click(on_click);
         item.when_some(row.age.clone(), |item, age| {
@@ -3701,7 +3734,7 @@ impl HubView {
             |id: &'static str, icon: IconName, label: String, color: Color, enabled: bool| {
                 h_flex()
                     .id(id)
-                    .h(px(28.))
+                    .h(ui_px(28., cx))
                     .px(px(8.))
                     .gap(px(8.))
                     .rounded(px(5.))
@@ -4222,7 +4255,7 @@ impl HubView {
                                         .buffer_font_family
                                         .clone(),
                                 )
-                                .text_size(px(12.5))
+                                .text_size(ui_px(12.5, cx))
                                 .text_color(colors.text)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -4349,7 +4382,7 @@ impl HubView {
                     .gap(px(14.))
                     .child(
                         div()
-                            .size(px(44.))
+                            .size(ui_px(44., cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -4364,8 +4397,8 @@ impl HubView {
                             .gap(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(20.))
-                                    .line_height(px(28.))
+                                    .text_size(ui_px(20., cx))
+                                    .line_height(ui_px(28., cx))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
                             )
@@ -4579,7 +4612,7 @@ impl HubView {
                     .children(options.into_iter().map(|(value, label, selected)| {
                         div()
                             .id(ElementId::Name(format!("{key}-{label}").into()))
-                            .h(px(24.))
+                            .h(ui_px(24., cx))
                             .px(px(10.))
                             .flex()
                             .items_center()
@@ -4726,7 +4759,7 @@ impl HubView {
                     let selected = selected_custom.as_ref() == Some(&name);
                     div()
                         .id(ElementId::Name(format!("user-theme-{name}").into()))
-                        .h(px(24.))
+                        .h(ui_px(24., cx))
                         .px(px(10.))
                         .flex()
                         .items_center()
@@ -4881,15 +4914,18 @@ impl HubView {
                 }))
         });
 
-        let stepper = |key: &'static str, value: f32, cx: &mut Context<Self>| {
-            let step = |delta: f32| {
+        // A value between a smaller and a larger button. Each button saves
+        // the value it was given under `key`.
+        let stepper = |key: &'static str,
+                       label: String,
+                       smaller: Value,
+                       larger: Value,
+                       cx: &App| {
+            let save = |value: Value| {
                 move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                    let next =
-                        (value + delta).clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
-                    settings::set(cx, key, json!(next as u64));
+                    settings::set(cx, key, value.clone());
                 }
             };
-            let _ = cx;
             h_flex()
                 .gap(px(4.))
                 .child(
@@ -4898,21 +4934,39 @@ impl HubView {
                         IconName::Dash,
                     )
                     .tooltip(Tooltip::text(t!("settings-smaller")))
-                    .on_click(step(-1.)),
+                    .on_click(save(smaller)),
                 )
                 .child(
                     div()
-                        .w(px(44.))
+                        .w(ui_px(44., cx))
                         .flex()
                         .justify_center()
-                        .child(Label::new(format!("{} px", value as u64))),
+                        .child(Label::new(label)),
                 )
                 .child(
                     IconButton::new(ElementId::Name(format!("{key}-up").into()), IconName::Plus)
                         .tooltip(Tooltip::text(t!("settings-larger")))
-                        .on_click(step(1.)),
+                        .on_click(save(larger)),
                 )
                 .into_any_element()
+        };
+        // A text size, in whole pixels.
+        let size_stepper = |key: &'static str, size: f32, cx: &App| {
+            let step = |delta: f32| {
+                let next = (size + delta).clamp(settings::MIN_FONT_SIZE, settings::MAX_FONT_SIZE);
+                json!(next as u64)
+            };
+            stepper(key, format!("{} px", size as u64), step(-1.), step(1.), cx)
+        };
+        // The interface scale, in tenths.
+        let scale_stepper = |scale: f32, cx: &App| {
+            stepper(
+                "ui_font_scale",
+                settings::ui_scale_label(scale),
+                json!(settings::step_ui_scale(scale, false)),
+                json!(settings::step_ui_scale(scale, true)),
+                cx,
+            )
         };
 
         let field = |key: &'static str, input: &Entity<TextInput>, cx: &mut Context<Self>| {
@@ -4957,8 +5011,8 @@ impl HubView {
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(20.))
-                            .line_height(px(28.))
+                            .text_size(ui_px(20., cx))
+                            .line_height(ui_px(28., cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("settings-title")),
                     )
@@ -5090,9 +5144,14 @@ impl HubView {
                         field("ui_font_family", &page.ui_font, cx),
                     ))
                     .child(row(
+                        t!("settings-interface-size").into(),
+                        t!("settings-interface-size-about").into(),
+                        scale_stepper(current.ui_font_scale, cx),
+                    ))
+                    .child(row(
                         t!("settings-message-size").into(),
                         t!("settings-message-size-about").into(),
-                        stepper("agent_font_size", current.agent_font_size, cx),
+                        size_stepper("agent_font_size", current.agent_font_size, cx),
                     ))
                     .child(row(
                         t!("settings-code-font").into(),
@@ -5102,7 +5161,7 @@ impl HubView {
                     .child(row(
                         t!("settings-code-size").into(),
                         t!("settings-code-size-about").into(),
-                        stepper("buffer_font_size", current.buffer_font_size, cx),
+                        size_stepper("buffer_font_size", current.buffer_font_size, cx),
                     ))
                     .children(plugin_rows),
             )
@@ -5124,10 +5183,14 @@ impl HubView {
         match &setting.kind {
             SettingKind::Boolean => {
                 let on = value.as_bool().unwrap_or(false);
+                // The switch sits beside scaled labels and scales as one
+                // piece, width included. Its knob fills the track inside the
+                // 1 px border and 2 px padding, which stay as they are.
+                let knob = ui_px(20., cx) - px(2. * (1. + 2.));
                 div()
                     .id(ElementId::Name(format!("plugin-setting:{key}").into()))
-                    .w(px(34.))
-                    .h(px(20.))
+                    .w(ui_px(34., cx))
+                    .h(ui_px(20., cx))
                     .p(px(2.))
                     .flex()
                     .items_center()
@@ -5143,7 +5206,7 @@ impl HubView {
                                 .border_color(colors.border)
                         }
                     })
-                    .child(div().size(px(14.)).rounded_full().bg(if on {
+                    .child(div().size(knob).rounded_full().bg(if on {
                         colors.editor_background
                     } else {
                         colors.icon_muted
@@ -5168,7 +5231,7 @@ impl HubView {
                         .id(ElementId::Name(
                             format!("plugin-setting:{key}:{index}").into(),
                         ))
-                        .h(px(24.))
+                        .h(ui_px(24., cx))
                         .px(px(10.))
                         .flex()
                         .items_center()
@@ -5402,7 +5465,7 @@ impl HubView {
             let open = self.update_popover == Some(popover);
             h_flex()
                 .id(id)
-                .h(px(20.))
+                .h(ui_px(20., cx))
                 .px(px(6.))
                 .gap(px(3.))
                 .rounded(px(5.))
@@ -5770,7 +5833,7 @@ impl HubView {
             .id("title-bar")
             .flex_none()
             .w_full()
-            .h(px(TITLE_BAR_HEIGHT))
+            .h(ui_px(TITLE_BAR_HEIGHT, cx))
             .rounded_tl(corners.top_left)
             .rounded_tr(corners.top_right)
             .bg(if is_active {
@@ -6221,8 +6284,8 @@ impl Render for HubView {
                 .rounded_bl(corners.bottom_left)
                 .rounded_br(corners.bottom_right)
                 .text_color(colors.text)
-                .text_size(px(14.))
-                .line_height(px(21.))
+                .text_size(ui_px(14., cx))
+                .line_height(ui_px(21., cx))
                 .child(self.render_title_bar(window, cx))
                 .child(
                     div()
@@ -6530,6 +6593,35 @@ pub(crate) use crate::platform::open_in_editor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The traffic lights are where they always were at scale 1, centered
+    /// in a smaller title bar, and inside the native title bar at every
+    /// scale: in a bar too tall for that they stay 12 px down.
+    #[test]
+    fn traffic_lights_are_centered_while_the_native_title_bar_holds_them() {
+        let at = |scale: f32| {
+            traffic_light_position(&Settings {
+                ui_font_scale: scale,
+                ..Settings::default()
+            })
+        };
+        assert_eq!(at(1.), point(px(12.), px(11.)));
+        // A 30.4 px bar: 7 px above the lights and 7.4 px under them.
+        assert_eq!(at(0.8), point(px(12.), px(7.)));
+        assert_eq!(at(1.2), point(px(12.), px(12.)));
+        assert_eq!(at(2.), point(px(12.), px(12.)));
+        for tenth in 8..=20 {
+            let scale = tenth as f32 / 10.;
+            let top = at(scale).y;
+            let bar = px(TITLE_BAR_HEIGHT * scale);
+            assert!(top >= px(0.));
+            assert!(top + px(TRAFFIC_LIGHT_HEIGHT) <= px(NATIVE_TITLE_BAR_HEIGHT));
+            // Centered to the pixel, or as near to it as the native bar allows.
+            let centered = (bar - px(TRAFFIC_LIGHT_HEIGHT)) / 2.;
+            assert!(top <= centered + px(0.5));
+            assert!(top == px(12.) || (top - centered).abs() <= px(0.5));
+        }
+    }
 
     #[test]
     fn file_pane_width_is_clamped_when_read() {

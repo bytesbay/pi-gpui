@@ -20,10 +20,13 @@ use gpui::{
 use unicode_segmentation::*;
 
 use crate::attachments::{self, Attachment, AttachmentKind};
-use crate::ui::ActiveTheme as _;
+use crate::ui::{ActiveTheme as _, ui_px};
 
 pub const KEY_CONTEXT: &str = "TextInput";
+/// Height of a line of the field at interface scale 1.
 const LINE_HEIGHT: f32 = 22.;
+/// Room the height limit leaves for the padding above and below the lines.
+const MAX_HEIGHT_PADDING: f32 = 18.;
 const MAX_VISIBLE_LINES: f32 = 10.;
 /// A masked field wraps its dots up to this many rows, then scrolls.
 const MAX_MASKED_LINES: f32 = 3.;
@@ -1865,7 +1868,7 @@ impl TextInput {
             AttachmentKind::File => div()
                 .px(px(10.))
                 .py(px(6.))
-                .text_size(px(12.))
+                .text_size(ui_px(12., cx))
                 .text_color(colors.text_muted)
                 .child(
                     std::fs::read_link(&attachment.path)
@@ -1898,8 +1901,22 @@ impl TextInput {
     }
 }
 
+/// Padding above and below the lines: single-line fields sit inside other
+/// controls and are compact.
+fn padding_y(single_line: bool) -> f32 {
+    if single_line { 3. } else { 9. }
+}
+
+/// The tallest the field gets before it scrolls: `lines` lines and the
+/// padding around them. From the line height the field is drawn with, so the
+/// limit grows with the interface scale and never cuts a line off.
+fn max_height(lines: f32, line_height: Pixels) -> Pixels {
+    line_height * lines + px(MAX_HEIGHT_PADDING)
+}
+
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let line_height = ui_px(LINE_HEIGHT, cx);
         let max_lines = if self.single_line && self.masked {
             MAX_MASKED_LINES
         } else if self.single_line {
@@ -1966,18 +1983,17 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .text_size(px(if self.single_line { 13. } else { 15. }))
-            .line_height(px(LINE_HEIGHT))
+            .text_size(ui_px(if self.single_line { 13. } else { 15. }, cx))
+            .line_height(line_height)
             .child(
                 div()
                     .id("text-input-scroll")
                     .w_full()
-                    .max_h(px(LINE_HEIGHT * max_lines + 18.))
+                    .max_h(max_height(max_lines, line_height))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll_handle)
-                    // Single-line fields sit inside other controls: compact.
                     .px(px(if self.single_line { 8. } else { 12. }))
-                    .py(px(if self.single_line { 3. } else { 9. }))
+                    .py(px(padding_y(self.single_line)))
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -2072,6 +2088,33 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "fix the größe bug,  now\nsecond line";
+
+    /// With a limit that ignores the scale, a single-line field cuts its
+    /// text from about 1.5 and the composer shows half its lines at 2.
+    #[test]
+    fn the_height_limit_holds_its_lines_at_every_scale() {
+        use crate::settings::{MAX_UI_SCALE, MIN_UI_SCALE, Settings};
+        for scale in [MIN_UI_SCALE, 1., 1.2, MAX_UI_SCALE] {
+            let settings = Settings {
+                ui_font_scale: scale,
+                ..Settings::default()
+            };
+            let line_height = settings.ui_px(LINE_HEIGHT);
+            for (single_line, lines) in [
+                (true, 1.),
+                (true, MAX_MASKED_LINES),
+                (false, MAX_VISIBLE_LINES),
+            ] {
+                let content = line_height * lines + px(2. * padding_y(single_line));
+                assert!(
+                    max_height(lines, line_height) >= content,
+                    "{lines} lines at {scale}: {content:?} of text and padding"
+                );
+            }
+        }
+        // As before the scale existed.
+        assert_eq!(max_height(10., px(LINE_HEIGHT)), px(238.));
+    }
 
     #[test]
     fn word_navigation_skips_punctuation_and_spaces() {

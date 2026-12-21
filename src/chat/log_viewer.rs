@@ -30,6 +30,15 @@ pub(super) struct LogViewer {
     _load: Task<()>,
 }
 
+impl LogViewer {
+    /// The lines follow the interface scale, and the list keeps the heights
+    /// it measured, those of the lines out of view too: after a settings
+    /// change they are measured again, like the rows of the chat.
+    pub(super) fn remeasure(&self) {
+        self.list.reset(self.lines.len());
+    }
+}
+
 impl ChatView {
     pub(super) fn open_log(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Row::Tool { status, log, .. }) = self.rows.get(row) else {

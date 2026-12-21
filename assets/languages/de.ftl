@@ -651,12 +651,14 @@ settings-file-tabs-pane = Seitenbereich
 settings-fonts = Schriften
 settings-interface-font = Oberflächenschrift
 settings-interface-font-about = Schriftfamilie der ganzen Oberfläche. ".SystemUIFont" ist die Systemschrift.
+settings-interface-size = Größe der Oberfläche
+settings-interface-size-about = Macht die Oberfläche größer oder kleiner: Text, Symbole, Zeilen und Schaltflächen. Nachrichten und Code behalten ihre eigenen Größen.
 settings-message-size = Nachrichtengröße
 settings-message-size-about = Textgröße eigener Nachrichten und der Antworten des Agenten.
 settings-code-font = Code-Schrift
 settings-code-font-about = Schriftfamilie von Codeblöcken, Tool-Ausgaben und Inline-Code.
 settings-code-size = Codegröße
-settings-code-size-about = Textgröße von Codeblöcken und Tool-Ausgaben.
+settings-code-size-about = Textgröße von Codeblöcken in Nachrichten und von geöffneten Dateien.
 
 ## Settings: logging pi in to a model provider
 

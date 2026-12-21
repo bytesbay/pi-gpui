@@ -663,12 +663,14 @@ settings-file-tabs-pane = Panel boczny
 settings-fonts = Czcionki
 settings-interface-font = Czcionka interfejsu
 settings-interface-font-about = Krój czcionki całego interfejsu. ".SystemUIFont" to czcionka systemowa.
+settings-interface-size = Rozmiar interfejsu
+settings-interface-size-about = Powiększa lub pomniejsza interfejs: jego tekst, ikony, wiersze i przyciski. Wiadomości i kod zachowują własne rozmiary.
 settings-message-size = Rozmiar wiadomości
 settings-message-size-about = Rozmiar tekstu twoich wiadomości i odpowiedzi agenta.
 settings-code-font = Czcionka kodu
 settings-code-font-about = Krój czcionki bloków kodu, wyników narzędzi i kodu w wierszu.
 settings-code-size = Rozmiar kodu
-settings-code-size-about = Rozmiar tekstu bloków kodu i wyników narzędzi.
+settings-code-size-about = Rozmiar tekstu bloków kodu w wiadomościach i otwartych plików.
 
 ## Settings: logging pi in to a model provider
 

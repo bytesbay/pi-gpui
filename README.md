@@ -98,7 +98,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘1` … `⌘9` | Switch to the n-th open session tab (hold `⌘` to see numbers) |
 | hold `⌘` | Every project shows its `+` (new session), and a session row deletes in one click; on Windows and Linux hold `Ctrl` |
 | `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). File → Reload All Sessions reloads every project |
-| `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json` |
+| `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
 | `⌘B` / `⌘R` | Show or hide the left / right panel |
 | `⌘⇧T` | Session tree |
 | `⌘F` | Find in this session (`↩` / `⇧↩` next and previous match, `esc` closes) |
@@ -130,11 +130,14 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "file_tabs": "tabs",            // "tabs" in the main tab bar, "pane" in a side pane next to the chat
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
+  "ui_font_scale": 1,             // size of the interface, 0.8 to 2; messages and code keep their own sizes
   "pi_setups": [                  // optional, see below
     { "name": "Work", "agent_dir": "~/.pi/work", "projects": ["~/code/acme"] },
   ],
 }
 ```
+
+`ui_font_scale` makes the interface bigger or smaller: its text, icons, and the rows and buttons that hold them. Change it with "Interface size" on the Settings page or in this file. Messages and code are not part of it: `agent_font_size` ("Message size") and `buffer_font_size` ("Code size") set their sizes, and `⌘+` / `⌘−` / `⌘0` change those two and leave the interface size as it is.
 
 ### pi setups
 

@@ -607,12 +607,14 @@ settings-file-tabs-pane = 侧边窗格
 settings-fonts = 字体
 settings-interface-font = 界面字体
 settings-interface-font-about = 整个界面使用的字体。".SystemUIFont" 表示系统字体。
+settings-interface-size = 界面大小
+settings-interface-size-about = 放大或缩小界面：文字、图标、行和按钮。消息和代码保持各自的字号。
 settings-message-size = 消息字号
 settings-message-size-about = 你的消息和智能体回答的文字大小。
 settings-code-font = 代码字体
 settings-code-font-about = 代码块、工具输出和行内代码使用的字体。
 settings-code-size = 代码字号
-settings-code-size-about = 代码块和工具输出的文字大小。
+settings-code-size-about = 消息中代码块和已打开文件的文字大小。
 
 ## Settings: logging pi in to a model provider
 

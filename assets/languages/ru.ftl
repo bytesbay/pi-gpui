@@ -664,12 +664,14 @@ settings-file-tabs-pane = Боковая панель
 settings-fonts = Шрифты
 settings-interface-font = Шрифт интерфейса
 settings-interface-font-about = Шрифт всего интерфейса. ".SystemUIFont" означает системный шрифт.
+settings-interface-size = Размер интерфейса
+settings-interface-size-about = Делает интерфейс крупнее или мельче: его текст, значки, строки и кнопки. Сообщения и код сохраняют свои размеры.
 settings-message-size = Размер сообщений
 settings-message-size-about = Размер текста ваших сообщений и ответов агента.
 settings-code-font = Шрифт кода
 settings-code-font-about = Шрифт блоков кода, вывода инструментов и кода в строке.
 settings-code-size = Размер кода
-settings-code-size-about = Размер текста в блоках кода и выводе инструментов.
+settings-code-size-about = Размер текста в блоках кода в сообщениях и в открытых файлах.
 
 ## Settings: logging pi in to a model provider
 

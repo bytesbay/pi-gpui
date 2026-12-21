@@ -634,12 +634,14 @@ settings-file-tabs-pane = サイドペイン
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
+settings-interface-size = インターフェースのサイズ
+settings-interface-size-about = インターフェースを拡大・縮小します：テキスト、アイコン、行、ボタン。メッセージとコードはそれぞれのサイズのままです。
 settings-message-size = メッセージサイズ
 settings-message-size-about = あなたのメッセージとエージェントの回答の文字サイズ。
 settings-code-font = コードフォント
 settings-code-font-about = コードブロック・ツール出力・インラインコードのフォントファミリー。
 settings-code-size = コードサイズ
-settings-code-size-about = コードブロックとツール出力の文字サイズ。
+settings-code-size-about = メッセージ内のコードブロックと開いたファイルの文字サイズ。
 
 ## 設定: pi をモデルプロバイダーにログイン
 
