@@ -581,6 +581,9 @@ file-image-failed = Не ўдалося паказаць выяву: { $error }
 file-image-too-large = Гэтая выява завялікая, каб паказаць яе тут.
 file-preview = Прагляд
 file-source = Крыніца
+file-wrap = Перанос
+file-wrap-hint-on = Доўгія радкі пераносяцца
+file-wrap-hint-off = Доўгія радкі пракручваюцца па гарызанталі
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->

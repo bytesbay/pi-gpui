@@ -556,6 +556,9 @@ file-image-failed = 画像を表示できませんでした: { $error }
 file-image-too-large = この画像は大きすぎるため、ここでは表示できません。
 file-preview = プレビュー
 file-source = ソース
+file-wrap = 折り返し
+file-wrap-hint-on = 長い行を折り返します
+file-wrap-hint-off = 長い行を横にスクロールします
 # { $count } は数値で文の形を選びます。{ $shown } は読みやすい形で書いた
 # { $count }: 「1,204」。
 file-status-lines = { $count ->

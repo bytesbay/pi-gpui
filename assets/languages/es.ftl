@@ -570,6 +570,9 @@ file-image-failed = No se pudo mostrar la imagen: { $error }
 file-image-too-large = Esta imagen es demasiado grande para mostrarla aquí.
 file-preview = Vista previa
 file-source = Código
+file-wrap = Ajuste
+file-wrap-hint-on = Las líneas largas se ajustan
+file-wrap-hint-off = Las líneas largas se desplazan horizontalmente
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->
