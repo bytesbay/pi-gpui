@@ -18,13 +18,133 @@ use syntect::highlighting::{
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
-use crate::ui::SyntaxColors;
+use crate::ui::{SyntaxColors, ThemeColors};
 
 /// Larger blocks are shown plain; highlighting them would cost frames.
 const MAX_HIGHLIGHTED_BYTES: usize = 100_000;
 const CACHE_LIMIT: usize = 256;
+/// Lines and bytes scanned when sniffing whether a tool output is a diff.
+const MAX_DIFF_SNIFF_LINES: usize = 200;
+const MAX_DIFF_SNIFF_BYTES: usize = 64 * 1024;
 
 pub type Highlights = Rc<Vec<(Range<usize>, Hsla)>>;
+pub type StyledHighlight = (Range<usize>, Hsla, Option<Hsla>);
+pub type DiffHighlights = Rc<Vec<StyledHighlight>>;
+
+pub fn is_diff_language(language: Option<&str>) -> bool {
+    language.is_some_and(|language| {
+        language.eq_ignore_ascii_case("diff") || language.eq_ignore_ascii_case("patch")
+    })
+}
+
+/// Foreground and optional background tint for one line of a diff.
+///
+/// Covers standard unified diffs (`+`, `-`, `@@`, `diff --git`, `---`, `+++`)
+/// and pi's line-numbered `edit` diffs (`+42 ...`, `-42 ...`).
+pub fn diff_line_style(line: &str, colors: &ThemeColors) -> Option<(Hsla, Option<Hsla>)> {
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("@@ ") || trimmed == "@@" {
+        return Some((
+            colors.text_accent,
+            Some(colors.info_background.opacity(0.5)),
+        ));
+    }
+    if trimmed.starts_with("diff --git ")
+        || trimmed.starts_with("index ")
+        || trimmed.starts_with("--- ")
+        || trimmed.starts_with("+++ ")
+        || trimmed == "---"
+        || trimmed == "+++"
+    {
+        return Some((colors.text_muted, None));
+    }
+    if trimmed.starts_with('+') {
+        return Some((colors.success, Some(colors.success.opacity(0.12))));
+    }
+    if trimmed.starts_with('-') {
+        return Some((colors.error, Some(colors.error.opacity(0.12))));
+    }
+    None
+}
+
+/// Line-level diff highlights (foreground + background tint) for `diff`/`patch`
+/// code blocks and diff tool outputs. Cached by content like `highlight`, so a
+/// block re-rendered every frame is classified once.
+pub fn highlight_diff(text: &str, colors: &ThemeColors) -> DiffHighlights {
+    if text.len() > MAX_HIGHLIGHTED_BYTES {
+        return DiffHighlights::default();
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (
+        text,
+        colors.text_accent,
+        colors.text_muted,
+        colors.info_background,
+        colors.success,
+        colors.error,
+    )
+        .hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some(cached) = DIFF_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return cached;
+    }
+    let mut spans = Vec::new();
+    let mut offset = 0;
+    for line in LinesWithEndings::from(text) {
+        let len = line.len();
+        let trimmed_len = line.trim_end_matches(['\r', '\n']).len();
+        if trimmed_len > 0
+            && let Some((color, background)) = diff_line_style(line, colors)
+        {
+            spans.push((offset..offset + trimmed_len, color, background));
+        }
+        offset += len;
+    }
+    let spans = Rc::new(spans);
+    DIFF_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, spans.clone());
+    });
+    spans
+}
+
+/// Whether `text` looks like a diff. Inspects at most the first
+/// `MAX_DIFF_SNIFF_LINES` lines and `MAX_DIFF_SNIFF_BYTES` bytes, so
+/// multi-megabyte logs stay fast.
+///
+/// Outside `edit` tools, requires unified diff markers (`diff --git`, a hunk
+/// header, or `---` directly followed by `+++`) so normal shell output with
+/// flags, bullet lists or `--- FAIL` lines is never miscolored.
+pub fn looks_like_diff(text: &str, is_edit_tool: bool) -> bool {
+    let mut end = text.len().min(MAX_DIFF_SNIFF_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut previous_was_old_header = false;
+    for line in text[..end].lines().take(MAX_DIFF_SNIFF_LINES) {
+        if line.starts_with("diff --git ")
+            || (line.starts_with("@@ -") && line[4..].contains(" @@"))
+            || (previous_was_old_header && line.starts_with("+++ "))
+        {
+            return true;
+        }
+        previous_was_old_header = line.starts_with("--- ");
+        if is_edit_tool
+            && !line.starts_with("---")
+            && !line.starts_with("+++")
+            && (line.starts_with('+') || line.starts_with('-'))
+        {
+            return true;
+        }
+    }
+    false
+}
 
 fn syntaxes() -> &'static SyntaxSet {
     static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
@@ -41,6 +161,7 @@ pub fn preload() {
 
 thread_local! {
     static CACHE: RefCell<HashMap<u64, Highlights>> = RefCell::new(HashMap::new());
+    static DIFF_CACHE: RefCell<HashMap<u64, DiffHighlights>> = RefCell::new(HashMap::new());
 }
 
 /// Colored ranges for `code`, or `None` for unknown languages. Results are
@@ -226,5 +347,59 @@ mod tests {
         }
         assert!(highlight(code, Some("no-such-language"), &colors).is_none());
         assert!(highlight(code, None, &colors).is_none());
+    }
+
+    #[test]
+    fn diff_lines_get_colors_and_plain_shell_output_does_not() {
+        let colors = crate::ui::Theme::ayu_dark().colors;
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n context\n";
+        assert!(is_diff_language(Some("diff")));
+        assert!(is_diff_language(Some("PATCH")));
+        assert!(!is_diff_language(Some("rust")));
+        assert!(looks_like_diff(diff, false));
+        assert!(!looks_like_diff("- bullet one\n- bullet two\n", false));
+        assert!(looks_like_diff(
+            "Successfully edited\n-12 old\n+12 new\n",
+            true
+        ));
+        // Headers without `diff --git` or a hunk count only as a pair.
+        assert!(looks_like_diff("--- a/x\n+++ b/x\n-old\n+new\n", false));
+        assert!(!looks_like_diff(
+            "--- FAIL: TestMatches (0.02s)\n- bullet\n+++ build ok\n",
+            false
+        ));
+        assert!(!looks_like_diff("@@ -not a hunk\n- item\n", false));
+        // A diff past the sniffing window is left plain.
+        let late = format!("{}diff --git a/x b/x\n", "x\n".repeat(MAX_DIFF_SNIFF_LINES));
+        assert!(!looks_like_diff(&late, false));
+
+        let spans = highlight_diff(diff, &colors);
+        assert!(Rc::ptr_eq(&spans, &highlight_diff(diff, &colors)));
+        let style_of = |needle: &str| {
+            let start = diff.find(needle).unwrap();
+            spans
+                .iter()
+                .find(|(range, _, _)| range.start <= start && start < range.end)
+                .map(|(_, color, bg)| (*color, *bg))
+        };
+        assert_eq!(style_of("diff --git"), Some((colors.text_muted, None)));
+        assert_eq!(style_of("--- a/"), Some((colors.text_muted, None)));
+        assert_eq!(style_of("+++ b/"), Some((colors.text_muted, None)));
+        assert_eq!(
+            style_of("@@ -1,2"),
+            Some((
+                colors.text_accent,
+                Some(colors.info_background.opacity(0.5))
+            ))
+        );
+        assert_eq!(
+            style_of("-old"),
+            Some((colors.error, Some(colors.error.opacity(0.12))))
+        );
+        assert_eq!(
+            style_of("+new"),
+            Some((colors.success, Some(colors.success.opacity(0.12))))
+        );
+        assert_eq!(style_of("context"), None);
     }
 }

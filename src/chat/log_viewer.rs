@@ -18,6 +18,9 @@ pub(super) struct LogViewer {
     source: Option<Arc<str>>,
     /// The whole text shown, for copying.
     text: Arc<str>,
+    /// The text shown is a diff, so its lines get diff colors. Decided when
+    /// the text changes, not on every frame.
+    is_diff: bool,
     loading: bool,
     /// The file held more than the viewer reads.
     cut_bytes: u64,
@@ -40,6 +43,7 @@ impl ChatView {
             lines: Vec::new(),
             source: None,
             text: Arc::from(""),
+            is_diff: false,
             loading: false,
             cut_bytes: 0,
             error: None,
@@ -70,7 +74,7 @@ impl ChatView {
         let Some(viewer) = &mut self.log_viewer else {
             return;
         };
-        let Some(Row::Tool { log, .. }) = self.rows.get(viewer.row) else {
+        let Some(Row::Tool { name, log, .. }) = self.rows.get(viewer.row) else {
             return;
         };
         if viewer.loading
@@ -101,6 +105,7 @@ impl ChatView {
             viewer.list.reset(lines.len());
         }
         viewer.lines = lines;
+        viewer.is_diff = crate::highlight::looks_like_diff(&log.text, name == "edit");
         viewer.text = log.text.clone();
         viewer.source = Some(log.text.clone());
     }
@@ -110,12 +115,13 @@ impl ChatView {
         let Some(viewer) = &mut self.log_viewer else {
             return;
         };
-        let Some(Row::Tool { log, .. }) = self.rows.get(viewer.row) else {
+        let Some(Row::Tool { name, log, .. }) = self.rows.get(viewer.row) else {
             return;
         };
         let Some(file) = log.file.clone() else {
             return;
         };
+        let is_edit = name == "edit";
         viewer.loading = true;
         let row = viewer.row;
         let read = cx.background_spawn(async move { read_tail(&file) });
@@ -134,6 +140,7 @@ impl ChatView {
                             .map(|line| SharedString::from(line.to_string()))
                             .collect();
                         viewer.list.reset(viewer.lines.len());
+                        viewer.is_diff = crate::highlight::looks_like_diff(&text, is_edit);
                         viewer.text = Arc::from(text);
                         viewer.source = None;
                         viewer.cut_bytes = cut_bytes;
@@ -223,10 +230,11 @@ impl ChatView {
             let font = crate::settings::Settings::get(cx)
                 .buffer_font_family
                 .clone();
+            let is_diff = viewer.is_diff;
             let scrollbar = Scrollbar::new("log-scrollbar", viewer.list.clone());
             let lines = list(
                 viewer.list.clone(),
-                cx.processor(move |this, index: usize, _, _| {
+                cx.processor(move |this, index: usize, _, cx| {
                     let Some(line) = this
                         .log_viewer
                         .as_ref()
@@ -234,18 +242,35 @@ impl ChatView {
                     else {
                         return div().into_any_element();
                     };
+                    let diff_style = is_diff
+                        .then(|| crate::highlight::diff_line_style(line, &cx.theme().colors))
+                        .flatten();
+                    let text = if line.is_empty() {
+                        SharedString::new_static(" ")
+                    } else {
+                        line.clone()
+                    };
+                    let spans = diff_style
+                        .map(|(color, _)| {
+                            vec![(
+                                0..text.len(),
+                                crate::selectable::SpanStyle {
+                                    color: Some(color),
+                                    ..Default::default()
+                                },
+                            )]
+                        })
+                        .unwrap_or_default();
                     div()
                         .px(px(14.))
+                        .when_some(diff_style.and_then(|(_, bg)| bg), |this, bg| this.bg(bg))
                         .child(
                             SelectableText::new(
                                 SharedString::from(format!("log:{row}:{index}")),
-                                if line.is_empty() {
-                                    SharedString::new_static(" ")
-                                } else {
-                                    line.clone()
-                                },
+                                text,
                                 &this.selection,
                             )
+                            .spans(spans)
                             .size(LabelSize::XSmall)
                             .monospace(),
                         )

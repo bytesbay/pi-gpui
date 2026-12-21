@@ -342,6 +342,7 @@ impl Builder {
                 code,
                 strike: self.strike > 0,
                 color: None,
+                background: None,
                 link: self.links.last().cloned(),
             }
         };
@@ -735,7 +736,22 @@ impl Renderer<'_> {
         edges: Edges,
     ) -> AnyElement {
         let colors = &self.cx.theme().colors;
-        let spans: Vec<(Range<usize>, SpanStyle)> =
+        let spans: Vec<(Range<usize>, SpanStyle)> = if crate::highlight::is_diff_language(language)
+        {
+            crate::highlight::highlight_diff(text, colors)
+                .iter()
+                .map(|(range, color, background)| {
+                    (
+                        range.clone(),
+                        SpanStyle {
+                            color: Some(*color),
+                            background: *background,
+                            ..SpanStyle::default()
+                        },
+                    )
+                })
+                .collect()
+        } else {
             crate::highlight::highlight(text, language, &colors.syntax)
                 .map(|highlights| {
                     highlights
@@ -751,7 +767,8 @@ impl Renderer<'_> {
                         })
                         .collect()
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+        };
         let code = text.to_string();
         let group = SharedString::from(format!("{key}:code"));
         let mut scroller = div()
