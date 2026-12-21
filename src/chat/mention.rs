@@ -290,6 +290,8 @@ pub(super) fn matching(entries: &[MentionEntry], query: &str) -> Vec<usize> {
     let mut ranked: Vec<(u8, usize, usize, usize, usize)> = entries
         .iter()
         .enumerate()
+        // A folder just picked (`@src/`) lists what is inside it, not itself.
+        .filter(|(_, entry)| !(entry.is_dir && entry.lower_path == normalized))
         .filter_map(|(index, entry)| {
             let (rank, penalty) = match_rank(entry, &normalized)?;
             Some((rank, penalty, entry.depth, entry.lower_path.len(), index))
@@ -593,8 +595,9 @@ mod tests {
         assert_eq!(names("")[..4], ["docs/", "src/", "Cargo.toml", "README.md"]);
         // Basename prefix puts `src/chat/` and `src/chat.rs` first.
         assert_eq!(names("chat")[..2], ["src/chat/", "src/chat.rs"]);
-        // Path prefix finds entries inside `src/chat/`.
+        // Path prefix finds entries inside `src/chat/`, without the folder itself.
         assert!(names("src/chat/").contains(&"src/chat/slash.rs".to_string()));
+        assert!(!names("src/chat/").contains(&"src/chat/".to_string()));
         // Backslashes normalize to `/` for Windows-style typing.
         assert!(names("src\\chat\\sl").contains(&"src/chat/slash.rs".to_string()));
         // Fuzzy subsequence finds nested files.
