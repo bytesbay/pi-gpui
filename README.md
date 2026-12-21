@@ -63,7 +63,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`.
 - Skills anywhere in a message, and several at once: type `/` in the middle of a sentence to pick one. pi itself loads a skill only from `/skill:name` at the very start; for the others the app puts their instructions before your message, the same way.
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it.
-- Read-only file tabs from the Files panel: text with syntax colors, Markdown with a Source/Preview toggle, and images or SVGs. A tab reloads when the file changes on disk, and "Open in editor" is still there.
+- Read-only file tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there.
 - Session tree with keyboard navigation and branch summaries.
 - Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one.
 - Search every session of every project (`⌘⇧F`), like Zed's project search: plain text or a regular expression, match case and whole words. Matching lines are grouped by session; `↩` or a click opens the session at that line. Your messages and pi's answers are searched, tool output is not.
@@ -106,6 +106,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘⇧M` | Model and thinking level |
 | `⌘⇧E` | Expand or collapse step details |
 | `↩` / `⇧↩` | Send / new line (sending while pi works steers it) |
+| `↑` / `↓` | In an empty message field, step through your earlier messages in this session, as in pi's terminal |
 | `Esc` | Stop the run |
 | `/` | Command menu |
 
@@ -208,6 +209,7 @@ The Linux app is the same code as the Mac app. What differs:
 - Settings, projects and plugins live in `~/.config/pi-gpui` (or `$XDG_CONFIG_HOME/pi-gpui`).
 - Deleted sessions go to the Trash through `gio`, `kioclient` or `trash-put`; without any of them nothing is deleted.
 - Pasting files copied in a file manager needs `wl-clipboard` (`wl-paste`) on Wayland or `xclip` on X11; without them only text and images paste.
+- Copying with the mouse on Wayland uses `wl-clipboard` (`wl-copy`) when it is installed; without it the toolkit clipboard is used, which some compositors only accept after a recent key press.
 - Only one app runs per user: starting `pi-gpui` again, with a folder or a `pi-gpui://` link, hands it to the running app.
 - A copy that was not installed into a `pi-gpui.app` folder (a distro package, a `cargo build`) does not update itself.
 

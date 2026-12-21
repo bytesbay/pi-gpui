@@ -581,6 +581,28 @@ file-image-failed = Не вдалося показати зображення: {
 file-image-too-large = Це зображення завелике, щоб показати його тут.
 file-preview = Перегляд
 file-source = Джерело
+file-wrap = Перенос
+file-wrap-hint-on = Довгі рядки переносяться
+file-wrap-hint-off = Довгі рядки прокручуються горизонтально
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } рядок
+    [few] { $shown } рядки
+   *[many] { $shown } рядків
+}
+file-status-chars = { $count ->
+    [one] { $shown } символ
+    [few] { $shown } символи
+   *[many] { $shown } символів
+}
+file-status-eol-mixed = змішані закінчення рядків
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } Б
+file-status-kilobytes = { $size } КБ
+file-status-megabytes = { $size } МБ
+file-status-gigabytes = { $size } ГБ
 
 ## Settings
 

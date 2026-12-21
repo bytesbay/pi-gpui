@@ -341,9 +341,10 @@ impl ChatView {
                                         .icon_size(IconSize::XSmall)
                                         .tooltip(Tooltip::text(t!("log-copy-the-log")))
                                         .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            crate::platform::write_clipboard(
+                                                cx,
                                                 copy_text.to_string(),
-                                            ))
+                                            )
                                         }),
                                 )
                                 .child(

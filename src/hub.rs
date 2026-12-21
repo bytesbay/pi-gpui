@@ -70,6 +70,8 @@ mod login;
 mod search;
 mod setups_page;
 
+pub(crate) use search::thousands;
+
 /// ⌘1…⌘9: the n-th open session tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = hub, no_json)]
@@ -4221,9 +4223,7 @@ impl HubView {
                             Button::new(id, t!("setup-copy"))
                                 .style(ButtonStyle::Filled)
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy.clone(),
-                                    ))
+                                    crate::platform::write_clipboard(cx, copy.clone())
                                 }),
                         ),
                 )
