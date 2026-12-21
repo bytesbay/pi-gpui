@@ -12,7 +12,7 @@ mod slash;
 mod tree;
 mod usage;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -525,8 +525,8 @@ pub struct ChatView {
     slash_scroll: ScrollHandle,
     /// Position while stepping through previous user messages with Up/Down.
     history_index: Option<usize>,
-    /// Exact composer text placed by history navigation; any edit or cursor
-    /// move off the end leaves history mode so user edits are never overwritten.
+    /// Exact composer text placed by history navigation; any edit leaves
+    /// history mode, so Up and Down never overwrite text the user typed.
     history_recalled: Option<SharedString>,
     compacting: bool,
     tree: Option<TreeView>,
@@ -611,19 +611,13 @@ impl ChatView {
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
-            if this.history_index.is_some() {
-                let state = composer.read(cx);
-                let text = state.text();
-                let at_end = state.cursor() == Some(text.len());
-                if !at_end || this.history_recalled.as_ref() != Some(&text) {
-                    this.history_index = None;
-                    this.history_recalled = None;
-                }
+            if this.history_index.is_some()
+                && this.history_recalled.as_ref() != Some(&composer.read(cx).text())
+            {
+                this.history_index = None;
+                this.history_recalled = None;
             }
-            let passthrough = !this.slash_matches(cx).is_empty() || this.history_passthrough(cx);
-            composer.update(cx, |composer, _| {
-                composer.set_vertical_passthrough(passthrough)
-            });
+            this.sync_composer_vertical_passthrough(cx);
             cx.notify();
         });
         // Plugin buttons in the composer reflect plugin state (e.g. recording),
@@ -1847,10 +1841,15 @@ impl ChatView {
         self.composer.read(cx).text().is_empty() && self.has_prompt_history()
     }
 
+    /// Up and Down go to the slash menu while it is open; prompt history only
+    /// gets them at the first and last row, so a recalled multi-line message
+    /// can still be walked line by line.
     fn sync_composer_vertical_passthrough(&mut self, cx: &mut Context<Self>) {
-        let passthrough = !self.slash_matches(cx).is_empty() || self.history_passthrough(cx);
+        let menu_open = !self.slash_matches(cx).is_empty();
+        let history = !menu_open && self.history_passthrough(cx);
         self.composer.update(cx, |composer, _| {
-            composer.set_vertical_passthrough(passthrough)
+            composer.set_vertical_passthrough(menu_open);
+            composer.set_edge_passthrough(history);
         });
     }
 
@@ -1881,8 +1880,14 @@ impl ChatView {
             Some(index) => {
                 let normalized: SharedString = entries[index].replace("\r\n", "\n").into();
                 self.history_recalled = Some(normalized.clone());
-                self.composer
-                    .update(cx, |composer, cx| composer.set_text(normalized, cx));
+                // Like pi's terminal: the cursor lands where the next press
+                // in the same direction leaves the message.
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_text(normalized, cx);
+                    if delta < 0 {
+                        composer.move_cursor_to_start(cx);
+                    }
+                });
             }
             None => {
                 self.history_recalled = None;
@@ -3783,6 +3788,10 @@ impl ChatView {
         let slash_menu =
             (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx));
         let history_active = slash_menu.is_none() && self.history_passthrough(cx);
+        // Opening a dialog, the tree or the model picker turns history off too.
+        self.composer.update(cx, |composer, _| {
+            composer.set_edge_passthrough(history_active)
+        });
         let has_text = !self.composer.read(cx).text().trim().is_empty();
 
         // Fixed height, so the list does not jump when activity appears.
@@ -4664,24 +4673,23 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     }
 }
 
-/// Previous user prompts in chronological order, collapsing consecutive
-/// duplicates and restoring `/skill:` commands from expanded skill blocks.
+/// Previous user prompts in chronological order, restoring `/skill:` commands
+/// from expanded skill blocks. Like pi's terminal, a repeated prompt appears
+/// once, at the place it was last sent.
 fn collect_prompt_history(rows: &[Row]) -> Vec<String> {
+    let mut seen = HashSet::new();
     let mut history: Vec<String> = Vec::new();
-    for row in rows {
+    for row in rows.iter().rev() {
         let Row::User { text, .. } = row else {
             continue;
         };
         let typed = sessions::typed_text(text);
         let trimmed = typed.trim();
-        if trimmed.is_empty() {
-            continue;
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            history.push(trimmed.to_string());
         }
-        if history.last().is_some_and(|previous| previous == trimmed) {
-            continue;
-        }
-        history.push(trimmed.to_string());
     }
+    history.reverse();
     history
 }
 
@@ -4694,7 +4702,8 @@ fn step_history_index(current: Option<usize>, len: usize, delta: isize) -> Optio
     if delta < 0 {
         match current {
             None => Some(len - 1),
-            Some(index) => Some(index.saturating_sub(1)),
+            // The history can shrink while browsing (moving in the session tree).
+            Some(index) => Some(index.min(len).saturating_sub(1)),
         }
     } else if delta > 0 {
         match current {
@@ -4861,7 +4870,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_history_deduplicates_consecutive_entries_and_steps_cleanly() {
+    fn prompt_history_keeps_last_occurrence_and_steps_cleanly() {
         let user = |text: &str| Row::User {
             at: None,
             text: SharedString::from(text.to_string()),
@@ -4875,10 +4884,11 @@ mod tests {
             user(
                 "<skill name=\"commit\" location=\"/tmp/SKILL.md\">\nReferences are relative to /tmp.\n\nbody\n</skill>\n\nfix bug",
             ),
+            user("second"),
             user("first"),
         ];
         let history = collect_prompt_history(&rows);
-        assert_eq!(history, vec!["first", "/skill:commit fix bug", "first"]);
+        assert_eq!(history, vec!["/skill:commit fix bug", "second", "first"]);
 
         // Stepping Up from empty starts at the newest and stops at 0.
         assert_eq!(step_history_index(None, 3, -1), Some(2));
@@ -4891,5 +4901,8 @@ mod tests {
         assert_eq!(step_history_index(None, 3, 1), None);
         // Empty history stays None.
         assert_eq!(step_history_index(None, 0, -1), None);
+        // A history that shrank while browsing never yields an index past its end.
+        assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
+        assert_eq!(step_history_index(Some(5), 3, 1), None);
     }
 }

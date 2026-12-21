@@ -331,6 +331,9 @@ pub struct TextInput {
     /// Up and Down go to the parent even in a multi-line field (e.g. while a
     /// completion menu is open).
     vertical_passthrough: bool,
+    /// Up on the first row and Down on the last row go to the parent (prompt
+    /// history) instead of jumping to the start or end of the text.
+    edge_passthrough: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -373,6 +376,7 @@ impl TextInput {
             single_line: false,
             masked: false,
             vertical_passthrough: false,
+            edge_passthrough: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -553,6 +557,10 @@ impl TextInput {
         self.vertical_passthrough = passthrough;
     }
 
+    pub fn set_edge_passthrough(&mut self, passthrough: bool) {
+        self.edge_passthrough = passthrough;
+    }
+
     pub fn text(&self) -> SharedString {
         self.content.clone()
     }
@@ -589,9 +597,15 @@ impl TextInput {
         self.content = self.normalize(text.into().as_ref()).into();
         let end = self.content.len();
         self.select_range(end..end, false);
+        // A column kept from the old text means nothing in the new one.
+        self.goal_x = None;
         self.marked_range = None;
         self.plugin_insertion = None;
         cx.notify();
+    }
+
+    pub fn move_cursor_to_start(&mut self, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
     }
 
     /// Clears the field. Undoable, so a message sent by mistake can be recovered.
@@ -953,6 +967,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(0, cx),
         }
     }
@@ -969,6 +984,7 @@ impl TextInput {
                 self.move_to(target, cx);
                 self.goal_x = goal_x;
             }
+            None if self.edge_passthrough => cx.propagate(),
             None => self.move_to(self.content.len(), cx),
         }
     }
