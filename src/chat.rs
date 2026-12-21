@@ -3,6 +3,7 @@
 mod dialog;
 mod find;
 mod log_viewer;
+pub(crate) mod mention;
 mod overlays;
 mod plugin_form;
 mod plugin_prompt;
@@ -15,6 +16,7 @@ mod usage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -523,6 +525,13 @@ pub struct ChatView {
     /// Composer text at which the user closed the menu with Esc.
     slash_dismissed: Option<SharedString>,
     slash_scroll: ScrollHandle,
+    /// Project file index for `@` mentions, loaded lazily in the background.
+    mention_state: mention::IndexState,
+    mention_highlight: usize,
+    /// Composer text at which the user closed the `@` menu with Esc.
+    mention_dismissed: Option<SharedString>,
+    mention_scroll: ScrollHandle,
+    _mention_task: Task<()>,
     /// Position while stepping through previous user messages with Up/Down.
     history_index: Option<usize>,
     /// Exact composer text placed by history navigation; any edit leaves
@@ -607,10 +616,18 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(composer_placeholder(), cx).with_attachments());
+        let composer = cx.new(|cx| {
+            TextInput::new(composer_placeholder(), cx)
+                .with_attachments()
+                .with_mentions()
+        });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
+            this.mention_highlight = 0;
+            if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
+                this.ensure_mention_index(cx);
+            }
             if this.history_index.is_some()
                 && this.history_recalled.as_ref() != Some(&composer.read(cx).text())
             {
@@ -693,6 +710,11 @@ impl ChatView {
             slash_highlight: 0,
             slash_dismissed: None,
             slash_scroll: ScrollHandle::new(),
+            mention_state: mention::IndexState::Unloaded,
+            mention_highlight: 0,
+            mention_dismissed: None,
+            mention_scroll: ScrollHandle::new(),
+            _mention_task: Task::ready(()),
             history_index: None,
             history_recalled: None,
             compacting: false,
@@ -1146,6 +1168,10 @@ impl ChatView {
         }
         if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
             self.accept_slash(index, true, window, cx);
+            return;
+        }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
             return;
         }
         // Chips for pasted files and images become their paths here.
@@ -1790,6 +1816,9 @@ impl ChatView {
     fn move_slash_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count = self.slash_matches(cx).len();
         if count == 0 {
+            if self.move_mention_highlight(delta, cx) {
+                return;
+            }
             cx.propagate();
             return;
         }
@@ -1808,19 +1837,149 @@ impl ChatView {
     }
 
     fn slash_complete(&mut self, _: &SlashComplete, window: &mut Window, cx: &mut Context<Self>) {
-        match self.slash_matches(cx).get(self.slash_highlight) {
-            Some(&index) => self.accept_slash(index, false, window, cx),
-            None => cx.propagate(),
+        if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
+            self.accept_slash(index, false, window, cx);
+            return;
         }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
+            return;
+        }
+        cx.propagate();
     }
 
     fn slash_dismiss(&mut self, _: &SlashDismiss, _: &mut Window, cx: &mut Context<Self>) {
-        if self.slash_matches(cx).is_empty() {
-            cx.propagate();
+        if !self.slash_matches(cx).is_empty() {
+            self.slash_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
             return;
         }
-        self.slash_dismissed = Some(self.composer.read(cx).text());
-        self.sync_composer_vertical_passthrough(cx);
+        if !self.mention_matches(cx).is_empty() || self.mention_loading_visible(cx) {
+            self.mention_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
+            return;
+        }
+        cx.propagate();
+    }
+
+    /// The `@query` being typed at the cursor, as its range and query string.
+    pub(super) fn mention_token(&self, cx: &App) -> Option<(std::ops::Range<usize>, String)> {
+        // A recalled message keeps Up and Down for history, like the slash menu.
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
+            return None;
+        }
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        if self.mention_dismissed.as_ref() == Some(&text) {
+            return None;
+        }
+        let cursor = composer.cursor()?;
+        if composer.has_committed_mention_ending_at(cursor) {
+            return None;
+        }
+        let (start, query) = mention::typed_token(&text, cursor)?;
+        Some((start..cursor, query.to_string()))
+    }
+
+    fn mention_matches(&self, cx: &App) -> Vec<usize> {
+        let mention::IndexState::Loaded {
+            entries, matches, ..
+        } = &self.mention_state
+        else {
+            return Vec::new();
+        };
+        let Some((_, query)) = self.mention_token(cx) else {
+            return Vec::new();
+        };
+        matches.matching(entries, &query)
+    }
+
+    fn mention_loading_visible(&self, cx: &App) -> bool {
+        matches!(self.mention_state, mention::IndexState::Loading)
+            && self.mention_token(cx).is_some()
+    }
+
+    fn ensure_mention_index(&mut self, cx: &mut Context<Self>) {
+        match &mut self.mention_state {
+            mention::IndexState::Loading => return,
+            mention::IndexState::Loaded {
+                loaded_at,
+                refreshing,
+                ..
+            } => {
+                if *refreshing || loaded_at.elapsed() < mention::INDEX_TTL {
+                    return;
+                }
+                *refreshing = true;
+            }
+            mention::IndexState::Unloaded => {
+                self.mention_state = mention::IndexState::Loading;
+            }
+        }
+        let workspace = self.workspace.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let load = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move { mention::list_workspace_files(&workspace, &cancel) }
+        });
+        self._mention_task = cx.spawn(async move |this, cx| {
+            let _cancel = mention::CancelOnDrop(cancel);
+            let entries = load.await;
+            this.update(cx, |this, cx| {
+                let was_loading = matches!(this.mention_state, mention::IndexState::Loading);
+                this.mention_state = mention::IndexState::Loaded {
+                    entries,
+                    loaded_at: Instant::now(),
+                    refreshing: false,
+                    matches: mention::MatchCache::default(),
+                };
+                if was_loading {
+                    this.mention_highlight = 0;
+                }
+                this.sync_composer_vertical_passthrough(cx);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn move_mention_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let count = self.mention_matches(cx).len();
+        if count == 0 {
+            return false;
+        }
+        self.mention_highlight =
+            (self.mention_highlight as isize + delta).rem_euclid(count as isize) as usize;
+        self.mention_scroll.scroll_to_item(self.mention_highlight);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn accept_mention(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mention::IndexState::Loaded { entries, .. } = &self.mention_state else {
+            return;
+        };
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let is_dir = entry.is_dir;
+        let token = mention::format_token(entry);
+        let text = mention::format_insertion(entry);
+        let typed = self.mention_token(cx).map(|(range, _)| range);
+        self.composer.update(cx, |composer, cx| {
+            if is_dir {
+                match typed {
+                    Some(range) => composer.replace_range(range, &text, cx),
+                    None => composer.insert_text(&text, false, true, cx),
+                }
+            } else {
+                composer.replace_with_mention(typed, &token, cx);
+            }
+        });
+        self.mention_highlight = 0;
+        self.mention_scroll.scroll_to_item(0);
         cx.notify();
     }
 
@@ -1841,11 +2000,11 @@ impl ChatView {
         self.composer.read(cx).text().is_empty() && self.has_prompt_history()
     }
 
-    /// Up and Down go to the slash menu while it is open; prompt history only
+    /// Up and Down go to the slash or `@` menu while it is open; prompt history only
     /// gets them at the first and last row, so a recalled multi-line message
     /// can still be walked line by line.
     fn sync_composer_vertical_passthrough(&mut self, cx: &mut Context<Self>) {
-        let menu_open = !self.slash_matches(cx).is_empty();
+        let menu_open = !self.slash_matches(cx).is_empty() || !self.mention_matches(cx).is_empty();
         let history = !menu_open && self.history_passthrough(cx);
         self.composer.update(cx, |composer, _| {
             composer.set_vertical_passthrough(menu_open);
@@ -1863,6 +2022,7 @@ impl ChatView {
 
     fn step_prompt_history(&mut self, delta: isize, cx: &mut Context<Self>) {
         if !self.slash_matches(cx).is_empty()
+            || !self.mention_matches(cx).is_empty()
             || self.tree.is_some()
             || self.model_picker.is_some()
             || self.dialog.is_some()
@@ -2970,11 +3130,25 @@ impl ChatView {
                                 )
                             })
                             .when(!body.is_empty(), |this| {
-                                this.child(SelectableText::new(
-                                    key("user"),
-                                    attachments::display_text(body),
-                                    &self.selection,
-                                ))
+                                let display = attachments::display_text(body);
+                                let mention_color = cx.theme().colors.text_accent;
+                                let spans = mention::find_mentions(&display)
+                                    .into_iter()
+                                    .map(|range| {
+                                        (
+                                            range,
+                                            crate::selectable::SpanStyle {
+                                                color: Some(mention_color),
+                                                background: Some(mention_color.opacity(0.12)),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                this.child(
+                                    SelectableText::new(key("user"), display, &self.selection)
+                                        .spans(spans),
+                                )
                             })
                         }),
                 )
@@ -3794,7 +3968,16 @@ impl ChatView {
         let slash_matches = self.slash_matches(cx);
         let slash_menu =
             (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx));
-        let history_active = slash_menu.is_none() && self.history_passthrough(cx);
+        let mention_menu = if slash_menu.is_none() {
+            let mention_matches = self.mention_matches(cx);
+            let loading = self.mention_loading_visible(cx);
+            (!mention_matches.is_empty() || loading)
+                .then(|| self.render_mention_menu(&mention_matches, loading, cx))
+        } else {
+            None
+        };
+        let menu_open = slash_menu.is_some() || mention_menu.is_some();
+        let history_active = !menu_open && self.history_passthrough(cx);
         // Opening a dialog, the tree or the model picker turns history off too.
         self.composer.update(cx, |composer, _| {
             composer.set_edge_passthrough(history_active)
@@ -3905,7 +4088,7 @@ impl ChatView {
                     .child(
                         v_flex()
                             .relative()
-                            .when(slash_menu.is_some(), |this| this.key_context(SLASH_CONTEXT))
+                            .when(menu_open, |this| this.key_context(SLASH_CONTEXT))
                             .when(history_active, |this| this.key_context(HISTORY_CONTEXT))
                             // Files dropped from Finder become chips, like pasted ones.
                             .on_drop(cx.listener(
@@ -3922,6 +4105,7 @@ impl ChatView {
                                 move |style, _, _, _| style.border_color(border)
                             })
                             .children(slash_menu)
+                            .children(mention_menu)
                             .w_full()
                             .rounded(px(8.))
                             .border_1()
@@ -4065,7 +4249,8 @@ impl Render for ChatView {
             || self.compacting
             || self.navigating.is_some()
             || self.forking.is_some()
-            || self.tree.as_ref().is_some_and(|view| view.lines.is_none());
+            || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
+            || self.mention_loading_visible(cx);
         self.animation.set_active(animating, cx);
         // The picker scrolled to its highlight during this render's layout.
         if let Some(picker) = &mut self.model_picker {
