@@ -2077,7 +2077,12 @@ impl HubView {
     fn apply_file_tabs_placement(&mut self, cx: &mut Context<Self>) {
         match self.file_tabs_placement {
             FileTabsPlacement::Tabs => {
-                if let Some(path) = self.active_file.clone() {
+                // Settings or Search stays in front, so a switch made on the
+                // Settings page keeps it open; the file tab waits behind it.
+                if let Some(path) = self.active_file.clone()
+                    && !self.showing_settings()
+                    && !self.search_open
+                {
                     self.activate_file(path, cx);
                     return;
                 }
@@ -3892,7 +3897,12 @@ impl HubView {
                 .active_file
                 .as_ref()
                 .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
-                .is_some_and(|tab| tab.view.read(cx).focus_handle(cx).is_focused(window));
+                .is_some_and(|tab| {
+                    tab.view
+                        .read(cx)
+                        .focus_handle(cx)
+                        .contains_focused(window, cx)
+                });
         if pane_focused {
             if let Some(path) = self.active_file.clone() {
                 self.close_file_tab(&path, cx);
