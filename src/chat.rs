@@ -1185,6 +1185,9 @@ impl ChatView {
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.read(cx).is_ime_composing_or_just_committed() {
+            return;
+        }
         if self
             .selection
             .update(cx, TextSelection::dismiss_markdown_menu)
@@ -1672,7 +1675,7 @@ impl ChatView {
             }
             "get_last_assistant_text" => match data["text"].as_str() {
                 Some(text) if !text.is_empty() => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+                    crate::platform::write_clipboard(cx, text.to_string());
                     self.push_notice(Tone::Info, t!("chat-copied-the-last-answer"));
                 }
                 _ => self.push_notice(Tone::Info, t!("chat-nothing-to-copy")),
@@ -2409,7 +2412,7 @@ impl ChatView {
 
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selection.read(cx).selected_text() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::platform::write_clipboard(cx, text);
         }
     }
 
@@ -3266,7 +3269,7 @@ impl ChatView {
                         }
                         _ => return,
                     };
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    crate::platform::write_clipboard(cx, text);
                 }))
                 .child(
                     Icon::new(IconName::Copy)
