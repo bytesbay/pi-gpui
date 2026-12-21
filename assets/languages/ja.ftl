@@ -556,6 +556,8 @@ file-image-failed = 画像を表示できませんでした: { $error }
 file-image-too-large = この画像は大きすぎるため、ここでは表示できません。
 file-preview = プレビュー
 file-source = ソース
+# { $count } は数値で文の形を選びます。{ $shown } は読みやすい形で書いた
+# { $count }: 「1,204」。
 file-status-lines = { $count ->
    *[other] { $shown } 行
 }
@@ -563,6 +565,11 @@ file-status-chars = { $count ->
    *[other] { $shown } 文字
 }
 file-status-eol-mixed = 混在した改行コード
+# ファイルタブの下部に表示するファイルサイズ。{ $size } はその単位での数値: 「512」「1.5」。
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## 設定
 

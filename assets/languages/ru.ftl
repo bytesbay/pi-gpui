@@ -581,6 +581,8 @@ file-image-failed = Не удалось показать изображение:
 file-image-too-large = Это изображение слишком велико, чтобы показать его здесь.
 file-preview = Просмотр
 file-source = Исходник
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
 file-status-lines = { $count ->
     [one] { $shown } строка
     [few] { $shown } строки
@@ -592,6 +594,12 @@ file-status-chars = { $count ->
    *[many] { $shown } символов
 }
 file-status-eol-mixed = смешанные окончания строк
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } Б
+file-status-kilobytes = { $size } КБ
+file-status-megabytes = { $size } МБ
+file-status-gigabytes = { $size } ГБ
 
 ## Settings
 

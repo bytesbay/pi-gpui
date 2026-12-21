@@ -532,9 +532,17 @@ file-image-failed = 无法显示图片：{ $error }
 file-image-too-large = 这张图片太大，无法在此显示。
 file-preview = 预览
 file-source = 源码
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
 file-status-lines = { $shown } 行
 file-status-chars = { $shown } 个字符
 file-status-eol-mixed = 混合换行符
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 

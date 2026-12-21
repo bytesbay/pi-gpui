@@ -581,6 +581,8 @@ file-image-failed = Не ўдалося паказаць выяву: { $error }
 file-image-too-large = Гэтая выява завялікая, каб паказаць яе тут.
 file-preview = Прагляд
 file-source = Крыніца
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
 file-status-lines = { $count ->
     [one] { $shown } радок
     [few] { $shown } радкі
@@ -592,6 +594,12 @@ file-status-chars = { $count ->
    *[many] { $shown } сімвалаў
 }
 file-status-eol-mixed = змешаныя заканчэнні радкоў
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } Б
+file-status-kilobytes = { $size } КБ
+file-status-megabytes = { $size } МБ
+file-status-gigabytes = { $size } ГБ
 
 ## Settings
 

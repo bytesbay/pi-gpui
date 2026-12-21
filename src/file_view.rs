@@ -993,26 +993,56 @@ fn local_picture(base: &Path, source: &str) -> Option<PathBuf> {
     fits.then_some(path)
 }
 
+/// The unit a file size is shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeUnit {
+    Bytes,
+    Kilobytes,
+    Megabytes,
+    Gigabytes,
+}
+
 /// A byte count as shown in the footer: `512 B`, `1.5 KB`, `2 MB`.
-/// Kilobytes and up are 1024 bytes, with one decimal unless it is whole.
 fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
+    let (size, unit) = size_in_units(bytes);
+    match unit {
+        SizeUnit::Bytes => t!("file-status-bytes", size = size),
+        SizeUnit::Kilobytes => t!("file-status-kilobytes", size = size),
+        SizeUnit::Megabytes => t!("file-status-megabytes", size = size),
+        SizeUnit::Gigabytes => t!("file-status-gigabytes", size = size),
     }
-    let mut value = bytes as f64;
-    let mut unit = "";
-    for next in ["KB", "MB", "GB"] {
-        value /= 1024.;
-        unit = next;
-        if value < 1024. {
+}
+
+/// A byte count in the largest unit it reaches: kilobytes and up are 1024
+/// bytes, with one decimal unless it is whole.
+fn size_in_units(bytes: u64) -> (String, SizeUnit) {
+    if bytes < 1024 {
+        return (bytes.to_string(), SizeUnit::Bytes);
+    }
+    let mut value = bytes as f64 / 1024.;
+    let mut unit = SizeUnit::Kilobytes;
+    for next in [SizeUnit::Megabytes, SizeUnit::Gigabytes] {
+        // Compared as shown, so 1023.99 KB reads 1 MB and not 1024 KB.
+        if tenths(value) < 1024. {
             break;
         }
+        value /= 1024.;
+        unit = next;
     }
-    let rounded = (value * 10.).round() / 10.;
+    (one_decimal(value), unit)
+}
+
+fn tenths(value: f64) -> f64 {
+    (value * 10.).round() / 10.
+}
+
+/// `2`, or `1.5` when the value is not whole after rounding to tenths.
+fn one_decimal(value: f64) -> String {
+    let rounded = tenths(value);
     if rounded.fract() == 0. {
-        format!("{rounded:.0} {unit}")
+        format!("{rounded:.0}")
     } else {
-        format!("{rounded:.1} {unit}")
+        format!("{rounded:.1}")
     }
 }
 
@@ -1020,18 +1050,9 @@ fn format_size(bytes: u64) -> String {
 fn format_dimensions(dimensions: Dimensions) -> String {
     format!(
         "{} × {}",
-        format_dimension(dimensions.width),
-        format_dimension(dimensions.height)
+        one_decimal(f64::from(dimensions.width)),
+        one_decimal(f64::from(dimensions.height))
     )
-}
-
-fn format_dimension(value: f32) -> String {
-    let rounded = (value * 10.).round() / 10.;
-    if rounded.fract() == 0. {
-        format!("{rounded:.0}")
-    } else {
-        format!("{rounded:.1}")
-    }
 }
 
 /// The logical lines of a text: a trailing newline ends the last line instead
@@ -1314,15 +1335,21 @@ mod tests {
 
     #[test]
     fn bytes_are_shown_in_readable_units() {
-        assert_eq!(format_size(0), "0 B");
-        assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(1023), "1023 B");
-        assert_eq!(format_size(1024), "1 KB");
-        assert_eq!(format_size(1536), "1.5 KB");
-        assert_eq!(format_size(12 * 1024), "12 KB");
-        assert_eq!(format_size(2 * 1024 * 1024), "2 MB");
-        assert_eq!(format_size(1024 * 1024 + 512 * 1024), "1.5 MB");
-        assert_eq!(format_size(1024 * 1024 * 1024), "1 GB");
+        let size = size_in_units;
+        let shown = |size: &str, unit| (size.to_string(), unit);
+        assert_eq!(size(0), shown("0", SizeUnit::Bytes));
+        assert_eq!(size(512), shown("512", SizeUnit::Bytes));
+        assert_eq!(size(1023), shown("1023", SizeUnit::Bytes));
+        assert_eq!(size(1024), shown("1", SizeUnit::Kilobytes));
+        assert_eq!(size(1536), shown("1.5", SizeUnit::Kilobytes));
+        assert_eq!(size(12 * 1024), shown("12", SizeUnit::Kilobytes));
+        assert_eq!(size(2 * 1024 * 1024), shown("2", SizeUnit::Megabytes));
+        assert_eq!(
+            size(1024 * 1024 + 512 * 1024),
+            shown("1.5", SizeUnit::Megabytes)
+        );
+        assert_eq!(size(1024 * 1024 - 1), shown("1", SizeUnit::Megabytes));
+        assert_eq!(size(1024 * 1024 * 1024), shown("1", SizeUnit::Gigabytes));
     }
 
     #[test]
