@@ -126,6 +126,10 @@ fn main() {
     });
     app.run(move |cx: &mut App| {
         settings::init(cx);
+        // gpui's built-in prompt overlay clips long text instead of wrapping
+        // it; macOS and Windows keep their native prompts.
+        #[cfg(target_os = "linux")]
+        ui::prompt::install(cx);
         text_input::bind_keys(cx);
         chat::bind_keys(cx);
         file_tree::bind_keys(cx);
