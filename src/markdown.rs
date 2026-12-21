@@ -739,13 +739,13 @@ impl Renderer<'_> {
         let spans: Vec<(Range<usize>, SpanStyle)> = if crate::highlight::is_diff_language(language)
         {
             crate::highlight::highlight_diff(text, colors)
-                .into_iter()
+                .iter()
                 .map(|(range, color, background)| {
                     (
-                        range,
+                        range.clone(),
                         SpanStyle {
-                            color: Some(color),
-                            background,
+                            color: Some(*color),
+                            background: *background,
                             ..SpanStyle::default()
                         },
                     )

@@ -4613,10 +4613,10 @@ fn tool_result_text(name: &str, result: &Value) -> String {
 }
 
 /// Language token inferred from a file-oriented tool's detail string (e.g.
-/// `src/chat.rs` or `src/chat.rs:10-40`).
+/// `src/chat.rs` or `src/chat.rs:10-40`). The detail is the whole path, which
+/// may contain spaces.
 fn tool_output_language(detail: &str) -> Option<&str> {
-    let token = detail.split_whitespace().next()?;
-    let trimmed = token.trim_matches(['"', '\'']);
+    let trimmed = detail.trim().trim_matches(['"', '\'']);
     let without_lines = match trimmed.rsplit_once(':') {
         Some((head, tail))
             if !head.is_empty()
@@ -4648,23 +4648,31 @@ fn tool_output_spans(
 ) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
     if crate::highlight::looks_like_diff(output, name == "edit") {
         return crate::highlight::highlight_diff(output, colors)
-            .into_iter()
+            .iter()
             .map(|(range, color, background)| {
                 (
-                    range,
+                    range.clone(),
                     crate::selectable::SpanStyle {
-                        color: Some(color),
-                        background,
+                        color: Some(*color),
+                        background: *background,
                         ..Default::default()
                     },
                 )
             })
             .collect();
     }
-    if matches!(name, "read" | "write")
-        && let Some(language) = tool_output_language(detail)
-        && let Some(highlights) =
-            crate::highlight::highlight(output, Some(language), &colors.syntax)
+    // Only `read` shows file content; `write` answers with a status line.
+    if name != "read" {
+        return Vec::new();
+    }
+    // A longer preview ends with a "… N more lines" note, which is not code.
+    let code = if output.lines().count() > TOOL_OUTPUT_PREVIEW_LINES {
+        output.rsplit_once('\n').map_or(output, |(code, _)| code)
+    } else {
+        output
+    };
+    if let Some(language) = tool_output_language(detail)
+        && let Some(highlights) = crate::highlight::highlight(code, Some(language), &colors.syntax)
     {
         return highlights
             .iter()
@@ -4972,6 +4980,7 @@ mod tests {
         assert_eq!(tool_output_language("Cargo.toml"), Some("toml"));
         assert_eq!(tool_output_language("Makefile"), Some("makefile"));
         assert_eq!(tool_output_language("README"), None);
+        assert_eq!(tool_output_language("My Docs/notes.rs"), Some("rs"));
 
         let edit_result = json!({
             "content": [{ "type": "text", "text": "Successfully replaced text in src/a.rs." }],
@@ -4988,6 +4997,20 @@ mod tests {
         assert_eq!(diff_spans.len(), 2);
         let code_spans = tool_output_spans("read", "src/a.rs", "fn main() {}\n", &colors);
         assert!(!code_spans.is_empty());
+        // `write` answers with a status line, not the file.
+        let write_spans = tool_output_spans(
+            "write",
+            "src/new.go",
+            "Successfully wrote to src/new.go",
+            &colors,
+        );
+        assert!(write_spans.is_empty());
+        // The "… N more lines" note under a long read stays plain.
+        let preview = preview_lines(&"let x = 1;\n".repeat(TOOL_OUTPUT_PREVIEW_LINES + 9));
+        let note_start = preview.rfind('\n').unwrap() + 1;
+        let read_spans = tool_output_spans("read", "src/a.rs", &preview, &colors);
+        assert!(!read_spans.is_empty());
+        assert!(read_spans.iter().all(|(range, _)| range.end <= note_start));
     }
 
     #[test]
