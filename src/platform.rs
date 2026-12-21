@@ -316,10 +316,22 @@ fn push_percent_encoded(uri: &mut String, bytes: &[u8], safe: &[u8]) {
 
 /// Puts text on the clipboard. On Wayland gpui 0.2.2 sets the selection with
 /// the last key press serial, which wlroots rejects after a mouse click, so
-/// when `wl-copy` is installed it takes the text instead.
+/// `wl-copy` takes the text when it is installed. It runs off the UI thread;
+/// when it is missing or fails, the text goes to the gpui clipboard after all.
 pub fn write_clipboard(cx: &mut gpui::App, text: String) {
     #[cfg(all(unix, not(target_os = "macos")))]
-    if wl_copy(&text) {
+    if should_use_wl_copy(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+        cx.spawn(async move |cx| {
+            let (copied, text) = cx
+                .background_executor()
+                .spawn(async move { (wl_copy(&text), text) })
+                .await;
+            if !copied {
+                cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)))
+                    .ok();
+            }
+        })
+        .detach();
         return;
     }
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -448,9 +460,11 @@ fn should_use_wl_copy(wayland_display: Option<&std::ffi::OsStr>) -> bool {
     wayland_display.is_some_and(|display| !display.is_empty())
 }
 
-/// Copies through `wl-copy` (from `wl-clipboard`) without a shell. A missing,
-/// failing or stuck tool returns false so the caller falls back to gpui; the
-/// short timeout and off-thread stdin write keep the UI thread free.
+/// Copies through `wl-copy` (from `wl-clipboard`) without a shell. Blocks for
+/// up to a second, so it runs on a background thread. A missing, failing or
+/// stuck tool returns false so the caller falls back to gpui. The type is
+/// given because `wl-copy` otherwise guesses it from the content and offers
+/// text starting with `%PDF-` only as `application/pdf`.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn wl_copy(text: &str) -> bool {
     use std::io::Write as _;
@@ -459,10 +473,8 @@ fn wl_copy(text: &str) -> bool {
 
     const TIMEOUT: Duration = Duration::from_millis(1000);
 
-    if !should_use_wl_copy(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
-        return false;
-    }
     let Ok(mut child) = Command::new("wl-copy")
+        .args(["--type", "text/plain;charset=utf-8"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
