@@ -671,7 +671,7 @@ settings-message-size-about = Розмір тексту ваших повідо�
 settings-code-font = Шрифт коду
 settings-code-font-about = Шрифт блоків коду, виводу інструментів і коду в рядку.
 settings-code-size = Розмір коду
-settings-code-size-about = Розмір тексту в блоках коду й виводі інструментів.
+settings-code-size-about = Розмір тексту в блоках коду в повідомленнях і у відкритих файлах.
 
 ## Settings: logging pi in to a model provider
 

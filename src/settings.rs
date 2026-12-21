@@ -93,9 +93,9 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // ("agent_font_size", "buffer_font_size").
   // "ui_font_scale": 1,
 
-  // Font and size of code blocks, tool output and inline code. JetBrains
-  // Mono NL comes with the app; another font that is not installed falls
-  // back to Menlo.
+  // Font of code blocks, tool output and inline code, and text size of
+  // code blocks and open files. JetBrains Mono NL comes with the app;
+  // another font that is not installed falls back to Menlo.
   "buffer_font_family": "JetBrains Mono NL",
   "buffer_font_size": 12,
 }

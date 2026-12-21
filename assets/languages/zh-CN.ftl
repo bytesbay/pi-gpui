@@ -614,7 +614,7 @@ settings-message-size-about = 你的消息和智能体回答的文字大小。
 settings-code-font = 代码字体
 settings-code-font-about = 代码块、工具输出和行内代码使用的字体。
 settings-code-size = 代码字号
-settings-code-size-about = 代码块和工具输出的文字大小。
+settings-code-size-about = 消息中代码块和已打开文件的文字大小。
 
 ## Settings: logging pi in to a model provider
 

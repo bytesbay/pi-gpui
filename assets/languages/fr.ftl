@@ -658,7 +658,7 @@ settings-message-size-about = Taille du texte de vos messages et des réponses d
 settings-code-font = Police du code
 settings-code-font-about = Famille de police des blocs de code, de la sortie des outils et du code en ligne.
 settings-code-size = Taille du code
-settings-code-size-about = Taille du texte des blocs de code et de la sortie des outils.
+settings-code-size-about = Taille du texte des blocs de code dans les messages et des fichiers ouverts.
 
 ## Settings: logging pi in to a model provider
 

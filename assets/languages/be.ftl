@@ -671,7 +671,7 @@ settings-message-size-about = Памер тэксту вашых паведам�
 settings-code-font = Шрыфт кода
 settings-code-font-about = Шрыфт блокаў кода, вываду інструментаў і кода ў радку.
 settings-code-size = Памер кода
-settings-code-size-about = Памер тэксту ў блоках кода і вывадзе інструментаў.
+settings-code-size-about = Памер тэксту ў блоках кода ў паведамленнях і ў адкрытых файлах.
 
 ## Settings: logging pi in to a model provider
 

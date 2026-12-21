@@ -658,7 +658,7 @@ settings-message-size-about = Textgröße eigener Nachrichten und der Antworten 
 settings-code-font = Code-Schrift
 settings-code-font-about = Schriftfamilie von Codeblöcken, Tool-Ausgaben und Inline-Code.
 settings-code-size = Codegröße
-settings-code-size-about = Textgröße von Codeblöcken und Tool-Ausgaben.
+settings-code-size-about = Textgröße von Codeblöcken in Nachrichten und von geöffneten Dateien.
 
 ## Settings: logging pi in to a model provider
 

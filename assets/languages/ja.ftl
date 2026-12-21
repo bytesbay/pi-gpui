@@ -641,7 +641,7 @@ settings-message-size-about = あなたのメッセージとエージェント�
 settings-code-font = コードフォント
 settings-code-font-about = コードブロック・ツール出力・インラインコードのフォントファミリー。
 settings-code-size = コードサイズ
-settings-code-size-about = コードブロックとツール出力の文字サイズ。
+settings-code-size-about = メッセージ内のコードブロックと開いたファイルの文字サイズ。
 
 ## 設定: pi をモデルプロバイダーにログイン
 

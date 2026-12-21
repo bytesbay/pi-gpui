@@ -670,7 +670,7 @@ settings-message-size-about = Rozmiar tekstu twoich wiadomości i odpowiedzi age
 settings-code-font = Czcionka kodu
 settings-code-font-about = Krój czcionki bloków kodu, wyników narzędzi i kodu w wierszu.
 settings-code-size = Rozmiar kodu
-settings-code-size-about = Rozmiar tekstu bloków kodu i wyników narzędzi.
+settings-code-size-about = Rozmiar tekstu bloków kodu w wiadomościach i otwartych plików.
 
 ## Settings: logging pi in to a model provider
 

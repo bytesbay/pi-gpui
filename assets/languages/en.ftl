@@ -669,7 +669,7 @@ settings-message-size-about = Text size of your messages and the agent's answers
 settings-code-font = Code font
 settings-code-font-about = Font family of code blocks, tool output and inline code.
 settings-code-size = Code size
-settings-code-size-about = Text size of code blocks and tool output.
+settings-code-size-about = Text size of code blocks in messages and of open files.
 
 ## Settings: logging pi in to a model provider
 
