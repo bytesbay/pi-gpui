@@ -573,6 +573,23 @@ file-source = Quelltext
 file-wrap = Umbruch
 file-wrap-hint-on = Lange Zeilen werden umgebrochen
 file-wrap-hint-off = Lange Zeilen scrollen seitwärts
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } Zeile
+   *[other] { $shown } Zeilen
+}
+file-status-chars = { $count ->
+    [one] { $shown } Zeichen
+   *[other] { $shown } Zeichen
+}
+file-status-eol-mixed = gemischte Zeilenenden
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 

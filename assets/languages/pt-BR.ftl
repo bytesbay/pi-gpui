@@ -573,6 +573,23 @@ file-source = Fonte
 file-wrap = Quebra
 file-wrap-hint-on = Linhas longas quebram
 file-wrap-hint-off = Linhas longas rolam lateralmente
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } linha
+   *[other] { $shown } linhas
+}
+file-status-chars = { $count ->
+    [one] { $shown } caractere
+   *[other] { $shown } caracteres
+}
+file-status-eol-mixed = fins de linha mistos
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
