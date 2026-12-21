@@ -356,7 +356,7 @@ pub struct TextInput {
     plugin_insertion: Option<Range<usize>>,
     /// Pasting files and images inserts them as chips (message composer only).
     attachments_enabled: bool,
-    /// Highlight `@` file mentions in the composer with the user's chosen color.
+    /// Highlight `@` file mentions in the composer, like chips.
     mentions_enabled: bool,
     /// Accepted `@file` tokens (`@path` or `@"path with spaces"`): treated as
     /// single units by cursor movement and deletion while keeping plain text
@@ -414,7 +414,7 @@ impl TextInput {
         self
     }
 
-    /// Highlights `@` file mentions in the field using the configured color.
+    /// Highlights `@` file mentions in the field in the accent color, like chips.
     pub fn with_mentions(mut self) -> Self {
         self.mentions_enabled = true;
         self
@@ -1524,18 +1524,15 @@ impl TextElement {
         let mentions = input.mention_ranges(&chips);
         if (!chips.is_empty() || !mentions.is_empty()) && input.marked_range.is_none() {
             let accent = cx.theme().colors.text_accent;
-            let mention_color = crate::settings::Settings::get(cx)
-                .mention_color
-                .resolve(cx.theme());
-            let mut styled: Vec<(Range<usize>, gpui::Hsla)> = chips
+            let mut styled: Vec<Range<usize>> = chips
                 .into_iter()
-                .map(|(range, _)| (range, accent))
-                .chain(mentions.into_iter().map(|range| (range, mention_color)))
+                .map(|(range, _)| range)
+                .chain(mentions)
                 .collect();
-            styled.sort_by_key(|(range, _)| range.start);
+            styled.sort_by_key(|range| range.start);
             let mut runs = Vec::new();
             let mut position = 0;
-            for (range, span_color) in styled {
+            for range in styled {
                 if range.start > position {
                     runs.push(TextRun {
                         len: range.start - position,
@@ -1544,7 +1541,7 @@ impl TextElement {
                 }
                 runs.push(TextRun {
                     len: range.len(),
-                    color: span_color,
+                    color: accent,
                     ..run.clone()
                 });
                 position = range.end;
@@ -1772,11 +1769,8 @@ impl Element for TextElement {
                 chips.extend(quads.into_iter().map(|quad| (quad, *index)));
             }
             if input.marked_range.is_none() {
-                let mention_color = crate::settings::Settings::get(cx)
-                    .mention_color
-                    .resolve(cx.theme());
                 for range in input.mention_ranges(&input_chips) {
-                    push_pills(range, mention_color, &mut mention_pills);
+                    push_pills(range, colors.text_accent, &mut mention_pills);
                 }
             }
         }

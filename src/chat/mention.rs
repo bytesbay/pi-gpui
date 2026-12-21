@@ -6,13 +6,18 @@
 //! folder inserts `@dir/` so you can keep narrowing down inside it.
 //!
 //! Paths are indexed on a background thread with `git ls-files` inside a git
-//! work tree, or a bounded directory walk outside one.
+//! work tree, or a bounded directory walk outside one. Both stop at
+//! `MAX_INDEXED_ENTRIES` and when the chat that asked for them closes.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::SharedString;
@@ -95,7 +100,36 @@ pub(super) enum IndexState {
         entries: Vec<MentionEntry>,
         loaded_at: Instant,
         refreshing: bool,
+        matches: MatchCache,
     },
+}
+
+/// The matches of the last query. Key handling, layout and render all ask for
+/// them on every keystroke, and matching 20,000 paths takes milliseconds.
+#[derive(Default)]
+pub(super) struct MatchCache(RefCell<Option<(String, Vec<usize>)>>);
+
+impl MatchCache {
+    pub(super) fn matching(&self, entries: &[MentionEntry], query: &str) -> Vec<usize> {
+        if let Some((cached_query, matches)) = &*self.0.borrow()
+            && cached_query == query
+        {
+            return matches.clone();
+        }
+        let matches = matching(entries, query);
+        *self.0.borrow_mut() = Some((query.to_string(), matches.clone()));
+        matches
+    }
+}
+
+/// Stops an index load when the task waiting for it is dropped (the chat
+/// closed): a running `git ls-files` or directory walk checks the flag.
+pub(super) struct CancelOnDrop(pub Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The `@query` (or `@"query`) being typed at `cursor`. Returns the byte
@@ -322,16 +356,22 @@ fn fuzzy_penalty(path: &str, query: &str) -> Option<usize> {
 /// Lists workspace files and their parent directories.
 ///
 /// Uses `git ls-files` inside a git work tree so `.gitignore` rules are
-/// respected automatically, falling back to a bounded directory walk.
-pub(super) fn list_workspace_files(workspace: &Path) -> Vec<MentionEntry> {
-    if let Some(files) = git_files(workspace) {
+/// respected automatically, falling back to a bounded directory walk (also
+/// when git lists nothing, e.g. for a folder git ignores).
+pub(super) fn list_workspace_files(workspace: &Path, cancel: &AtomicBool) -> Vec<MentionEntry> {
+    if let Some(files) = git_files(workspace, cancel)
+        && !files.is_empty()
+    {
         return build_entries(files, Vec::new());
     }
-    let (files, dirs) = walk_directory(workspace);
+    let (files, dirs) = walk_directory(workspace, cancel);
     build_entries(files, dirs)
 }
 
-fn git_files(workspace: &Path) -> Option<Vec<String>> {
+/// Reads `git ls-files` as it streams and stops git once there are enough
+/// paths or the load is cancelled, so a huge repository costs no more than
+/// `MAX_INDEXED_ENTRIES` paths.
+fn git_files(workspace: &Path, cancel: &AtomicBool) -> Option<Vec<String>> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -344,18 +384,35 @@ fn git_files(workspace: &Path) -> Option<Vec<String>> {
             "-z",
         ])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::platform::hide_console(&mut command);
-    let output = command.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
+    let mut child = command.spawn().ok()?;
+    let mut reader = BufReader::new(child.stdout.take()?);
     let mut files = Vec::new();
-    for record in output.stdout.split(|&byte| byte == 0) {
+    let mut record = Vec::new();
+    let mut stopped = false;
+    loop {
+        if files.len() >= MAX_INDEXED_ENTRIES || cancel.load(Ordering::Relaxed) {
+            stopped = true;
+            break;
+        }
+        record.clear();
+        match reader.read_until(0, &mut record) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => {
+                stopped = true;
+                break;
+            }
+        }
+        if record.last() == Some(&0) {
+            record.pop();
+        }
         if record.is_empty() {
             continue;
         }
-        let Ok(raw) = std::str::from_utf8(record) else {
+        let Ok(raw) = std::str::from_utf8(&record) else {
             continue;
         };
         let normalized = raw.replace('\\', "/");
@@ -363,18 +420,25 @@ fn git_files(workspace: &Path) -> Option<Vec<String>> {
             continue;
         }
         files.push(normalized);
-        if files.len() >= MAX_INDEXED_ENTRIES {
-            break;
-        }
     }
-    Some(files)
+    if stopped {
+        // Nothing reads git's output any more; end it instead of letting it
+        // block on a full pipe.
+        let _ = child.kill();
+    }
+    let status = child.wait().ok()?;
+    (stopped || status.success()).then_some(files)
 }
 
-fn walk_directory(root: &Path) -> (Vec<String>, Vec<String>) {
+/// Breadth first, so the cap keeps the shallow paths a user most likely means.
+fn walk_directory(root: &Path, cancel: &AtomicBool) -> (Vec<String>, Vec<String>) {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
-    while let Some((directory, depth)) = stack.pop() {
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
+    while let Some((directory, depth)) = queue.pop_front() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let Ok(read) = fs::read_dir(&directory) else {
             continue;
         };
@@ -397,7 +461,7 @@ fn walk_directory(root: &Path) -> (Vec<String>, Vec<String>) {
             if file_type.is_dir() {
                 dirs.push(relative);
                 if depth + 1 < MAX_WALK_DEPTH {
-                    stack.push((path, depth + 1));
+                    queue.push_back((path, depth + 1));
                 }
             } else if file_type.is_file() {
                 files.push(relative);
@@ -551,11 +615,49 @@ mod tests {
         fs::write(root.join("node_modules/pkg/index.js"), "").unwrap();
         fs::write(root.join(".git/objects/abc"), "").unwrap();
 
-        let (files, dirs) = walk_directory(&root);
+        let (files, dirs) = walk_directory(&root, &AtomicBool::new(false));
         let entries = build_entries(files, dirs);
         let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_ref()).collect();
         assert_eq!(paths, vec!["src/", "README.md", "src/main.rs"]);
+        // A cancelled walk stops before reading anything.
+        assert_eq!(
+            walk_directory(&root, &AtomicBool::new(true)),
+            (Vec::new(), Vec::new())
+        );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_workspace_files_uses_git_ignore_rules_and_stops_when_cancelled() {
+        let root = std::env::temp_dir().join(format!("pi-gpui-mention-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join(".gitignore"), "out/\n").unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        fs::write(root.join("out/build.log"), "").unwrap();
+        let initialized = Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg(&root)
+            .status()
+            .is_ok_and(|status| status.success());
+        if initialized {
+            let entries = list_workspace_files(&root, &AtomicBool::new(false));
+            let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_ref()).collect();
+            assert_eq!(paths, vec!["src/", ".gitignore", "src/main.rs"]);
+            assert_eq!(git_files(&root, &AtomicBool::new(true)), Some(Vec::new()));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn match_cache_reuses_the_last_query() {
+        let entries = sample_entries();
+        let cache = MatchCache::default();
+        assert_eq!(cache.matching(&entries, "chat"), matching(&entries, "chat"));
+        assert_eq!(cache.matching(&entries, "chat"), matching(&entries, "chat"));
+        assert_eq!(cache.matching(&entries, "read"), matching(&entries, "read"));
     }
 
     #[test]

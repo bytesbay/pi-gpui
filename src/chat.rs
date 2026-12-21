@@ -16,6 +16,7 @@ mod usage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -1865,7 +1866,8 @@ impl ChatView {
 
     /// The `@query` being typed at the cursor, as its range and query string.
     pub(super) fn mention_token(&self, cx: &App) -> Option<(std::ops::Range<usize>, String)> {
-        if self.tree.is_some() || self.model_picker.is_some() {
+        // A recalled message keeps Up and Down for history, like the slash menu.
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
             return None;
         }
         let composer = self.composer.read(cx);
@@ -1882,13 +1884,16 @@ impl ChatView {
     }
 
     fn mention_matches(&self, cx: &App) -> Vec<usize> {
-        let mention::IndexState::Loaded { entries, .. } = &self.mention_state else {
+        let mention::IndexState::Loaded {
+            entries, matches, ..
+        } = &self.mention_state
+        else {
             return Vec::new();
         };
         let Some((_, query)) = self.mention_token(cx) else {
             return Vec::new();
         };
-        mention::matching(entries, &query)
+        matches.matching(entries, &query)
     }
 
     fn mention_loading_visible(&self, cx: &App) -> bool {
@@ -1914,8 +1919,13 @@ impl ChatView {
             }
         }
         let workspace = self.workspace.clone();
-        let load = cx.background_spawn(async move { mention::list_workspace_files(&workspace) });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let load = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move { mention::list_workspace_files(&workspace, &cancel) }
+        });
         self._mention_task = cx.spawn(async move |this, cx| {
+            let _cancel = mention::CancelOnDrop(cancel);
             let entries = load.await;
             this.update(cx, |this, cx| {
                 let was_loading = matches!(this.mention_state, mention::IndexState::Loading);
@@ -1923,6 +1933,7 @@ impl ChatView {
                     entries,
                     loaded_at: Instant::now(),
                     refreshing: false,
+                    matches: mention::MatchCache::default(),
                 };
                 if was_loading {
                     this.mention_highlight = 0;
@@ -3120,9 +3131,7 @@ impl ChatView {
                             })
                             .when(!body.is_empty(), |this| {
                                 let display = attachments::display_text(body);
-                                let mention_color = crate::settings::Settings::get(cx)
-                                    .mention_color
-                                    .resolve(cx.theme());
+                                let mention_color = cx.theme().colors.text_accent;
                                 let spans = mention::find_mentions(&display)
                                     .into_iter()
                                     .map(|range| {

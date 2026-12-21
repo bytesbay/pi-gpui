@@ -294,8 +294,8 @@ fn apply_syntax(colors: &mut SyntaxColors, syntax: &Map<String, Value>) {
 }
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa`.
-pub(crate) fn parse_color_str(text: &str) -> Option<Rgba> {
-    let hex = text.trim().strip_prefix('#')?;
+fn parse_color(value: &Value) -> Option<Rgba> {
+    let hex = value.as_str()?.trim().strip_prefix('#')?;
     let expanded: String = if hex.len() == 3 {
         hex.chars().flat_map(|digit| [digit, digit]).collect()
     } else {
@@ -307,10 +307,6 @@ pub(crate) fn parse_color_str(text: &str) -> Option<Rgba> {
         _ => return None,
     };
     Some(gpui::rgba(channels))
-}
-
-fn parse_color(value: &Value) -> Option<Rgba> {
-    parse_color_str(value.as_str()?)
 }
 
 #[cfg(test)]
