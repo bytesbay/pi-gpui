@@ -14,8 +14,8 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::Shared;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{
-    AppContext as _, AsyncApp, Context, Entity, EventEmitter, KeyBinding, Keystroke, SharedString,
-    Task, WeakEntity,
+    AppContext as _, AsyncApp, Context, Entity, EventEmitter, Keystroke, SharedString, Task,
+    WeakEntity,
 };
 use serde_json::{Value, json};
 
@@ -298,8 +298,9 @@ impl PluginRegistry {
             }
             for command in &parsed.commands {
                 if let Some(keys) = &command.keybinding {
-                    bindings.push(KeyBinding::new(
-                        &crate::keys::binding(keys),
+                    bindings.push(crate::keys::binding(
+                        cx,
+                        keys,
                         RunPluginCommand {
                             command: command.id.clone(),
                         },
@@ -1167,8 +1168,8 @@ async fn pump_plugin(
     while let Some(first) = receiver.next().await {
         let mut batch = vec![first];
         while batch.len() < MAX_MESSAGES_PER_UPDATE {
-            match receiver.try_next() {
-                Ok(Some(message)) => batch.push(message),
+            match receiver.try_recv() {
+                Ok(message) => batch.push(message),
                 _ => break,
             }
         }
@@ -1287,7 +1288,7 @@ fn parse_manifest(directory: &Path) -> Result<ParsedManifest, String> {
         let keybinding = match command["keybinding"].as_str() {
             Some(keys) => {
                 for keystroke in keys.split_whitespace() {
-                    Keystroke::parse(keystroke)
+                    Keystroke::parse_with_os(keystroke, gpui::OperatingSystem::Unknown)
                         .map_err(|_| format!("invalid keybinding \"{keys}\""))?;
                 }
                 Some(SharedString::from(keys.to_string()))

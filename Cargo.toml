@@ -7,9 +7,10 @@ license = "MIT"
 publish = false
 
 [dependencies]
-# runtime_shaders: compile Metal shaders at startup instead of requiring the
-# separately downloaded Metal Toolchain (`xcrun metal`) at build time.
-gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui = "=0.3.0"
+# Native backends, including DirectWrite ClearType on Windows. Compile Metal
+# shaders at startup on macOS without the separate Metal Toolchain.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 futures = "0.3"
 serde_json = "1"
 unicode-segmentation = "1"
@@ -32,7 +33,7 @@ regex = "1"
 libc = "0.2"
 # Already comes with gpui; decodes plugin view frames without the async asset cache.
 # BMP and TIFF are what Windows and macOS screenshots put on the clipboard.
-image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "pnm", "tiff"] }
 # Already comes with gpui; reads an SVG's size before the file viewer renders it.
 usvg = { version = "0.45", default-features = false }
 
@@ -42,7 +43,7 @@ objc = "0.2"
 block = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Already comes with gpui; the Win32 calls gpui 0.2.2 does not wrap: the trash,
+# Already comes with gpui; the Win32 calls gpui does not wrap: the trash,
 # the clipboard's file list, process liveness, local time and ConPTY.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
@@ -50,6 +51,7 @@ windows = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_IO",
     "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Threading",

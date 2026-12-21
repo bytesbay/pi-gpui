@@ -9,12 +9,26 @@ const LINUX_OVERRIDES: &[(&str, &str, &str, &str)] = &[
 ];
 
 /// A key binding: `cmd-shift-t` on macOS, `ctrl-shift-t` elsewhere.
-pub fn binding(keys: &str) -> String {
-    if cfg!(target_os = "macos") {
+pub fn binding(
+    cx: &gpui::App,
+    keys: &str,
+    action: impl gpui::Action,
+    context: Option<&str>,
+) -> gpui::KeyBinding {
+    let keys = if cfg!(target_os = "macos") {
         keys.to_string()
     } else {
         linux_binding(keys)
-    }
+    };
+    gpui::KeyBinding::load(
+        &keys,
+        Box::new(action),
+        context.map(|s| gpui::KeyBindingContextPredicate::parse(s).unwrap().into()),
+        false,
+        None,
+        cx,
+    )
+    .expect("built-in or validated plugin shortcut")
 }
 
 /// A shortcut label: `⌘⇧T` on macOS, `Ctrl+Shift+T` elsewhere.

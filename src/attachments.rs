@@ -96,29 +96,28 @@ fn copy_path(original: &Path, destination: &Path) -> std::io::Result<()> {
 /// every model and pi's `read` tool understand.
 pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
     use gpui::ImageFormat;
-    let extension = match image.format {
-        ImageFormat::Png | ImageFormat::Tiff | ImageFormat::Bmp => "png",
-        ImageFormat::Jpeg => "jpg",
-        ImageFormat::Webp => "webp",
-        ImageFormat::Gif => "gif",
-        ImageFormat::Svg => "svg",
+    let convert = match image.format {
+        ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
+        ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
+        ImageFormat::Ico => Some(image::ImageFormat::Ico),
+        ImageFormat::Pnm => Some(image::ImageFormat::Pnm),
+        _ => None,
+    };
+    let extension = if convert.is_some() {
+        "png"
+    } else {
+        image.format.extension()
     };
     let path = std::env::temp_dir().join(format!("pi-clipboard-{}.{extension}", unique_id()));
-    match image.format {
-        ImageFormat::Tiff | ImageFormat::Bmp => {
-            let format = if image.format == ImageFormat::Tiff {
-                image::ImageFormat::Tiff
-            } else {
-                image::ImageFormat::Bmp
-            };
-            let decoded = image::load_from_memory_with_format(&image.bytes, format)
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let file = std::fs::File::create(&path)?;
-            decoded
-                .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
-        }
-        _ => std::fs::write(&path, &image.bytes)?,
+    if let Some(format) = convert {
+        let decoded = image::load_from_memory_with_format(&image.bytes, format)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let file = std::fs::File::create(&path)?;
+        decoded
+            .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+    } else {
+        std::fs::write(&path, &image.bytes)?;
     }
     Ok(path)
 }

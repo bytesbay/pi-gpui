@@ -64,7 +64,7 @@ impl ChatView {
         if let Some(bar) = &self.find {
             let input = bar.input.clone();
             input.update(cx, |input, cx| input.select_all_text(cx));
-            window.focus(&input.read(cx).focus_handle(cx));
+            window.focus(&input.read(cx).focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -73,7 +73,7 @@ impl ChatView {
         if self.find.take().is_some() {
             self.selection
                 .update(cx, |selection, cx| selection.set_find(None, cx));
-            window.focus(&self.composer.read(cx).focus_handle(cx));
+            window.focus(&self.composer.read(cx).focus_handle(cx), cx);
             cx.notify();
         }
     }

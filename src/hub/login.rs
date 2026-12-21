@@ -107,7 +107,7 @@ impl HubView {
             }
             _ => {
                 if let Some(providers) = &self.providers {
-                    window.focus(&providers.filter.read(cx).focus_handle(cx));
+                    window.focus(&providers.filter.read(cx).focus_handle(cx), cx);
                 }
             }
         }
@@ -191,7 +191,7 @@ impl HubView {
                         input.set_masked(secret, cx);
                     });
                     if question.is_some() {
-                        window.focus(&login.input.read(cx).focus_handle(cx));
+                        window.focus(&login.input.read(cx).focus_handle(cx), cx);
                     }
                     login.question = question;
                 }
