@@ -35,6 +35,13 @@ const UNDO_COALESCE: Duration = Duration::from_millis(1000);
 /// Window after an IME composition ends during which a trailing Enter/Esc
 /// from the OS or IME must not submit a message or abort a run.
 const IME_COMMIT_GUARD: Duration = Duration::from_millis(80);
+/// Only Windows gets `IME_COMMIT_GUARD`: gpui 0.2.2 there maps a key the IME
+/// already used (`VK_PROCESSKEY`) back to the real key, so the Enter that
+/// picked a candidate can arrive after the commit. On macOS and Linux the IME
+/// gets every key while text is marked, and Korean-style IMEs commit the last
+/// syllable and pass Enter on in the same keystroke, so that Enter must still
+/// send.
+const GUARD_AFTER_IME_COMMIT: bool = cfg!(windows);
 
 actions!(
     text_input,
@@ -328,7 +335,7 @@ pub struct TextInput {
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     /// When the last active IME composition committed or cleared, to swallow a
-    /// trailing Enter/Esc that some IMEs emit right after committing.
+    /// trailing Enter/Esc that some Windows IMEs emit right after committing.
     ime_committed_at: Option<Instant>,
     last_layout: Option<TextLayout>,
     last_bounds: Option<Bounds<Pixels>>,
@@ -557,8 +564,9 @@ impl TextInput {
             .then_some(self.selected_range.start)
     }
 
-    /// True while an IME composition is active or has just committed within
-    /// `IME_COMMIT_GUARD`, so Enter/Esc from the IME never submits or aborts.
+    /// True while an IME composition is active or, on Windows, has just
+    /// committed within `IME_COMMIT_GUARD`, so Enter/Esc meant for the IME never
+    /// submits or aborts.
     pub fn is_ime_composing_or_just_committed(&self) -> bool {
         ime_guards_submit(
             self.marked_range.is_some(),
@@ -1823,8 +1831,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_to_document_end))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(|this, _: &crate::chat::Submit, _, cx| {
-                // Swallow Enter while an IME candidate window is active or just
-                // committed so no parent (chat, rename, search, forms) submits early.
+                // Swallow Enter that belongs to the IME so no parent (chat,
+                // rename, search, forms) submits early.
                 if !this.is_ime_composing_or_just_committed() {
                     cx.propagate();
                 }
@@ -1883,7 +1891,8 @@ fn range_from_utf16_in(text: &str, range_utf16: &Range<usize>) -> Range<usize> {
 
 fn ime_guards_submit(has_marked: bool, committed_at: Option<Instant>, now: Instant) -> bool {
     has_marked
-        || committed_at.is_some_and(|at| now.saturating_duration_since(at) < IME_COMMIT_GUARD)
+        || (GUARD_AFTER_IME_COMMIT
+            && committed_at.is_some_and(|at| now.saturating_duration_since(at) < IME_COMMIT_GUARD))
 }
 
 fn previous_word_start(text: &str, offset: usize) -> usize {
@@ -1960,12 +1969,17 @@ mod tests {
 
         let now = Instant::now();
         assert!(ime_guards_submit(true, None, now));
-        assert!(ime_guards_submit(false, Some(now), now));
-        assert!(ime_guards_submit(
-            false,
-            Some(now),
-            now + Duration::from_millis(30)
-        ));
+        assert!(ime_guards_submit(true, Some(now), now + IME_COMMIT_GUARD));
+        // Right after a commit only Windows holds Enter back: a Korean IME's
+        // Enter that commits the last syllable must still send elsewhere.
+        assert_eq!(
+            ime_guards_submit(false, Some(now), now),
+            GUARD_AFTER_IME_COMMIT
+        );
+        assert_eq!(
+            ime_guards_submit(false, Some(now), now + Duration::from_millis(30)),
+            GUARD_AFTER_IME_COMMIT
+        );
         assert!(!ime_guards_submit(false, Some(now), now + IME_COMMIT_GUARD));
         assert!(!ime_guards_submit(false, None, now));
     }
