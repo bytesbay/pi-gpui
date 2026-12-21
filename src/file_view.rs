@@ -10,19 +10,24 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{
     AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
-    ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Subscription, Task,
-    TextRun, Window, actions, div, list, point, px,
+    ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle, SharedString,
+    Subscription, Task, TextRun, Window, actions, div, list, point, px,
 };
 
+use crate::chat::{CloseFind, FindInSession, FindNext, FindPrevious, Submit};
 use crate::hub::thousands;
 use crate::markdown;
-use crate::selectable::{SelectableText, SpanStyle, TextSelection};
+use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
+use crate::text_input::{self, TextInput};
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
 
 actions!(file_view, [CopySelection]);
 
 const KEY_CONTEXT: &str = "FileView";
+const FILE_FIND_CONTEXT: &str = "FileFind";
+/// Matches kept for one query; the count shows `+` when there are more.
+const MAX_FIND_MATCHES: usize = 10_000;
 /// Larger files are not read into memory for the text view.
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Larger images are not decoded.
@@ -45,11 +50,32 @@ const GUTTER_GAP: f32 = 10.;
 const UNWRAPPED_WIDTH_SLACK: f32 = 24.;
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new(
-        &crate::keys::binding("cmd-c"),
-        CopySelection,
-        Some(KEY_CONTEXT),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new(
+            &crate::keys::binding("cmd-c"),
+            CopySelection,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-f"),
+            FindInSession,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(&crate::keys::binding("cmd-g"), FindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-g"),
+            FindPrevious,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new("escape", CloseFind, Some(FILE_FIND_CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
+    ]);
+    // The usual find keys on Linux and Windows.
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("f3", FindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(KEY_CONTEXT)),
+    ]);
 }
 
 /// The size of a picture: its pixels for a raster image, or the size an SVG
@@ -199,6 +225,29 @@ enum State {
     ImageFailed(String),
 }
 
+/// A match of the find text in a row of the file, as byte offsets in the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileMatch {
+    row: usize,
+    start: usize,
+    end: usize,
+}
+
+struct FileFind {
+    input: Entity<TextInput>,
+    query: String,
+    matches: Vec<FileMatch>,
+    truncated: bool,
+    current: Option<usize>,
+    _input_subscription: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Next,
+    Previous,
+}
+
 pub struct FileView {
     path: PathBuf,
     state: State,
@@ -207,6 +256,7 @@ pub struct FileView {
     stats: Option<TextStats>,
     list: ListState,
     selection: Entity<TextSelection>,
+    find: Option<FileFind>,
     focus_handle: FocusHandle,
     generation: u64,
     /// Monotonic id of the newest file read; older reads are ignored.
@@ -263,6 +313,7 @@ impl FileView {
             stats: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             selection,
+            find: None,
             focus_handle,
             generation: 0,
             load_id: 0,
@@ -428,6 +479,11 @@ impl FileView {
                 self.list.reset(0);
             }
         }
+        if matches!(self.state, State::Text) && self.find.is_some() {
+            self.recompute_find(cx);
+        } else {
+            self.stop_find(cx);
+        }
         if let Some(frame) = previous_image {
             cx.drop_image(frame, None);
         }
@@ -580,6 +636,7 @@ impl FileView {
         self.generation += 1;
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
+        self.stop_find(cx);
         match &self.state {
             State::Image { frame, .. } => {
                 let frame = frame.clone();
@@ -634,6 +691,224 @@ impl FileView {
         if let Some(text) = self.selection.read(cx).selected_text() {
             crate::platform::write_clipboard(cx, text);
         }
+    }
+
+    fn open_find(&mut self, _: &FindInSession, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, State::Text)
+            || self.text_rows.rows.is_empty()
+            || (self.preview && (is_markdown(&self.path) || is_svg(&self.path)))
+        {
+            return;
+        }
+        if self.find.is_none() {
+            let input = cx.new(|cx| TextInput::single_line(t!("file-find-placeholder"), cx));
+            let subscription = cx.observe(&input, |this, _, cx| this.find_query_changed(cx));
+            self.find = Some(FileFind {
+                input,
+                query: String::new(),
+                matches: Vec::new(),
+                truncated: false,
+                current: None,
+                _input_subscription: subscription,
+            });
+        }
+        if let Some(find) = &self.find {
+            let input = find.input.clone();
+            input.update(cx, |input, cx| input.select_all_text(cx));
+            window.focus(&input.read(cx).focus_handle(cx));
+        }
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            self.selection
+                .update(cx, |selection, cx| selection.set_find(None, cx));
+            window.focus(&self.focus_handle);
+            cx.notify();
+        }
+    }
+
+    /// Closes the find bar without moving focus, e.g. when the view reloads.
+    fn stop_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            self.selection
+                .update(cx, |selection, cx| selection.set_find(None, cx));
+            cx.notify();
+        }
+    }
+
+    fn find_query_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let query = find.input.read(cx).text().to_string();
+        if find.query == query {
+            return;
+        }
+        let (matches, truncated) = find_in_rows(&self.text_rows.rows, &query, MAX_FIND_MATCHES);
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.query = query;
+        find.matches = matches;
+        find.truncated = truncated;
+        find.current = clamped_current(None, find.matches.len());
+        let query = find.query.clone();
+        self.selection
+            .update(cx, |selection, cx| selection.set_find(Some(&query), cx));
+        self.show_current_match(cx);
+    }
+
+    /// Finds the current query again after the text changed on disk.
+    fn recompute_find(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let (matches, truncated) =
+            find_in_rows(&self.text_rows.rows, &find.query, MAX_FIND_MATCHES);
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.matches = matches;
+        find.truncated = truncated;
+        find.current = clamped_current(find.current, find.matches.len());
+        let query = find.query.clone();
+        self.selection
+            .update(cx, |selection, cx| selection.set_find(Some(&query), cx));
+        self.sync_current_match(cx);
+    }
+
+    fn sync_current_match(&self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let current = find
+            .current
+            .and_then(|index| find.matches.get(index).copied());
+        let generation = self.generation;
+        self.selection.update(cx, |selection, cx| {
+            selection.set_current_match(
+                current.map(|matched| (row_key(generation, matched.row), matched.start)),
+                cx,
+            );
+        });
+    }
+
+    fn show_current_match(&mut self, cx: &mut Context<Self>) {
+        self.sync_current_match(cx);
+        let row = self
+            .find
+            .as_ref()
+            .and_then(|find| find.current.and_then(|index| find.matches.get(index)))
+            .map(|matched| matched.row);
+        if let Some(row) = row {
+            self.reveal_row(row);
+        }
+        cx.notify();
+    }
+
+    /// Scrolls the list so `row` is fully visible, unless it already is.
+    fn reveal_row(&self, row: usize) {
+        let viewport = self.list.viewport_bounds();
+        let visible = self.list.bounds_for_item(row).is_some_and(|bounds| {
+            bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
+        });
+        if !visible {
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    fn find_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.current = step_match(find.current, find.matches.len(), step);
+        self.show_current_match(cx);
+    }
+
+    fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let find = self.find.as_ref()?;
+        let colors = cx.theme().colors.clone();
+        let label = if find.query.is_empty() {
+            None
+        } else if find.matches.is_empty() {
+            Some(t!("find-no-matches"))
+        } else {
+            let current = find.current.unwrap_or(0) + 1;
+            let total = find.matches.len();
+            Some(if find.truncated {
+                t!("file-find-count-more", current = current, total = total)
+            } else {
+                t!("file-find-count", current = current, total = total)
+            })
+        };
+        Some(
+            h_flex()
+                .key_context(FILE_FIND_CONTEXT)
+                .on_action(
+                    cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)),
+                )
+                .on_action(cx.listener(|this, _: &Submit, _, cx| this.find_step(Step::Next, cx)))
+                .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(Step::Next, cx)))
+                .on_action(cx.listener(|this, _: &text_input::Newline, _, cx| {
+                    this.find_step(Step::Previous, cx)
+                }))
+                .on_action(
+                    cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(Step::Previous, cx)),
+                )
+                .absolute()
+                .top(px(8.))
+                .right(px(16.))
+                .w(px(340.))
+                .gap(px(2.))
+                .pl(px(10.))
+                .pr(px(4.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.elevated_surface_background)
+                .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Icon::new(IconName::Search)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(div().flex_1().min_w(px(0.)).child(find.input.clone()))
+                .when_some(label, |this, label| {
+                    this.child(
+                        Label::new(label)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                })
+                .child(
+                    IconButton::new("file-find-previous", IconName::ArrowUp)
+                        .icon_size(IconSize::Small)
+                        .disabled(find.matches.is_empty())
+                        .tooltip(Tooltip::with_keys(t!("find-previous"), "⇧⏎"))
+                        .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Previous, cx))),
+                )
+                .child(
+                    IconButton::new("file-find-next", IconName::ArrowDown)
+                        .icon_size(IconSize::Small)
+                        .disabled(find.matches.is_empty())
+                        .tooltip(Tooltip::with_keys(t!("find-next"), "⏎"))
+                        .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Next, cx))),
+                )
+                .child(
+                    IconButton::new("file-find-close", IconName::Close)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::with_keys(t!("find-close"), "esc"))
+                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -790,7 +1065,7 @@ impl FileView {
                             line
                         };
                         let text = SelectableText::new(
-                            SharedString::from(format!("file:{}:{}", this.generation, index)),
+                            row_key(this.generation, index),
                             text,
                             &this.selection,
                         )
@@ -842,6 +1117,7 @@ impl FileView {
                         .min_h(px(0.))
                         .child(lines)
                         .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .children(self.render_find_bar(cx))
                         .into_any_element()
                 } else {
                     let unwrapped_width =
@@ -860,6 +1136,7 @@ impl FileView {
                         .min_h(px(0.))
                         .child(scroller)
                         .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .children(self.render_find_bar(cx))
                         .into_any_element()
                 }
             }
@@ -958,12 +1235,20 @@ impl Focusable for FileView {
 impl Render for FileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        self.selection
+            .update(cx, |selection, _| selection.start_frame());
         self.animation
             .set_active(matches!(self.state, State::Loading), cx);
         v_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(Step::Next, cx)))
+            .on_action(
+                cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(Step::Previous, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)))
             .size_full()
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
@@ -975,6 +1260,52 @@ impl Render for FileView {
 /// Whether a read started under `request` is still the newest one.
 fn read_is_current(request: u64, latest: u64) -> bool {
     request == latest
+}
+
+/// The `SelectableText` key of a row of the file in the list.
+fn row_key(generation: u64, index: usize) -> SharedString {
+    SharedString::from(format!("file:{generation}:{index}"))
+}
+
+/// Where `query` occurs in `rows` (ignoring case, without overlaps), as byte
+/// offsets of the row; stops at `cap` matches and says whether there were more.
+fn find_in_rows(rows: &[SharedString], query: &str, cap: usize) -> (Vec<FileMatch>, bool) {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut matches = Vec::new();
+    if needle.is_empty() {
+        return (matches, false);
+    }
+    for (row, text) in rows.iter().enumerate() {
+        for range in find_matches(text, &needle) {
+            if matches.len() >= cap {
+                return (matches, true);
+            }
+            matches.push(FileMatch {
+                row,
+                start: range.start,
+                end: range.end,
+            });
+        }
+    }
+    (matches, false)
+}
+
+/// The next match index in `step` direction, wrapping around.
+fn step_match(current: Option<usize>, count: usize, step: Step) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    Some(match (current, step) {
+        (Some(index), Step::Next) => (index + 1) % count,
+        (Some(index), Step::Previous) => (index + count - 1) % count,
+        (None, Step::Next) => 0,
+        (None, Step::Previous) => count - 1,
+    })
+}
+
+/// `current` kept inside `0..count`, the first match when there was none.
+fn clamped_current(current: Option<usize>, count: usize) -> Option<usize> {
+    (count > 0).then(|| current.unwrap_or(0).min(count - 1))
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -1592,6 +1923,149 @@ mod tests {
     fn older_reads_are_stale() {
         assert!(read_is_current(3, 3));
         assert!(!read_is_current(2, 3));
+    }
+
+    #[test]
+    fn find_in_rows_finds_every_row_ignoring_case() {
+        let rows: Vec<SharedString> = ["one two", "none", "Two"]
+            .into_iter()
+            .map(|text| SharedString::from(text.to_string()))
+            .collect();
+        assert_eq!(
+            find_in_rows(&rows, "two", 100),
+            (
+                vec![
+                    FileMatch {
+                        row: 0,
+                        start: 4,
+                        end: 7,
+                    },
+                    FileMatch {
+                        row: 2,
+                        start: 0,
+                        end: 3,
+                    },
+                ],
+                false,
+            )
+        );
+        assert_eq!(find_in_rows(&rows, "", 100), (Vec::new(), false));
+        assert_eq!(find_in_rows(&rows, "missing", 100), (Vec::new(), false));
+    }
+
+    #[test]
+    fn find_in_rows_uses_byte_offsets_and_unicode() {
+        let rows: Vec<SharedString> = ["Привет, ПРИВЕТ", "Straße", "éé x"]
+            .into_iter()
+            .map(|text| SharedString::from(text.to_string()))
+            .collect();
+        let (matches, _) = find_in_rows(&rows, "привет", 100);
+        assert_eq!(
+            matches,
+            [
+                FileMatch {
+                    row: 0,
+                    start: 0,
+                    end: 12,
+                },
+                FileMatch {
+                    row: 0,
+                    start: 14,
+                    end: 26,
+                },
+            ]
+        );
+        let (matches, _) = find_in_rows(&rows, "é", 100);
+        assert_eq!(
+            matches,
+            [
+                FileMatch {
+                    row: 2,
+                    start: 0,
+                    end: 2,
+                },
+                FileMatch {
+                    row: 2,
+                    start: 2,
+                    end: 4,
+                },
+            ]
+        );
+        // Non-overlapping, as in the chat: `aaaa` has two `aa` matches.
+        let rows = vec![SharedString::from("aaaa".to_string())];
+        let (matches, _) = find_in_rows(&rows, "aa", 100);
+        assert_eq!(
+            matches,
+            [
+                FileMatch {
+                    row: 0,
+                    start: 0,
+                    end: 2,
+                },
+                FileMatch {
+                    row: 0,
+                    start: 2,
+                    end: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn find_in_rows_stops_at_the_cap_and_says_it_was_truncated() {
+        let rows = vec![SharedString::from("xx xx xx".to_string())];
+        let (matches, truncated) = find_in_rows(&rows, "xx", 2);
+        assert_eq!(matches.len(), 2);
+        assert!(truncated);
+        let (matches, truncated) = find_in_rows(&rows, "xx", 3);
+        assert_eq!(matches.len(), 3);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn find_in_rows_searches_continuation_rows_of_a_long_line() {
+        let text = format!(
+            "first\n{}needle{}\nlast",
+            "a".repeat(MAX_ROW_BYTES - 10),
+            "b".repeat(10)
+        );
+        let rows: Vec<SharedString> = row_ranges(&text)
+            .0
+            .into_iter()
+            .map(|range| SharedString::from(text[range].to_string()))
+            .collect();
+        assert_eq!(rows.len(), 4);
+        let (matches, truncated) = find_in_rows(&rows, "needle", MAX_FIND_MATCHES);
+        assert_eq!(
+            matches,
+            [FileMatch {
+                row: 1,
+                start: MAX_ROW_BYTES - 10,
+                end: MAX_ROW_BYTES - 4,
+            }]
+        );
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn step_match_wraps_around_and_handles_no_matches() {
+        assert_eq!(step_match(None, 3, Step::Next), Some(0));
+        assert_eq!(step_match(None, 3, Step::Previous), Some(2));
+        assert_eq!(step_match(Some(2), 3, Step::Next), Some(0));
+        assert_eq!(step_match(Some(0), 3, Step::Previous), Some(2));
+        assert_eq!(step_match(Some(1), 3, Step::Next), Some(2));
+        assert_eq!(step_match(Some(1), 3, Step::Previous), Some(0));
+        assert_eq!(step_match(None, 0, Step::Next), None);
+        assert_eq!(step_match(Some(0), 0, Step::Previous), None);
+    }
+
+    #[test]
+    fn current_match_is_clamped_after_a_reload() {
+        assert_eq!(clamped_current(None, 0), None);
+        assert_eq!(clamped_current(Some(4), 0), None);
+        assert_eq!(clamped_current(None, 3), Some(0));
+        assert_eq!(clamped_current(Some(2), 3), Some(2));
+        assert_eq!(clamped_current(Some(9), 3), Some(2));
     }
 
     #[test]

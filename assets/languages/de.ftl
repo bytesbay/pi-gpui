@@ -575,6 +575,9 @@ file-source = Quelltext
 file-wrap = Umbruch
 file-wrap-hint-on = Lange Zeilen werden umgebrochen
 file-wrap-hint-off = Lange Zeilen scrollen seitwärts
+file-find-placeholder = In dieser Datei suchen…
+file-find-count = { $current } von { $total }
+file-find-count-more = { $current } von { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->
