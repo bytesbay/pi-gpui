@@ -4009,9 +4009,7 @@ impl HubView {
                             Button::new(id, t!("setup-copy"))
                                 .style(ButtonStyle::Filled)
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy.clone(),
-                                    ))
+                                    crate::platform::write_clipboard(cx, copy.clone())
                                 }),
                         ),
                 )

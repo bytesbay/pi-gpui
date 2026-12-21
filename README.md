@@ -106,6 +106,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘⇧M` | Model and thinking level |
 | `⌘⇧E` | Expand or collapse step details |
 | `↩` / `⇧↩` | Send / new line (sending while pi works steers it) |
+| `↑` / `↓` | In an empty message field, step through your earlier messages in this session, as in pi's terminal |
 | `Esc` | Stop the run |
 | `/` | Command menu |
 
@@ -207,6 +208,7 @@ The Linux app is the same code as the Mac app. What differs:
 - Settings, projects and plugins live in `~/.config/pi-gpui` (or `$XDG_CONFIG_HOME/pi-gpui`).
 - Deleted sessions go to the Trash through `gio`, `kioclient` or `trash-put`; without any of them nothing is deleted.
 - Pasting files copied in a file manager needs `wl-clipboard` (`wl-paste`) on Wayland or `xclip` on X11; without them only text and images paste.
+- Copying with the mouse on Wayland uses `wl-clipboard` (`wl-copy`) when it is installed; without it the toolkit clipboard is used, which some compositors only accept after a recent key press.
 - Only one app runs per user: starting `pi-gpui` again, with a folder or a `pi-gpui://` link, hands it to the running app.
 - A copy that was not installed into a `pi-gpui.app` folder (a distro package, a `cargo build`) does not update itself.
 
