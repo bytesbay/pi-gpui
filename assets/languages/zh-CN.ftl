@@ -534,6 +534,20 @@ file-image-failed = 无法显示图片：{ $error }
 file-image-too-large = 这张图片太大，无法在此显示。
 file-preview = 预览
 file-source = 源码
+file-wrap = 自动换行
+file-wrap-hint-on = 长行会自动换行
+file-wrap-hint-off = 长行可横向滚动
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $shown } 行
+file-status-chars = { $shown } 个字符
+file-status-eol-mixed = 混合换行符
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -594,6 +608,10 @@ settings-mention-color-green = 绿色
 settings-mention-color-amber = 琥珀色
 settings-mention-color-purple = 紫色
 settings-mention-color-red = 红色
+settings-file-tabs = 文件标签页
+settings-file-tabs-about = 从文件面板打开的文件显示在哪里。
+settings-file-tabs-tabs = 标签页
+settings-file-tabs-pane = 侧边窗格
 settings-fonts = 字体
 settings-interface-font = 界面字体
 settings-interface-font-about = 整个界面使用的字体。".SystemUIFont" 表示系统字体。

@@ -31,7 +31,7 @@ pub struct SpanStyle {
     pub strike: bool,
     /// Syntax highlighting color.
     pub color: Option<Hsla>,
-    /// Inline background tint (e.g. `@` file mentions).
+    /// Optional line/span background tint (e.g. diff additions and removals).
     pub background: Option<Hsla>,
     /// Opened on a plain click (one that selects nothing).
     /// Label start and destination. Adjacent links may have the same URL.

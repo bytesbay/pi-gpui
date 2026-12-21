@@ -572,6 +572,26 @@ file-image-failed = Das Bild konnte nicht angezeigt werden: { $error }
 file-image-too-large = Dieses Bild ist zu groß, um es hier anzuzeigen.
 file-preview = Vorschau
 file-source = Quelltext
+file-wrap = Umbruch
+file-wrap-hint-on = Lange Zeilen werden umgebrochen
+file-wrap-hint-off = Lange Zeilen scrollen seitwärts
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } Zeile
+   *[other] { $shown } Zeilen
+}
+file-status-chars = { $count ->
+    [one] { $shown } Zeichen
+   *[other] { $shown } Zeichen
+}
+file-status-eol-mixed = gemischte Zeilenenden
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -632,6 +652,10 @@ settings-mention-color-green = Grün
 settings-mention-color-amber = Bernstein
 settings-mention-color-purple = Violett
 settings-mention-color-red = Rot
+settings-file-tabs = Datei-Tabs
+settings-file-tabs-about = Wo Dateien aus dem Datei-Panel geöffnet werden.
+settings-file-tabs-tabs = Tabs
+settings-file-tabs-pane = Seitenbereich
 settings-fonts = Schriften
 settings-interface-font = Oberflächenschrift
 settings-interface-font-about = Schriftfamilie der ganzen Oberfläche. ".SystemUIFont" ist die Systemschrift.

@@ -582,6 +582,28 @@ file-image-failed = Nie udało się wyświetlić obrazu: { $error }
 file-image-too-large = Ten obraz jest za duży, by go tu wyświetlić.
 file-preview = Podgląd
 file-source = Źródło
+file-wrap = Zawijanie
+file-wrap-hint-on = Długie linie są zawijane
+file-wrap-hint-off = Długie linie przewijają się w poziomie
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } wiersz
+    [few] { $shown } wiersze
+   *[many] { $shown } wierszy
+}
+file-status-chars = { $count ->
+    [one] { $shown } znak
+    [few] { $shown } znaki
+   *[many] { $shown } znaków
+}
+file-status-eol-mixed = mieszane końce wierszy
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } B
+file-status-kilobytes = { $size } KB
+file-status-megabytes = { $size } MB
+file-status-gigabytes = { $size } GB
 
 ## Settings
 
@@ -642,6 +664,10 @@ settings-mention-color-green = Zielony
 settings-mention-color-amber = Bursztynowy
 settings-mention-color-purple = Fioletowy
 settings-mention-color-red = Czerwony
+settings-file-tabs = Karty plików
+settings-file-tabs-about = Gdzie otwierają się pliki z panelu plików.
+settings-file-tabs-tabs = Karty
+settings-file-tabs-pane = Panel boczny
 settings-fonts = Czcionki
 settings-interface-font = Czcionka interfejsu
 settings-interface-font-about = Krój czcionki całego interfejsu. ".SystemUIFont" to czcionka systemowa.

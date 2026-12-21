@@ -572,6 +572,26 @@ file-image-failed = Impossible d’afficher l’image : { $error }
 file-image-too-large = Cette image est trop grande pour être affichée ici.
 file-preview = Aperçu
 file-source = Source
+file-wrap = Retour à la ligne
+file-wrap-hint-on = Les lignes longues sont coupées
+file-wrap-hint-off = Les lignes longues défilent horizontalement
+# { $count } is a number that picks the form; { $shown } is { $count }
+# written for reading: "1,204".
+file-status-lines = { $count ->
+    [one] { $shown } ligne
+   *[other] { $shown } lignes
+}
+file-status-chars = { $count ->
+    [one] { $shown } caractère
+   *[other] { $shown } caractères
+}
+file-status-eol-mixed = fins de ligne mixtes
+# The size of the file in the footer of a file tab. { $size } is the number
+# in that unit: "512", "1.5".
+file-status-bytes = { $size } o
+file-status-kilobytes = { $size } Ko
+file-status-megabytes = { $size } Mo
+file-status-gigabytes = { $size } Go
 
 ## Settings
 
@@ -632,6 +652,10 @@ settings-mention-color-green = Vert
 settings-mention-color-amber = Ambre
 settings-mention-color-purple = Violet
 settings-mention-color-red = Rouge
+settings-file-tabs = Onglets de fichiers
+settings-file-tabs-about = Où s’ouvrent les fichiers du panneau Fichiers.
+settings-file-tabs-tabs = Onglets
+settings-file-tabs-pane = Panneau latéral
 settings-fonts = Polices
 settings-interface-font = Police de l’interface
 settings-interface-font-about = Famille de police de toute l’interface. ".SystemUIFont" est la police du système.

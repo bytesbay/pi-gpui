@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
-    GlobalElementId, Hsla, LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun,
-    Window, anchored, deferred, div, px,
+    AnyElement, App, Bounds, Element, ElementId, Entity, FontWeight, GlobalElementId, Hsla,
+    LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun, Window, anchored, deferred,
+    div, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -507,7 +507,7 @@ pub fn render(
             .child(Label::new(t!("chat-copy-as-markdown")).size(LabelSize::Small))
             .on_click(move |_, _, cx| {
                 if let Some(markdown) = clipboard::selected_markdown(&nodes, range.clone()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
+                    crate::platform::write_clipboard(cx, markdown);
                 }
                 copy.update(cx, |selection, cx| {
                     selection.dismiss_markdown_menu(cx);
@@ -736,7 +736,22 @@ impl Renderer<'_> {
         edges: Edges,
     ) -> AnyElement {
         let colors = &self.cx.theme().colors;
-        let spans: Vec<(Range<usize>, SpanStyle)> =
+        let spans: Vec<(Range<usize>, SpanStyle)> = if crate::highlight::is_diff_language(language)
+        {
+            crate::highlight::highlight_diff(text, colors)
+                .iter()
+                .map(|(range, color, background)| {
+                    (
+                        range.clone(),
+                        SpanStyle {
+                            color: Some(*color),
+                            background: *background,
+                            ..SpanStyle::default()
+                        },
+                    )
+                })
+                .collect()
+        } else {
             crate::highlight::highlight(text, language, &colors.syntax)
                 .map(|highlights| {
                     highlights
@@ -752,7 +767,8 @@ impl Renderer<'_> {
                         })
                         .collect()
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+        };
         let code = text.to_string();
         let group = SharedString::from(format!("{key}:code"));
         let mut scroller = div()
@@ -802,7 +818,7 @@ impl Renderer<'_> {
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::text(t!("chat-copy-code")))
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
+                            crate::platform::write_clipboard(cx, code.clone())
                         }),
                     ),
             )
