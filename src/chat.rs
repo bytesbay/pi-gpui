@@ -1185,6 +1185,9 @@ impl ChatView {
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.read(cx).is_ime_composing_or_just_committed() {
+            return;
+        }
         if self
             .selection
             .update(cx, TextSelection::dismiss_markdown_menu)
