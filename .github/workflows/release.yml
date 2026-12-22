@@ -25,7 +25,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       # rust-toolchain.toml pins the compiler; rustup installs it on first use.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Test
         run: cargo test --locked
@@ -117,7 +117,7 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install cargo-about
         run: cargo install cargo-about --locked --features cli --version 0.9.3
@@ -189,7 +189,7 @@ jobs:
       - name: Install build dependencies
         run: script/linux-deps.sh
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Test
         run: cargo test --locked
@@ -223,7 +223,7 @@ jobs:
             exit 1
           fi
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Test
         run: cargo test --locked
