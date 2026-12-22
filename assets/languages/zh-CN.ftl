@@ -678,6 +678,11 @@ piup-done-reloaded = { $label }：完成。已重新加载打开的会话。
 # Some sessions were reloaded; these were not, because pi is working in them.
 piup-done-reload = { $label }：完成。pi 正在工作的会话在重新加载（⌘⇧R）之前仍使用旧版本。
 piup-failed = { $label }失败：{ $error }
+# The button next to the pi version, and how its check ended.
+piup-check = 检查 pi 和扩展的更新
+piup-checking = 正在检查…
+piup-up-to-date = pi 和扩展已是最新版本。
+piup-check-failed = 无法检查更新：{ $error }
 # In the title bar, when extensions have updates.
 piup-extensions = { $count } 个扩展
 piup-update-all = 全部更新（{ $count }）

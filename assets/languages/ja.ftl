@@ -705,6 +705,11 @@ piup-done-reloaded = { $label }: 完了しました。開いていたセッシ�
 # 一部のセッションは再読み込みされませんでした。pi がそこで作業中だからです。
 piup-done-reload = { $label }: 完了しました。pi が作業中のセッションは、再読み込み（⌘⇧R）するまで前のバージョンのままです。
 piup-failed = { $label } に失敗しました: { $error }
+# pi のバージョンの横にあるボタンと、その確認の結果。
+piup-check = pi と拡張機能の更新を確認
+piup-checking = 確認中…
+piup-up-to-date = pi と拡張機能は最新です。
+piup-check-failed = 更新を確認できませんでした: { $error }
 # 拡張機能に更新があるときのタイトルバー。
 piup-extensions = { $count ->
    *[other] { $count } 件の拡張機能
