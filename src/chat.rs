@@ -650,14 +650,23 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            TextInput::new(composer_placeholder(), cx)
+            let mut input = TextInput::new(composer_placeholder(), cx)
                 .with_attachments()
-                .with_mentions()
+                .with_mentions();
+            if let Some(draft) = crate::drafts::get(cx, session_file.as_deref()) {
+                input.set_text(draft, cx);
+            }
+            input
         });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
             this.mention_highlight = 0;
+            if this.dialog.is_none() {
+                let text = composer.read(cx).text();
+                let file = this.session_file.clone();
+                crate::drafts::set(cx, file.as_deref(), &text);
+            }
             if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
                 this.ensure_mention_index(cx);
             }
@@ -1617,7 +1626,15 @@ impl ChatView {
                 self.running = data["isStreaming"].as_bool().unwrap_or(false);
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
-                    self.session_file = Some(PathBuf::from(file));
+                    let path = PathBuf::from(file);
+                    let was_none = self.session_file.is_none();
+                    self.session_file = Some(path.clone());
+                    if was_none && self.dialog.is_none() {
+                        let text = self.composer.read(cx).text();
+                        if !text.trim().is_empty() {
+                            crate::drafts::set(cx, Some(path.as_path()), &text);
+                        }
+                    }
                 }
             }
             "get_messages" if self.loading_history => {
