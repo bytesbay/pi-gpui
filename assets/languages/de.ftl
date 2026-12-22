@@ -143,6 +143,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version } ist aktuell.
 hub-update-ready = Pi GPUI { $version } ist bereit: „Neu starten zum Aktualisieren“ im Titelbalken wählen.
+hub-update-available = Pi GPUI { $version } ist verfügbar: unten im linken Panel anklicken, um die Änderungen zu sehen und es herunterzuladen.
 hub-update-failed = Update fehlgeschlagen: { $error }
 hub-updated = Auf Pi GPUI { $version } aktualisiert (von { $previous }).
 hub-restart-question = pi arbeitet noch. Trotzdem neu starten?
@@ -662,6 +663,12 @@ settings-code-font = Code-Schrift
 settings-code-font-about = Schriftfamilie von Codeblöcken, Tool-Ausgaben und Inline-Code.
 settings-code-size = Codegröße
 settings-code-size-about = Textgröße von Codeblöcken in Nachrichten und von geöffneten Dateien.
+settings-updates = Updates
+settings-auto-update = App-Updates
+settings-auto-update-about = „Automatisch“ lädt eine neue Version im Hintergrund herunter; der Neustart kommt erst auf Klick. „Erst fragen“ zeigt, dass es eine gibt, und lädt sie nach einem Klick herunter. „Aus“ sucht nur über „Nach Updates suchen“ und fragt dann auch erst.
+settings-auto-update-auto = Automatisch
+settings-auto-update-ask = Erst fragen
+settings-auto-update-off = Aus
 
 ## Settings: logging pi in to a model provider
 
@@ -737,6 +744,12 @@ piup-updating-extensions = { $count ->
     [one] Aktualisierung von { $count } Erweiterung
    *[other] Aktualisierung von { $count } Erweiterungen
 }
+
+appup-available = Pi GPUI { $version } ist verfügbar
+appup-title = Pi-GPUI-Update
+appup-about = Es wird im Hintergrund heruntergeladen. Wenn es bereit ist, erscheint „Neu starten zum Aktualisieren“ im Titelbalken.
+appup-download = Herunterladen
+appup-see-changes = Änderungen ansehen
 
 ## Running pi
 

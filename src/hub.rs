@@ -30,13 +30,15 @@ use crate::plugins::{
     RunPluginCommand, SettingKind,
 };
 use crate::sessions::{self, SessionSummary};
-use crate::settings::{self, BuiltinTheme, FileTabsPlacement, Settings, ThemeChoice, ThemeMode};
+use crate::settings::{
+    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Settings, ThemeChoice, ThemeMode,
+};
 use crate::setups::{self, PiSetup, SetupKey};
 use crate::text_input::TextInput;
 use crate::ui::AnimationTicker;
 use crate::ui::pi_gui_theme;
 use crate::ui::prelude::*;
-use crate::updater::{AutoUpdater, UpdateStatus};
+use crate::updater::{self, AutoUpdater, UpdateStatus};
 
 actions!(
     hub,
@@ -318,6 +320,7 @@ impl Renaming {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UpdatePopover {
+    App,
     Pi,
     Extensions,
 }
@@ -635,6 +638,10 @@ impl HubView {
                         UpdateStatus::UpToDate | UpdateStatus::Idle => {
                             Some((t!("hub-up-to-date", version = current), Color::Default))
                         }
+                        UpdateStatus::Available(version) => Some((
+                            t!("hub-update-available", version = version),
+                            Color::Default,
+                        )),
                         UpdateStatus::Ready(version) => {
                             Some((t!("hub-update-ready", version = version), Color::Default))
                         }
@@ -1806,8 +1813,9 @@ impl HubView {
         .detach();
     }
 
-    /// `app.checkUpdates`: checks the app (and stages a newer release) and
-    /// pi with its packages, then answers with both.
+    /// `app.checkUpdates`: checks the app (and stages a newer release, unless
+    /// `auto_update` leaves that to the user) and pi with its packages, then
+    /// answers with both.
     fn check_updates_for_plugin(&mut self, reply: PluginReply, cx: &mut Context<Self>) {
         let key = self.viewed_setup(cx);
         let pi_version = match self.installation_of(&key) {
@@ -1831,6 +1839,10 @@ impl HubView {
             this.update(cx, |this, cx| {
                 let mut app = json!({ "version": current.to_string() });
                 match status {
+                    UpdateStatus::Available(version) => {
+                        app["status"] = json!("available");
+                        app["available"] = json!(version.to_string());
+                    }
                     UpdateStatus::Ready(version) => {
                         app["status"] = json!("ready");
                         app["available"] = json!(version.to_string());
@@ -4150,6 +4162,7 @@ impl HubView {
             self.viewed_setup(cx)
                 .map(|name| h_flex().child(setups_page::setup_tag(name, cx))),
         );
+        let footer = footer.children(self.render_app_update(cx));
         match self.installation(cx) {
             InstallationState::Checking => footer.child(
                 h_flex()
@@ -4771,6 +4784,21 @@ impl HubView {
             cx,
         );
 
+        let auto_update_control = segmented(
+            "auto_update",
+            AutoUpdate::OPTIONS
+                .into_iter()
+                .map(|option| {
+                    (
+                        json!(option.setting()),
+                        option.label(),
+                        current.auto_update == option,
+                    )
+                })
+                .collect(),
+            cx,
+        );
+
         let custom_chips = (!theme_names.is_empty()).then(|| {
             h_flex()
                 .flex_wrap()
@@ -5190,6 +5218,12 @@ impl HubView {
                         t!("settings-code-size-about").into(),
                         size_stepper("buffer_font_size", current.buffer_font_size, cx),
                     ))
+                    .child(group(t!("settings-updates").into()))
+                    .child(row(
+                        t!("settings-auto-update").into(),
+                        t!("settings-auto-update-about").into(),
+                        auto_update_control,
+                    ))
                     .children(plugin_rows),
             )
             .child(Scrollbar::new("settings-scrollbar", page.scroll.clone()))
@@ -5566,47 +5600,10 @@ impl HubView {
             );
             return buttons;
         }
-        let colors = cx.theme().colors.clone();
-        let chip = |id: &'static str,
-                    text: String,
-                    accent: bool,
-                    popover: UpdatePopover,
-                    cx: &mut Context<Self>| {
-            let open = self.update_popover == Some(popover);
-            h_flex()
-                .id(id)
-                .h(ui_px(20., cx))
-                .px(px(6.))
-                .gap(px(3.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(if accent {
-                    colors.text_accent.opacity(0.35)
-                } else {
-                    colors.border_variant
-                })
-                .when(open, |this| this.bg(colors.ghost_element_selected))
-                .hover(|style| style.bg(colors.ghost_element_hover))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.toggle_update_popover(popover, cx)),
-                )
-                .child(
-                    Icon::new(IconName::ArrowUp)
-                        .size(IconSize::XSmall)
-                        .color(if accent { Color::Accent } else { Color::Muted }),
-                )
-                .child(Label::new(text).size(LabelSize::XSmall).color(if accent {
-                    Color::Accent
-                } else {
-                    Color::Muted
-                }))
-        };
         if let Some(version) = self.pi_updates(cx).pi {
             let accent =
                 pi_updates::compatibility(version) != pi_updates::PiCompatibility::NeedsAppUpdate;
-            let element = chip(
+            let element = self.update_chip(
                 "pi-update",
                 format!("pi {version}"),
                 accent,
@@ -5618,7 +5615,7 @@ impl HubView {
         let count = self.pi_updates(cx).packages.len();
         if count > 0 {
             let text = t!("piup-extensions", count = count);
-            let element = chip(
+            let element = self.update_chip(
                 "extension-updates",
                 text,
                 true,
@@ -5630,6 +5627,104 @@ impl HubView {
         buttons
     }
 
+    /// A button that opens the popover of an update.
+    fn update_chip(
+        &self,
+        id: &'static str,
+        text: String,
+        accent: bool,
+        popover: UpdatePopover,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = cx.theme().colors.clone();
+        let open = self.update_popover == Some(popover);
+        h_flex()
+            .id(id)
+            .h(ui_px(20., cx))
+            .px(px(6.))
+            .gap(px(3.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if accent {
+                colors.text_accent.opacity(0.35)
+            } else {
+                colors.border_variant
+            })
+            .when(open, |this| this.bg(colors.ghost_element_selected))
+            .hover(|style| style.bg(colors.ghost_element_hover))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_update_popover(popover, cx)))
+            .child(
+                Icon::new(IconName::ArrowUp)
+                    .size(IconSize::XSmall)
+                    .color(if accent { Color::Accent } else { Color::Muted }),
+            )
+            .child(Label::new(text).size(LabelSize::XSmall).color(if accent {
+                Color::Accent
+            } else {
+                Color::Muted
+            }))
+    }
+
+    /// A new version of the app that waits for the user to download it. On a
+    /// line of its own: it shows without a working pi too, and next to the pi
+    /// version it gets cut.
+    fn render_app_update(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let UpdateStatus::Available(version) = *AutoUpdater::global(cx).read(cx).status() else {
+            return None;
+        };
+        let chip = self.update_chip(
+            "app-update",
+            t!("appup-available", version = version),
+            true,
+            UpdatePopover::App,
+            cx,
+        );
+        let chip = self.with_update_popover(chip, UpdatePopover::App, cx);
+        Some(h_flex().child(chip).into_any_element())
+    }
+
+    fn render_app_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let updater = AutoUpdater::global(cx).read(cx);
+        let UpdateStatus::Available(latest) = *updater.status() else {
+            return div().into_any_element();
+        };
+        let current = updater.current_version();
+        self.update_popover_frame(cx)
+            .child(
+                Label::new(t!("appup-title"))
+                    .size(LabelSize::Small)
+                    .color(Color::Placeholder),
+            )
+            .child(Label::new(format!("{current} → {latest}")).weight(FontWeight::MEDIUM))
+            .child(
+                Label::new(t!("appup-about"))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("download-app-update", t!("appup-download"))
+                            .style(ButtonStyle::Tinted(TintColor::Accent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.update_popover = None;
+                                AutoUpdater::global(cx)
+                                    .update(cx, |updater, cx| updater.download_available(cx));
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("app-update-changes", t!("appup-see-changes")).on_click(
+                            move |_, _, cx| cx.open_url(&updater::release_notes_url(latest)),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn with_update_popover(
         &self,
         button: gpui::Stateful<gpui::Div>,
@@ -5637,6 +5732,7 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let content = (self.update_popover == Some(popover)).then(|| match popover {
+            UpdatePopover::App => self.render_app_update_popover(cx),
             UpdatePopover::Pi => self.render_pi_update_popover(cx),
             UpdatePopover::Extensions => self.render_extension_popover(cx),
         });

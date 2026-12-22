@@ -144,6 +144,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version } to najnowsza wersja.
 hub-update-ready = Pi GPUI { $version } czeka: kliknij „Uruchom ponownie i uaktualnij” na pasku tytułu.
+hub-update-available = Dostępna jest wersja Pi GPUI { $version }: kliknij ją na dole lewego panelu, aby zobaczyć zmiany i ją pobrać.
 hub-update-failed = Uaktualnienie nie powiodło się: { $error }
 hub-updated = Uaktualniono do Pi GPUI { $version } (z { $previous }).
 hub-restart-question = pi nadal pracuje. Mimo to uruchomić ponownie?
@@ -674,6 +675,12 @@ settings-code-font = Czcionka kodu
 settings-code-font-about = Krój czcionki bloków kodu, wyników narzędzi i kodu w wierszu.
 settings-code-size = Rozmiar kodu
 settings-code-size-about = Rozmiar tekstu bloków kodu w wiadomościach i otwartych plików.
+settings-updates = Uaktualnienia
+settings-auto-update = Uaktualnienia aplikacji
+settings-auto-update-about = „Automatycznie” pobiera nową wersję w tle, a ponowne uruchomienie zostawia tobie. „Najpierw pytaj” pokazuje, że jest nowa wersja, i pobiera ją po kliknięciu. „Wyłączone” szuka tylko wtedy, gdy użyjesz „Sprawdź uaktualnienia”, i też najpierw pyta.
+settings-auto-update-auto = Automatycznie
+settings-auto-update-ask = Najpierw pytaj
+settings-auto-update-off = Wyłączone
 
 ## Settings: logging pi in to a model provider
 
@@ -750,6 +757,12 @@ piup-updating-extensions = { $count ->
     [one] Uaktualnianie { $count } rozszerzenia
    *[other] Uaktualnianie { $count } rozszerzeń
 }
+
+appup-available = Dostępne Pi GPUI { $version }
+appup-title = Uaktualnienie Pi GPUI
+appup-about = Pobiera się w tle. Gdy będzie gotowe, na pasku tytułu pojawi się „Uruchom ponownie i uaktualnij”.
+appup-download = Pobierz
+appup-see-changes = Zobacz zmiany
 
 ## Running pi
 

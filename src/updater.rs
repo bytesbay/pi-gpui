@@ -1,5 +1,7 @@
 //! Updates, as in Zed: check GitHub Releases in the background, download and
-//! stage the new app, then offer "Restart to update" in the title bar.
+//! stage the new app, then offer "Restart to update" in the title bar. The
+//! `auto_update` setting can leave the download, or the checks too, to the
+//! user.
 //!
 //! Each release carries `pi-compat.json` (from `pi-gpui --pi-compat`) with
 //! the pi versions it supports. The updater offers the newest release that
@@ -25,6 +27,7 @@ use serde_json::Value;
 
 use crate::pi::Version;
 use crate::release_signature;
+use crate::settings::{AutoUpdate, Settings};
 
 pub const REPOSITORY: &str = "bytesbay/pi-gpui";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
@@ -43,6 +46,9 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 pub enum UpdateStatus {
     Idle,
     Checking,
+    /// Found, and not downloaded: `auto_update` leaves that to the user
+    /// ([`AutoUpdater::download_available`]).
+    Available(Version),
     Downloading(Version),
     /// Staged next to the running app; a restart swaps them.
     Ready(Version),
@@ -57,6 +63,10 @@ pub struct AutoUpdater {
     pi: Option<Version>,
     /// The running `.app`, `None` for development builds.
     bundle: Option<PathBuf>,
+    /// `auto_update` as it was when the background checks were (not) started.
+    setting: AutoUpdate,
+    /// The release that waits for the user to download it.
+    available: Option<SignedRelease>,
     /// The result of a check the user asked for, shown once by the hub.
     manual_result: Option<UpdateStatus>,
     manual: bool,
@@ -81,6 +91,8 @@ impl AutoUpdater {
                 current: pretend_version().unwrap_or_else(Version::app),
                 pi: None,
                 bundle,
+                setting: Settings::get(cx).auto_update,
+                available: None,
                 manual_result: None,
                 manual: false,
                 updated_from: remember_version(),
@@ -88,24 +100,38 @@ impl AutoUpdater {
                 _poll: Task::ready(()),
                 _check: Task::ready(()),
             };
-            if this.bundle.is_some() {
-                this._poll = cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
-                    let mut delay = FIRST_CHECK_DELAY;
-                    loop {
-                        cx.background_executor().timer(delay).await;
-                        if this
-                            .update(cx, |this: &mut Self, cx| this.check(false, cx))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        delay = CHECK_INTERVAL;
-                    }
-                });
-            }
+            this.start_checks(FIRST_CHECK_DELAY, cx);
+            // A changed setting counts from now on, not from the next check.
+            cx.observe_global::<Settings>(|this: &mut Self, cx| {
+                let setting = Settings::get(cx).auto_update;
+                if this.setting != setting {
+                    this.setting = setting;
+                    this.start_checks(Duration::ZERO, cx);
+                }
+            })
+            .detach();
             this
         });
         cx.set_global(GlobalUpdater(updater));
+    }
+
+    /// Checks in the background, first after `delay` and then every
+    /// [`CHECK_INTERVAL`]; not at all with `"auto_update": "off"`.
+    fn start_checks(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if self.bundle.is_none() || self.setting == AutoUpdate::Off {
+            self._poll = Task::ready(());
+            return;
+        }
+        self._poll = cx.spawn(async move |this, cx| {
+            let mut delay = delay;
+            loop {
+                cx.background_executor().timer(delay).await;
+                if this.update(cx, |this, cx| this.check(false, cx)).is_err() {
+                    return;
+                }
+                delay = CHECK_INTERVAL;
+            }
+        });
     }
 
     pub fn global(cx: &App) -> Entity<AutoUpdater> {
@@ -152,6 +178,9 @@ impl AutoUpdater {
         cx.notify();
     }
 
+    /// Looks for a newer release. With `"auto_update": "auto"` it is
+    /// downloaded; otherwise it is put on offer, also when the user asked for
+    /// the check.
     pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
         if matches!(
             self.status,
@@ -174,7 +203,10 @@ impl AutoUpdater {
             return;
         };
         self.manual = manual;
-        self.status = UpdateStatus::Checking;
+        // An offer stays on screen while a background check looks again.
+        if manual || self.available.is_none() {
+            self.status = UpdateStatus::Checking;
+        }
         cx.notify();
 
         let current = self.current;
@@ -182,31 +214,49 @@ impl AutoUpdater {
         let lookup = cx.background_spawn(async move { latest_signed_release(current, pi) });
         self._check = cx.spawn(async move |this, cx| {
             let found = lookup.await;
-            let release = match found {
-                Ok(Some(release)) => release,
+            this.update(cx, |this, cx| match found {
+                Ok(Some(signed)) if Settings::get(cx).auto_update == AutoUpdate::Auto => {
+                    this.available = None;
+                    this.download(signed, bundle, cx);
+                }
+                Ok(Some(signed)) => {
+                    let version = signed.release.version;
+                    this.available = Some(signed);
+                    this.finish(UpdateStatus::Available(version), cx);
+                }
                 Ok(None) => {
-                    this.update(cx, |this, cx| this.finish(UpdateStatus::UpToDate, cx))
-                        .ok();
-                    return;
+                    this.available = None;
+                    this.finish(UpdateStatus::UpToDate, cx);
                 }
-                Err(error) => {
-                    this.update(cx, |this, cx| this.finish(UpdateStatus::Failed(error), cx))
-                        .ok();
-                    return;
-                }
-            };
-            let version = release.release.version;
-            this.update(cx, |this, cx| {
-                this.status = UpdateStatus::Downloading(version);
-                cx.notify();
+                Err(error) => this.finish(UpdateStatus::Failed(error), cx),
             })
             .ok();
-            let staged = cx
-                .background_spawn(async move { stage(&release, &bundle) })
-                .await;
+        });
+    }
+
+    /// Downloads the release on offer ([`UpdateStatus::Available`]).
+    pub fn download_available(&mut self, cx: &mut Context<Self>) {
+        let (Some(signed), Some(bundle)) = (self.available.clone(), self.bundle.clone()) else {
+            return;
+        };
+        // The user asked for it, so a failure is shown.
+        self.manual = true;
+        self.download(signed, bundle, cx);
+    }
+
+    fn download(&mut self, signed: SignedRelease, bundle: PathBuf, cx: &mut Context<Self>) {
+        let version = signed.release.version;
+        self.status = UpdateStatus::Downloading(version);
+        cx.notify();
+        let staging = cx.background_spawn(async move { stage(&signed, &bundle) });
+        self._check = cx.spawn(async move |this, cx| {
+            let staged = staging.await;
             this.update(cx, |this, cx| {
                 let status = match staged {
-                    Ok(()) => UpdateStatus::Ready(version),
+                    Ok(()) => {
+                        this.available = None;
+                        UpdateStatus::Ready(version)
+                    }
                     Err(error) => UpdateStatus::Failed(error),
                 };
                 this.finish(status, cx)
@@ -222,10 +272,14 @@ impl AutoUpdater {
         if std::mem::take(&mut self.manual) {
             self.report(status.clone(), cx);
         }
-        // A failed background check is retried later; it is not shown.
-        self.status = match status {
-            UpdateStatus::Failed(_) | UpdateStatus::UpToDate => UpdateStatus::Idle,
-            status => status,
+        self.status = match (status, &self.available) {
+            // What was on offer still is, so the user can try again.
+            (UpdateStatus::Failed(_), Some(signed)) => {
+                UpdateStatus::Available(signed.release.version)
+            }
+            // A failed background check is retried later; it is not shown.
+            (UpdateStatus::Failed(_) | UpdateStatus::UpToDate, _) => UpdateStatus::Idle,
+            (status, _) => status,
         };
         cx.notify();
     }
@@ -405,6 +459,7 @@ impl AutoUpdater {
     }
 }
 
+#[derive(Clone)]
 struct Release {
     version: Version,
     url: String,
@@ -425,6 +480,7 @@ impl Release {
 }
 
 /// A release with a signature this app trusts.
+#[derive(Clone)]
 struct SignedRelease {
     release: Release,
     /// What the signature says the SHA-256 of the download is.
@@ -454,6 +510,11 @@ fn latest_signed_release(
         current,
     )?;
     Ok(Some(SignedRelease { release, sha256 }))
+}
+
+/// The page that says what is new in `version`.
+pub fn release_notes_url(version: Version) -> String {
+    format!("{}/tag/v{version}", releases_url())
 }
 
 /// Where the releases are.

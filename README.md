@@ -39,7 +39,7 @@ The [script](site/install.sh) puts the app in `~/.local/pi-gpui.app`, links `~/.
 
 Download `pi-gpui-*-x86_64-windows.zip` from [Releases](https://github.com/bytesbay/pi-gpui/releases) and unpack it anywhere you can write, then run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet, so SmartScreen asks once; "More info" → "Run anyway". See [Windows](#windows) for what differs from the Mac app.
 
-On every system the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. It installs only downloads that carry the project's signature (see [Signing](#signing)).
+On every system the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. It installs only downloads that carry the project's signature (see [Signing](#signing)). To decide yourself, set **Settings → App updates** (`auto_update` in `settings.json`) to "Ask first" (`ask`), which shows a new version with its changes and downloads it when you click, or to "Off" (`off`), which only looks when you use Check for Updates.
 
 Needs pi 1.4 or newer within pi 1.x. The app finds pi in `PI_EXECUTABLE`, `PATH` or your login shell (so nvm installs work).
 

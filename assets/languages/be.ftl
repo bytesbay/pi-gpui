@@ -144,6 +144,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version }: гэта апошняя версія.
 hub-update-ready = Версія Pi GPUI { $version } гатовая: націсніце «Перазапусціць і абнавіць» у загалоўку акна.
+hub-update-available = Даступная версія Pi GPUI { $version }: націсніце на яе ўнізе левай панэлі, каб паглядзець змены і спампаваць.
 hub-update-failed = Не ўдалося абнавіць: { $error }
 hub-updated = Праграма абноўлена да Pi GPUI { $version } (з { $previous }).
 hub-restart-question = pi яшчэ працуе. Усё роўна перазапусціць?
@@ -675,6 +676,12 @@ settings-code-font = Шрыфт кода
 settings-code-font-about = Шрыфт блокаў кода, вываду інструментаў і кода ў радку.
 settings-code-size = Памер кода
 settings-code-size-about = Памер тэксту ў блоках кода ў паведамленнях і ў адкрытых файлах.
+settings-updates = Абнаўленні
+settings-auto-update = Абнаўленні праграмы
+settings-auto-update-about = «Аўтаматычна» спампоўвае новую версію ў фоне, а перазапускаеце вы, калі зручна. «Спачатку пытаць» паказвае, што яна ёсць, і спампоўвае пасля націску. «Выключана» шукае толькі тады, калі вы націснеце «Праверыць абнаўленні», і таксама спачатку пытае.
+settings-auto-update-auto = Аўтаматычна
+settings-auto-update-ask = Спачатку пытаць
+settings-auto-update-off = Выключана
 
 ## Settings: logging pi in to a model provider
 
@@ -751,6 +758,12 @@ piup-updating-extensions = { $count ->
     [one] Абнаўленне { $count } пашырэння
    *[other] Абнаўленне { $count } пашырэнняў
 }
+
+appup-available = Даступная Pi GPUI { $version }
+appup-title = Абнаўленне Pi GPUI
+appup-about = Спампоўваецца ў фоне. Калі ўсё будзе гатова, у загалоўку акна з’явіцца «Перазапусціць і абнавіць».
+appup-download = Спампаваць
+appup-see-changes = Паглядзець змены
 
 ## Running pi
 

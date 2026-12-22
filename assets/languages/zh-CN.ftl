@@ -137,6 +137,7 @@ hub-close-all-question = pi 正在 { $count } 个会话中工作。仍要全部�
 
 hub-up-to-date = Pi GPUI { $version } 已是最新版本。
 hub-update-ready = Pi GPUI { $version } 已就绪：请点按标题栏中的“重启以更新”。
+hub-update-available = Pi GPUI { $version } 可以更新了：点按左侧面板底部的提示，查看更新内容并下载。
 hub-update-failed = 更新失败：{ $error }
 hub-updated = 已更新到 Pi GPUI { $version }（原版本 { $previous }）。
 hub-restart-question = pi 仍在工作。仍要重启吗？
@@ -618,6 +619,12 @@ settings-code-font = 代码字体
 settings-code-font-about = 代码块、工具输出和行内代码使用的字体。
 settings-code-size = 代码字号
 settings-code-size-about = 消息中代码块和已打开文件的文字大小。
+settings-updates = 更新
+settings-auto-update = 应用更新
+settings-auto-update-about = “自动”会在后台下载新版本，由你决定何时重启。“先询问”会提示有新版本，点按后才下载。“关闭”只在你使用“检查更新”时才查找，找到后也会先询问。
+settings-auto-update-auto = 自动
+settings-auto-update-ask = 先询问
+settings-auto-update-off = 关闭
 
 ## Settings: logging pi in to a model provider
 
@@ -687,6 +694,12 @@ piup-check-failed = 无法检查更新：{ $error }
 piup-extensions = { $count } 个扩展
 piup-update-all = 全部更新（{ $count }）
 piup-updating-extensions = 正在更新 { $count } 个扩展
+
+appup-available = Pi GPUI { $version } 可以更新
+appup-title = Pi GPUI 更新
+appup-about = 更新会在后台下载。准备好后，标题栏中会出现“重启以更新”。
+appup-download = 下载
+appup-see-changes = 查看更新内容
 
 ## Running pi
 
