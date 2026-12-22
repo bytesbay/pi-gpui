@@ -6339,6 +6339,9 @@ impl Render for HubView {
                 .child(
                     div()
                         .flex_1()
+                        // Wraps a long message, which would push the button
+                        // out of the window.
+                        .min_w(px(0.))
                         .child(Label::new(message).size(LabelSize::Small)),
                 )
                 .child(
