@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    AnyElement, App, Asset as _, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
+    AnyElement, App, Asset as _, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
     ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle, SharedString,
     Subscription, Task, TextRun, Window, actions, div, list, point, px,
 };
@@ -28,6 +28,9 @@ const KEY_CONTEXT: &str = "FileView";
 const FILE_FIND_CONTEXT: &str = "FileFind";
 /// Matches kept for one query; the count shows `+` when there are more.
 const MAX_FIND_MATCHES: usize = 10_000;
+/// How far the current match is kept from the edges of the view, which
+/// also clears the find bar at the top (as in the chat).
+const FIND_MARGIN: f32 = 40.;
 /// Larger files are not read into memory for the text view.
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Larger images are not decoded.
@@ -239,7 +242,25 @@ struct FileFind {
     matches: Vec<FileMatch>,
     truncated: bool,
     current: Option<usize>,
+    /// The current match still has to be scrolled into view. That happens
+    /// as the view renders, from where the match was drawn.
+    reveal: Option<Reveal>,
+    /// Where an edited query starts looking (a row and a byte offset in it),
+    /// so typing on does not start again from where the last match was shown.
+    from: Option<(usize, usize)>,
     _input_subscription: Subscription,
+}
+
+/// How far bringing the current match into view has got. Only a drawn
+/// match has a place on screen, so this can take a frame or two.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// Just picked.
+    Start,
+    /// Its row is on screen; waiting one frame for the match to be drawn.
+    Waited,
+    /// Its row was scrolled to the top; waiting for it to be drawn there.
+    Scrolled,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -709,12 +730,24 @@ impl FileView {
                 matches: Vec::new(),
                 truncated: false,
                 current: None,
+                reveal: None,
+                from: None,
                 _input_subscription: subscription,
             });
         }
-        if let Some(find) = &self.find {
+        let seed = self.selection.read(cx).find_seed();
+        if let Some(find) = &mut self.find {
+            if seed.is_some() {
+                // Start at the selection, even with the same text as before.
+                find.query.clear();
+            }
             let input = find.input.clone();
-            input.update(cx, |input, cx| input.select_all_text(cx));
+            input.update(cx, |input, cx| {
+                if let Some(seed) = seed {
+                    input.set_text(seed, cx);
+                }
+                input.select_all_text(cx);
+            });
             window.focus(&input.read(cx).focus_handle(cx));
         }
         cx.notify();
@@ -747,17 +780,49 @@ impl FileView {
             return;
         }
         let (matches, truncated) = find_in_rows(&self.text_rows.rows, &query, MAX_FIND_MATCHES);
+        let from = self.find_start(find, cx);
         let Some(find) = &mut self.find else {
             return;
         };
         find.query = query;
         find.matches = matches;
         find.truncated = truncated;
-        find.current = clamped_current(None, find.matches.len());
+        find.from = Some(from);
+        find.current = first_match_from(&find.matches, from);
         let query = find.query.clone();
         self.selection
             .update(cx, |selection, cx| selection.set_find(Some(&query), cx));
         self.show_current_match(cx);
+    }
+
+    /// Where a new query starts looking. As Zed starts from the cursor: from
+    /// the selected text when it is on screen, or else from the top row
+    /// shown. While the query is being edited the start stays, unless the
+    /// view was scrolled away from the current match.
+    fn find_start(&self, find: &FileFind, cx: &App) -> (usize, usize) {
+        let current_in_view = find.reveal.is_some()
+            || find
+                .current
+                .and_then(|index| find.matches.get(index))
+                .is_none_or(|matched| self.row_on_screen(matched.row));
+        if let Some(from) = find.from
+            && !find.query.is_empty()
+            && current_in_view
+        {
+            return from;
+        }
+        self.selection
+            .read(cx)
+            .selection_start()
+            .and_then(|(key, offset)| Some((row_of_key(self.generation, key)?, offset)))
+            .filter(|(row, _)| self.row_on_screen(*row))
+            .unwrap_or((self.list.logical_scroll_top().item_ix, 0))
+    }
+
+    fn row_on_screen(&self, row: usize) -> bool {
+        self.list
+            .bounds_for_item(row)
+            .is_some_and(|bounds| bounds.intersects(&self.list.viewport_bounds()))
     }
 
     /// Finds the current query again after the text changed on disk.
@@ -797,29 +862,85 @@ impl FileView {
 
     fn show_current_match(&mut self, cx: &mut Context<Self>) {
         self.sync_current_match(cx);
-        let row = self
-            .find
-            .as_ref()
-            .and_then(|find| find.current.and_then(|index| find.matches.get(index)))
-            .map(|matched| matched.row);
-        if let Some(row) = row {
-            self.reveal_row(row);
+        if let Some(find) = &mut self.find {
+            find.reveal = Some(Reveal::Start);
         }
         cx.notify();
     }
 
-    /// Scrolls the list so `row` is fully visible, unless it already is.
-    fn reveal_row(&self, row: usize) {
-        let viewport = self.list.viewport_bounds();
-        let visible = self.list.bounds_for_item(row).is_some_and(|bounds| {
-            bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
-        });
-        if !visible {
-            self.list.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: px(0.),
-            });
+    /// At the start of a render, before the blocks report their matches
+    /// again: brings the current match into view once it has been drawn,
+    /// clear of the edges and of the find bar. A match that is not on screen
+    /// gets its row scrolled to first.
+    fn reveal_current_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let Some(reveal) = find.reveal.take() else {
+            return;
+        };
+        let Some(matched) = find
+            .current
+            .and_then(|index| find.matches.get(index).copied())
+        else {
+            return;
+        };
+        let key = row_key(self.generation, matched.row);
+        let drawn = self
+            .selection
+            .read(cx)
+            .found()
+            .iter()
+            .find(|found| found.key == key && found.start == matched.start)
+            .map(|found| found.bounds);
+        if let Some(bounds) = drawn {
+            self.scroll_to_match(bounds, window, cx);
+            return;
         }
+        let row_on_screen = self.row_on_screen(matched.row);
+        let next = match reveal {
+            // The query just changed: the last frame marked the old one.
+            Reveal::Start if row_on_screen => Reveal::Waited,
+            Reveal::Start | Reveal::Waited => {
+                self.list.scroll_to(ListOffset {
+                    item_ix: matched.row,
+                    offset_in_item: px(0.),
+                });
+                Reveal::Scrolled
+            }
+            Reveal::Scrolled => return,
+        };
+        if let Some(find) = &mut self.find {
+            find.reveal = Some(next);
+        }
+        window.request_animation_frame();
+    }
+
+    /// Scrolls so the match drawn at `bounds` (its first line, in window
+    /// coordinates) is in view: a third from the top when it is near an edge
+    /// or out of view, as in the chat, and with Wrap off sideways just far
+    /// enough, as Zed's editor does for a selection.
+    fn scroll_to_match(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &App) {
+        let margin = px(FIND_MARGIN);
+        let viewport = self.list.viewport_bounds();
+        if bounds.top() < viewport.top() + margin || bounds.bottom() > viewport.bottom() - margin {
+            self.list
+                .scroll_by(bounds.top() - (viewport.top() + viewport.size.height / 3.));
+        }
+        if self.wrap {
+            return;
+        }
+        // The line numbers stay in place over the left of the text.
+        let gutter = px(ROW_PADDING + GUTTER_GAP) + self.text_widths(window, cx).gutter;
+        let scroller = self.h_scroll.bounds();
+        let offset = self.h_scroll.offset();
+        let scroll_left = sideways_scroll(
+            -offset.x,
+            self.h_scroll.max_offset().width,
+            bounds.left()..bounds.right(),
+            scroller.left() + gutter + margin..scroller.right() - margin,
+        );
+        self.h_scroll.set_offset(point(-scroll_left, offset.y));
     }
 
     fn find_step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -827,6 +948,9 @@ impl FileView {
             return;
         };
         find.current = step_match(find.current, find.matches.len(), step);
+        if let Some(matched) = find.current.and_then(|index| find.matches.get(index)) {
+            find.from = Some((matched.row, matched.start));
+        }
         self.show_current_match(cx);
     }
 
@@ -846,67 +970,71 @@ impl FileView {
                 t!("file-find-count", current = current, total = total)
             })
         };
-        Some(
-            h_flex()
-                .key_context(FILE_FIND_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)),
-                )
-                .on_action(cx.listener(|this, _: &Submit, _, cx| this.find_step(Step::Next, cx)))
-                .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(Step::Next, cx)))
-                .on_action(cx.listener(|this, _: &text_input::Newline, _, cx| {
-                    this.find_step(Step::Previous, cx)
-                }))
-                .on_action(
-                    cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(Step::Previous, cx)),
-                )
-                .absolute()
-                .top(px(8.))
-                .right(px(16.))
-                .w(px(340.))
-                .gap(px(2.))
-                .pl(px(10.))
-                .pr(px(4.))
-                .py(px(3.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.elevated_surface_background)
-                .shadow_md()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(IconSize::Small)
+        let bar = h_flex()
+            .key_context(FILE_FIND_CONTEXT)
+            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)))
+            .on_action(cx.listener(|this, _: &Submit, _, cx| this.find_step(Step::Next, cx)))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(Step::Next, cx)))
+            .on_action(cx.listener(|this, _: &text_input::Newline, _, cx| {
+                this.find_step(Step::Previous, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(Step::Previous, cx)),
+            )
+            .w(px(340.))
+            // Narrower in a narrow pane, instead of reaching out of it.
+            .min_w(px(0.))
+            .gap(px(2.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .py(px(3.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_md()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Icon::new(IconName::Search)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1().min_w(px(0.)).child(find.input.clone()))
+            .when_some(label, |this, label| {
+                this.child(
+                    Label::new(label)
+                        .size(LabelSize::XSmall)
                         .color(Color::Muted),
                 )
-                .child(div().flex_1().min_w(px(0.)).child(find.input.clone()))
-                .when_some(label, |this, label| {
-                    this.child(
-                        Label::new(label)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                })
-                .child(
-                    IconButton::new("file-find-previous", IconName::ArrowUp)
-                        .icon_size(IconSize::Small)
-                        .disabled(find.matches.is_empty())
-                        .tooltip(Tooltip::with_keys(t!("find-previous"), "⇧⏎"))
-                        .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Previous, cx))),
-                )
-                .child(
-                    IconButton::new("file-find-next", IconName::ArrowDown)
-                        .icon_size(IconSize::Small)
-                        .disabled(find.matches.is_empty())
-                        .tooltip(Tooltip::with_keys(t!("find-next"), "⏎"))
-                        .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Next, cx))),
-                )
-                .child(
-                    IconButton::new("file-find-close", IconName::Close)
-                        .icon_size(IconSize::Small)
-                        .tooltip(Tooltip::with_keys(t!("find-close"), "esc"))
-                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-                )
+            })
+            .child(
+                IconButton::new("file-find-previous", IconName::ArrowUp)
+                    .icon_size(IconSize::Small)
+                    .disabled(find.matches.is_empty())
+                    .tooltip(Tooltip::with_keys(t!("find-previous"), "⇧⏎"))
+                    .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Previous, cx))),
+            )
+            .child(
+                IconButton::new("file-find-next", IconName::ArrowDown)
+                    .icon_size(IconSize::Small)
+                    .disabled(find.matches.is_empty())
+                    .tooltip(Tooltip::with_keys(t!("find-next"), "⏎"))
+                    .on_click(cx.listener(|this, _, _, cx| this.find_step(Step::Next, cx))),
+            )
+            .child(
+                IconButton::new("file-find-close", IconName::Close)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::with_keys(t!("find-close"), "esc"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            );
+        Some(
+            h_flex()
+                .absolute()
+                .top(px(8.))
+                .left(px(16.))
+                .right(px(16.))
+                .justify_end()
+                .child(bar)
                 .into_any_element(),
         )
     }
@@ -1235,6 +1363,7 @@ impl Focusable for FileView {
 impl Render for FileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        self.reveal_current_match(window, cx);
         self.selection
             .update(cx, |selection, _| selection.start_frame());
         self.animation
@@ -1301,6 +1430,47 @@ fn step_match(current: Option<usize>, count: usize, step: Step) -> Option<usize>
         (None, Step::Next) => 0,
         (None, Step::Previous) => count - 1,
     })
+}
+
+/// The sideways scroll (from the left, at most `max`) that brings `found`
+/// into `visible`, both measured at the current `scroll`. It moves as little
+/// as possible; a match wider than `visible` lines up on its left.
+fn sideways_scroll(
+    scroll: Pixels,
+    max: Pixels,
+    found: Range<Pixels>,
+    visible: Range<Pixels>,
+) -> Pixels {
+    let distance =
+        if found.start < visible.start || found.end - found.start > visible.end - visible.start {
+            found.start - visible.start
+        } else if found.end > visible.end {
+            found.end - visible.end
+        } else {
+            px(0.)
+        };
+    (scroll + distance).clamp(px(0.), max.max(px(0.)))
+}
+
+/// The row of a `row_key` of this generation.
+fn row_of_key(generation: u64, key: &str) -> Option<usize> {
+    key.strip_prefix(&format!("file:{generation}:"))?
+        .parse()
+        .ok()
+}
+
+/// The match at `from` (a row and a byte offset in it) or the first one
+/// after it, else the first one (wrapping around).
+fn first_match_from(matches: &[FileMatch], from: (usize, usize)) -> Option<usize> {
+    if matches.is_empty() {
+        return None;
+    }
+    Some(
+        matches
+            .iter()
+            .position(|matched| (matched.row, matched.end) >= from)
+            .unwrap_or(0),
+    )
 }
 
 /// `current` kept inside `0..count`, the first match when there was none.
@@ -2057,6 +2227,54 @@ mod tests {
         assert_eq!(step_match(Some(1), 3, Step::Previous), Some(0));
         assert_eq!(step_match(None, 0, Step::Next), None);
         assert_eq!(step_match(Some(0), 0, Step::Previous), None);
+    }
+
+    #[test]
+    fn a_new_query_starts_at_the_first_match_from_the_reader() {
+        let at = |row, start| FileMatch {
+            row,
+            start,
+            end: start + 3,
+        };
+        let matches = [at(2, 0), at(2, 10), at(7, 4), at(30, 0)];
+        // From the top row shown.
+        assert_eq!(first_match_from(&matches, (0, 0)), Some(0));
+        assert_eq!(first_match_from(&matches, (2, 0)), Some(0));
+        assert_eq!(first_match_from(&matches, (3, 0)), Some(2));
+        assert_eq!(first_match_from(&matches, (30, 0)), Some(3));
+        // From a selection: the match it is in, or the next one.
+        assert_eq!(first_match_from(&matches, (2, 10)), Some(1));
+        assert_eq!(first_match_from(&matches, (2, 12)), Some(1));
+        assert_eq!(first_match_from(&matches, (2, 14)), Some(2));
+        // Past the last match: around to the first.
+        assert_eq!(first_match_from(&matches, (31, 0)), Some(0));
+        assert_eq!(first_match_from(&[], (5, 0)), None);
+        assert_eq!(row_of_key(3, &row_key(3, 41)), Some(41));
+        assert_eq!(row_of_key(3, &row_key(2, 41)), None);
+        assert_eq!(row_of_key(3, "file-md:3:0"), None);
+    }
+
+    #[test]
+    fn sideways_scroll_moves_just_enough_to_show_the_match() {
+        let scroll = |scroll: f32, found: (f32, f32)| {
+            sideways_scroll(
+                px(scroll),
+                px(1000.),
+                px(found.0)..px(found.1),
+                px(100.)..px(500.),
+            )
+        };
+        // Already in view: no scroll.
+        assert_eq!(scroll(200., (150., 200.)), px(200.));
+        // Right of the view: its right edge comes to the right of the view.
+        assert_eq!(scroll(200., (600., 650.)), px(350.));
+        // Left of the view (under the line numbers): its left edge comes to the left.
+        assert_eq!(scroll(200., (50., 80.)), px(150.));
+        // Wider than the view: lined up on the left.
+        assert_eq!(scroll(0., (300., 800.)), px(200.));
+        // Never before the start or past the end.
+        assert_eq!(scroll(20., (0., 10.)), px(0.));
+        assert_eq!(scroll(900., (900., 1000.)), px(1000.));
     }
 
     #[test]
