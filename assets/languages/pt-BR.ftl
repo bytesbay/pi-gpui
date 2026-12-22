@@ -780,6 +780,11 @@ update-could-not-install = não foi possível instalar a atualização: { $error
 update-app-has-no-name = o aplicativo não tem nome
 update-missing-key = falta { $key } no download
 update-not-signed-by-developer = a atualização não está assinada pelo desenvolvedor do Pi GPUI, então não foi instalada e esta versão continua ({ $error })
+update-not-signed = o Pi GPUI { $version } não tem assinatura, então não foi instalado e esta versão continua. Uma versão nova recebe a assinatura quando todas as suas compilações terminam.
+update-signature-not-valid = a assinatura do Pi GPUI { $version } não é válida, então ele não foi instalado e esta versão continua
+update-signature-other-version = a assinatura do Pi GPUI { $version } é da versão { $found }, então ele não foi instalado e esta versão continua
+update-signature-other-file = a assinatura da atualização não cobre { $file }, então ela não foi instalada e esta versão continua
+update-download-changed = o download não é o arquivo que foi assinado, então não foi instalado e esta versão continua
 
 ## Deleting a session file
 

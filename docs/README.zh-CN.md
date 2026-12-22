@@ -34,7 +34,7 @@ curl -fsSL https://pi-gpui.dev/install.sh | sh
 
 从 [Releases](https://github.com/bytesbay/pi-gpui/releases) 下载 `pi-gpui-*-x86_64-windows.zip`，解压到任意有写权限的位置，运行 `pi-gpui.app\bin\pi-gpui.exe`。安装包还没有代码签名，SmartScreen 会提示一次：点「更多信息」→「仍要运行」。Windows 版是新的，目前只验证过能启动，还没有完整用过，遇到问题请提 issue。
 
-三个系统上应用都会自动更新：新版本下载完成后，标题栏会出现 "Restart to update"。
+三个系统上应用都会自动更新：新版本下载完成后，标题栏会出现 "Restart to update"。只会安装带有本项目签名的下载文件。
 
 需要 pi 1.4 或更高的 1.x 版本。应用会在 `PI_EXECUTABLE`、`PATH` 或登录 shell 中查找 pi（所以 nvm 安装的 pi 也能找到）。
 

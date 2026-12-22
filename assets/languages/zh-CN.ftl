@@ -730,6 +730,11 @@ update-could-not-install = 无法安装更新：{ $error }
 update-app-has-no-name = 应用没有名称
 update-missing-key = 下载的应用中没有 { $key }
 update-not-signed-by-developer = 更新不是由 Pi GPUI 的开发者签名的，因此没有安装，当前版本保持不变（{ $error }）
+update-not-signed = Pi GPUI { $version } 没有签名，因此没有安装，当前版本保持不变。新版本在全部构建完成后才会获得签名。
+update-signature-not-valid = Pi GPUI { $version } 的签名无效，因此没有安装，当前版本保持不变
+update-signature-other-version = Pi GPUI { $version } 的签名属于版本 { $found }，因此没有安装，当前版本保持不变
+update-signature-other-file = 更新的签名不包含 { $file }，因此没有安装，当前版本保持不变
+update-download-changed = 下载的文件不是已签名的文件，因此没有安装，当前版本保持不变
 
 ## Deleting a session file
 

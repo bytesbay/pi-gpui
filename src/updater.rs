@@ -5,6 +5,10 @@
 //! the pi versions it supports. The updater offers the newest release that
 //! supports the installed pi; pi itself is never updated by the app.
 //!
+//! A release is offered only with a signature this app trusts, and a download
+//! is unpacked only when it is the file that was signed
+//! (`release_signature`). On macOS the app's code signature is checked too.
+//!
 //! Network and file work runs in background threads through tools that are
 //! always present (`curl`, plus `ditto` and `plutil` on macOS, `tar` on
 //! Linux), so no HTTP stack is linked. Updates only run from an installed app
@@ -20,6 +24,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use serde_json::Value;
 
 use crate::pi::Version;
+use crate::release_signature;
 
 pub const REPOSITORY: &str = "bytesbay/pi-gpui";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
@@ -174,7 +179,7 @@ impl AutoUpdater {
 
         let current = self.current;
         let pi = self.pi;
-        let lookup = cx.background_spawn(async move { latest_release(current, pi) });
+        let lookup = cx.background_spawn(async move { latest_signed_release(current, pi) });
         self._check = cx.spawn(async move |this, cx| {
             let found = lookup.await;
             let release = match found {
@@ -190,7 +195,7 @@ impl AutoUpdater {
                     return;
                 }
             };
-            let version = release.version;
+            let version = release.release.version;
             this.update(cx, |this, cx| {
                 this.status = UpdateStatus::Downloading(version);
                 cx.notify();
@@ -407,6 +412,65 @@ struct Release {
     compat_url: Option<String>,
 }
 
+impl Release {
+    /// The URL of another asset of this release.
+    fn asset_url(&self, name: &str) -> String {
+        let base = self.url.rsplit_once('/').map_or("", |(base, _)| base);
+        format!("{base}/{name}")
+    }
+
+    fn asset(&self) -> &str {
+        self.url.rsplit_once('/').map_or("", |(_, asset)| asset)
+    }
+}
+
+/// A release with a signature this app trusts.
+struct SignedRelease {
+    release: Release,
+    /// What the signature says the SHA-256 of the download is.
+    sha256: String,
+}
+
+/// The newest release that is newer than `current` and supports `pi`, once
+/// its signature is checked. Fails for a release without a valid one.
+fn latest_signed_release(
+    current: Version,
+    pi: Option<Version>,
+) -> Result<Option<SignedRelease>, String> {
+    let Some(release) = latest_release(current, pi)? else {
+        return Ok(None);
+    };
+    let signature_url = release.asset_url(release_signature::SIGNATURE_FILE);
+    if !exists(&signature_url, current)? {
+        return Err(t!("update-not-signed", version = release.version));
+    }
+    let signature = fetch(&signature_url, current)?;
+    let sums = fetch(&release.asset_url(release_signature::SUMS_FILE), current)?;
+    let sha256 = release_signature::signed_sha256(
+        &sums,
+        &signature,
+        release.asset(),
+        release.version,
+        current,
+    )?;
+    Ok(Some(SignedRelease { release, sha256 }))
+}
+
+/// Where the releases are.
+fn releases_url() -> String {
+    test_releases_url().unwrap_or_else(|| format!("https://github.com/{REPOSITORY}/releases"))
+}
+
+/// Testing aid: a debug build takes the releases from `PI_GPUI_UPDATE_URL`,
+/// a server that answers like github.com, and then updates a bundle with any
+/// identifier.
+fn test_releases_url() -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("PI_GPUI_UPDATE_URL").ok()
+}
+
 /// How many newer releases are tried, newest first, to find one that
 /// supports the installed pi.
 const RELEASES_TRIED: usize = 5;
@@ -425,7 +489,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
     let Some(version) = Version::find_in(&tag).filter(|version| *version > current) else {
         return Ok(None);
     };
-    let base = format!("https://github.com/{REPOSITORY}/releases/download/{tag}");
+    let base = format!("{}/download/{tag}", releases_url());
     let release = Release {
         version,
         url: format!(
@@ -467,7 +531,7 @@ fn latest_tag(current: Version) -> Result<Option<String>, String> {
         ])
         .args(["--max-time", "30"])
         .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
-        .arg(format!("https://github.com/{REPOSITORY}/releases/latest"));
+        .arg(format!("{}/latest", releases_url()));
     crate::platform::hide_console(&mut command);
     let output = command
         .output()
@@ -490,7 +554,7 @@ fn parse_latest_tag(output: &str) -> Result<Option<String>, String> {
         "404" => Ok(None),
         "403" | "429" => Err(t!("update-rate-limited")),
         "301" | "302" => {
-            let prefix = format!("https://github.com/{REPOSITORY}/releases/tag/");
+            let prefix = format!("{}/tag/", releases_url());
             let tag = redirect.strip_prefix(prefix.as_str()).unwrap_or_default();
             if tag.is_empty() || tag.contains('/') {
                 let error = if redirect.is_empty() {
@@ -624,8 +688,8 @@ fn asset_suffix_for(os: &str, arch: &str) -> String {
     }
 }
 
-/// Published releases newer than `current` with an asset ending in `suffix`,
-/// newest first.
+/// Published and signed releases newer than `current` with an asset ending in
+/// `suffix`, newest first.
 fn newer_releases(releases: &Value, current: Version, suffix: &str) -> Vec<Release> {
     let mut found: Vec<Release> = releases
         .as_array()
@@ -648,6 +712,8 @@ fn newer_releases(releases: &Value, current: Version, suffix: &str) -> Vec<Relea
                     .and_then(|asset| asset["browser_download_url"].as_str())
                     .map(str::to_string)
             };
+            // Not signed (yet): there is nothing to install.
+            asset_url(&|name| name == release_signature::SIGNATURE_FILE)?;
             Some(Release {
                 version,
                 url: asset_url(&|name| name.ends_with(suffix))?,
@@ -672,7 +738,8 @@ fn release_supports(compat: &Value, pi: Version) -> bool {
 
 /// Downloads and unpacks the release, checks it, and copies it next to the
 /// running app (same volume, so the restart is two renames).
-fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
+fn stage(signed: &SignedRelease, bundle: &Path) -> Result<(), String> {
+    let release = &signed.release;
     let cache = crate::sessions::app_cache_directory()
         .ok_or(t!("update-no-home"))?
         .join("updates")
@@ -684,6 +751,11 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
         .args(["-fsSL", "--max-time", "900", "-o"])
         .arg(&archive)
         .arg(&release.url))?;
+    // Before anything reads the archive.
+    if let Err(error) = release_signature::check_sha256(&archive, &signed.sha256) {
+        let _ = std::fs::remove_dir_all(&cache);
+        return Err(error);
+    }
     let unpacked = cache.join("unpacked");
     if cfg!(target_os = "windows") {
         return stage_windows(release, bundle, &archive, &unpacked, &cache);
@@ -935,7 +1007,7 @@ fn bundle_of(executable: &Path) -> Option<PathBuf> {
     // A local build is another app ("Pi GPUI Dev", see script/bundle.sh): a
     // release put in its place would be the release under the wrong name.
     let identifier = plist_value(&contents.join("Info.plist"), "CFBundleIdentifier").ok()?;
-    (identifier == BUNDLE_ID).then(|| bundle.to_path_buf())
+    (identifier == BUNDLE_ID || test_releases_url().is_some()).then(|| bundle.to_path_buf())
 }
 
 /// Testing aid: `PI_GPUI_PRETEND_VERSION=1.4.0` makes the app believe it is
@@ -1023,6 +1095,10 @@ mod tests {
                     {
                         "name": "pi-compat.json",
                         "browser_download_url": format!("https://example.com/{tag}.json"),
+                    },
+                    {
+                        "name": "SHA256SUMS.minisig",
+                        "browser_download_url": format!("https://example.com/{tag}.minisig"),
                     },
                 ],
             })
@@ -1155,6 +1231,13 @@ mod tests {
         );
         assert!(newer_releases(&releases(), version("0.1.0"), "-x86_64.zip").is_empty());
         assert!(newer_releases(&releases(), version("0.2.1"), "-aarch64.zip").is_empty());
+
+        // A release without a signature is passed over.
+        let mut unsigned = releases();
+        unsigned[1]["assets"].as_array_mut().unwrap().pop();
+        let found = newer_releases(&unsigned, version("0.1.0"), "-aarch64.zip");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].version, version("0.2.0"));
     }
 
     /// Asks github.com for real; run with `cargo test -- --ignored`.

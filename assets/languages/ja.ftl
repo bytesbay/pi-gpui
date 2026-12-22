@@ -761,6 +761,11 @@ update-could-not-install = 更新をインストールできませんでした: 
 update-app-has-no-name = アプリに名前がありません
 update-missing-key = ダウンロードしたものに { $key } がありません
 update-not-signed-by-developer = この更新は Pi GPUI の開発者の署名がないため、インストールしませんでした。今のバージョンのままです（{ $error }）
+update-not-signed = Pi GPUI { $version } には署名がないため、インストールしませんでした。今のバージョンのままです。新しいリリースには、すべてのビルドが終わってから署名が付きます。
+update-signature-not-valid = Pi GPUI { $version } の署名が正しくないため、インストールしませんでした。今のバージョンのままです
+update-signature-other-version = Pi GPUI { $version } の署名はバージョン { $found } のものなので、インストールしませんでした。今のバージョンのままです
+update-signature-other-file = 更新の署名に { $file } が含まれていないため、インストールしませんでした。今のバージョンのままです
+update-download-changed = ダウンロードしたファイルは署名されたものと違うため、インストールしませんでした。今のバージョンのままです
 
 ## セッションファイルの削除
 
