@@ -4167,13 +4167,19 @@ impl HubView {
                 footer.child(
                     h_flex()
                         .group(PI_FOOTER_GROUP)
-                        // As high as the update buttons, which come and go.
-                        .min_h(ui_px(20., cx))
+                        // What does not fit next to the version goes under it.
+                        .flex_wrap()
                         .gap(px(6.))
-                        .child(self.render_pi_version(installation, untested))
-                        .children(check)
-                        .child(div().flex_1())
-                        .children(buttons),
+                        .child(
+                            h_flex()
+                                // As high as the update buttons, which come and go.
+                                .h(ui_px(20., cx))
+                                .max_w_full()
+                                .gap(px(6.))
+                                .child(self.render_pi_version(installation, untested))
+                                .children(check),
+                        )
+                        .child(h_flex().ml_auto().gap(px(6.)).children(buttons)),
                 )
             }
             InstallationState::Failed(error) => {
@@ -5500,6 +5506,7 @@ impl HubView {
     fn render_pi_version(&self, installation: &Installation, untested: bool) -> AnyElement {
         h_flex()
             .id("pi-version")
+            .min_w(px(0.))
             .gap(px(6.))
             .child(Indicator::dot(if untested {
                 Color::Warning
@@ -5513,7 +5520,8 @@ impl HubView {
                     format!("pi {}", installation.version)
                 })
                 .size(LabelSize::Small)
-                .color(Color::Muted),
+                .color(Color::Muted)
+                .truncate(),
             )
             .when(untested, |this| {
                 this.tooltip(Tooltip::text(t!(
