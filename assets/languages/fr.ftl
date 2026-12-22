@@ -722,6 +722,11 @@ piup-done-reloaded = { $label } : terminé. Les sessions ouvertes ont été rec
 # Some sessions were reloaded; these were not, because pi is working in them.
 piup-done-reload = { $label } : terminé. Les sessions où pi travaille gardent l’ancienne version jusqu’à ce que vous les rechargiez (⌘⇧R).
 piup-failed = { $label } : échec : { $error }
+# The button next to the pi version, and how its check ended.
+piup-check = Rechercher des mises à jour de pi et des extensions
+piup-checking = Vérification…
+piup-up-to-date = pi et les extensions sont à jour.
+piup-check-failed = Impossible de rechercher les mises à jour : { $error }
 # In the title bar, when extensions have updates.
 piup-extensions = { $count ->
     [one] { $count } extension

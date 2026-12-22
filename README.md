@@ -86,7 +86,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Scrollbars in the chat, the sidebar, Settings and the panels: drag the thumb, or click the track to jump there. They follow the system by default (on macOS they show while scrolling unless System Settings says otherwise); Settings can make them always or never visible.
 - The interface in English, Simplified Chinese, Ukrainian, Belarusian, Polish, Russian, German, Spanish, French, Brazilian Portuguese and Japanese. It follows the system language, and a text file adds a language of your own; see [docs/LANGUAGES.md](docs/LANGUAGES.md).
 - Sessions can be renamed, hidden, closed (⌘W stops their pi, the session stays) or deleted (to the Trash).
-- Updates for pi and its extensions next to the pi version, with versions and whether this app supports the new pi. Applied with pi's own `pi update`, only when you click.
+- Updates for pi and its extensions next to the pi version, with versions and whether this app supports the new pi. Applied with pi's own `pi update`, only when you click. Hover the pi version for a button that checks again.
 
 ## Keys
 
