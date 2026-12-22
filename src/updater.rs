@@ -23,6 +23,14 @@ use crate::pi::Version;
 
 pub const REPOSITORY: &str = "bytesbay/pi-gpui";
 const BUNDLE_ID: &str = "dev.pi-gpui.app";
+/// The code signature a macOS update must carry: the release's identifier,
+/// signed with a Developer ID certificate of the team that signs the
+/// releases (README "Signing"). The fields are Apple's: the anchor is
+/// Apple's root, the 6.1.13 extension marks a Developer ID Application
+/// certificate and `subject.OU` is the team.
+const CODE_REQUIREMENT: &str = "=identifier \"dev.pi-gpui.app\" and anchor apple generic \
+     and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+     and certificate leaf[subject.OU] = \"G5K3YQC328\"";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(15);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -706,6 +714,8 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
             found = version
         ));
     }
+    // Info.plist says what any app can say; the signature says who made it.
+    verify_code_signature(&app)?;
 
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
@@ -835,6 +845,14 @@ fn swap_in_staged(bundle: &Path) -> Result<PathBuf, String> {
     if !staged.is_dir() {
         return Err(t!("update-download-gone"));
     }
+    // The staged app sat in a folder others may write to since it was
+    // checked. A tenth of a second at the moment the app quits anyway.
+    if cfg!(target_os = "macos")
+        && let Err(error) = verify_code_signature(&staged)
+    {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(error);
+    }
     let old = bundle.with_file_name(format!(
         ".{}.old",
         bundle
@@ -857,6 +875,16 @@ fn staged_path(bundle: &Path) -> Result<PathBuf, String> {
         .and_then(|name| name.to_str())
         .ok_or(t!("update-app-has-no-name"))?;
     Ok(bundle.with_file_name(format!(".{name}.update")))
+}
+
+/// macOS: `app` is signed by the developer of the releases
+/// ([`CODE_REQUIREMENT`]), and no file in it changed since.
+fn verify_code_signature(app: &Path) -> Result<(), String> {
+    let mut command = Command::new("codesign");
+    command
+        .args(["--verify", "--deep", "--strict", "-R", CODE_REQUIREMENT])
+        .arg(app);
+    run(&mut command).map_err(|error| t!("update-not-signed-by-developer", error = error))
 }
 
 fn plist_value(plist: &Path, key: &str) -> Result<String, String> {
@@ -1057,6 +1085,59 @@ mod tests {
         assert_eq!(bundle_of(&bundle("Broken.app", None)), None);
         assert_eq!(bundle_of(&root.join("target/release/pi-gpui")), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An app with the release's identifier that someone else signed (here
+    /// ad hoc) is not an update.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_signed_by_someone_else_is_refused() {
+        let root = std::env::temp_dir().join(format!("pi-gpui-codesign-{}", std::process::id()));
+        let app = root.join("Pi GPUI.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+                 <key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>\
+                 <key>CFBundleExecutable</key><string>pi-gpui</string></dict></plist>"
+            ),
+        )
+        .unwrap();
+        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/pi-gpui")).unwrap();
+        // Unsigned, then signed ad hoc under the release's identifier.
+        assert!(verify_code_signature(&app).is_err());
+        run(Command::new("codesign")
+            .args(["--force", "--sign", "-", "--identifier", BUNDLE_ID])
+            .arg(&app))
+        .unwrap();
+        run(Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&app))
+        .unwrap();
+        assert!(verify_code_signature(&app).is_err());
+
+        // Put in place of a staged update, it does not replace the app.
+        let bundle = root.join("installed/Pi GPUI.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let staged = staged_path(&bundle).unwrap();
+        std::fs::rename(&app, &staged).unwrap();
+        assert!(swap_in_staged(&bundle).is_err());
+        assert!(bundle.is_dir());
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The installed release passes; run with `cargo test -- --ignored` on a
+    /// Mac with Pi GPUI in /Applications.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs Pi GPUI in /Applications"]
+    fn the_installed_release_is_signed_by_its_developer() {
+        assert_eq!(
+            verify_code_signature(Path::new("/Applications/Pi GPUI.app")),
+            Ok(())
+        );
     }
 
     #[test]

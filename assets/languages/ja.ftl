@@ -760,6 +760,7 @@ update-could-not-replace = アプリを置き換えできませんでした: { $
 update-could-not-install = 更新をインストールできませんでした: { $error }
 update-app-has-no-name = アプリに名前がありません
 update-missing-key = ダウンロードしたものに { $key } がありません
+update-not-signed-by-developer = この更新は Pi GPUI の開発者の署名がないため、インストールしませんでした。今のバージョンのままです（{ $error }）
 
 ## セッションファイルの削除
 
