@@ -3,6 +3,7 @@
 mod dialog;
 mod find;
 mod log_viewer;
+pub(crate) mod mention;
 mod overlays;
 mod plugin_form;
 mod plugin_prompt;
@@ -15,15 +16,16 @@ mod usage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AsyncApp, Context, Corner, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Global, KeyBinding, ListAlignment, ListState, MouseButton, ScrollHandle,
-    SharedString, Subscription, Task, WeakEntity, Window, actions, anchored, deferred, div, list,
-    px,
+    Focusable, FontWeight, Global, KeyBinding, ListAlignment, ListState, MouseButton, Pixels,
+    ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, actions, anchored,
+    deferred, div, list, px,
 };
 use serde_json::{Value, json};
 
@@ -93,8 +95,10 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// the foreground thread long enough to delay input.
 const MAX_RECORDS_PER_UPDATE: usize = 256;
 const LIST_OVERDRAW: f32 = 600.;
-/// Horizontal row padding; the fork button sits in the left one.
+/// Horizontal row padding at scale 1; the fork button sits in the left one.
 const ROW_GUTTER: f32 = 28.;
+/// Room between the fork button and the message it belongs to.
+const FORK_BUTTON_GAP: f32 = 8.;
 const ROW_GROUP: &str = "chat-row";
 const TOOL_OUTPUT_PREVIEW_LINES: usize = 12;
 const TOOL_OUTPUT_PREVIEW_CHARS: usize = 2_000;
@@ -214,6 +218,37 @@ impl Global for TreePreviewHeight {}
 /// Smallest preview, and the least the list above it keeps.
 const TREE_PREVIEW_MIN: f32 = 60.;
 const TREE_LIST_MIN: f32 = 90.;
+
+/// Horizontal padding of a chat row. The left one holds the fork button,
+/// which follows `ui_font_scale`: 2 px, the button, and the gap to the
+/// message, 28 px in all at scale 1. A bigger button gets a wider padding,
+/// or it would lie over the first letters of the message from about 1.5.
+/// A smaller one does not narrow it, and the padding is whole pixels: up
+/// to scale 1 a message stands where it always did, and above it the
+/// message moves in by no more than the button grew.
+fn row_gutter(settings: &crate::settings::Settings) -> Pixels {
+    let needed = px(2.) + ButtonSize::Compact.height(settings) + px(FORK_BUTTON_GAP);
+    needed.ceil().max(px(ROW_GUTTER))
+}
+
+/// Where the fork button starts, from the left edge of the message: its
+/// own width and the gap before that edge.
+fn fork_buttons_left(settings: &crate::settings::Settings) -> Pixels {
+    -(ButtonSize::Compact.height(settings) + px(FORK_BUTTON_GAP))
+}
+
+/// Where the fork button starts, from the top of the message. One button is
+/// level with the first text line; with the "go back" button under it, the
+/// two sit around the middle of that line. Message text does not scale, so
+/// the middles stay (9 and 10 px down) and the buttons grow around them.
+fn fork_buttons_top(two: bool, settings: &crate::settings::Settings) -> Pixels {
+    let button = ButtonSize::Compact.height(settings);
+    if two {
+        px(10.) - button
+    } else {
+        px(9.) - button / 2.
+    }
+}
 
 fn details_expanded(cx: &App) -> bool {
     cx.try_global::<DetailsExpanded>()
@@ -523,6 +558,13 @@ pub struct ChatView {
     /// Composer text at which the user closed the menu with Esc.
     slash_dismissed: Option<SharedString>,
     slash_scroll: ScrollHandle,
+    /// Project file index for `@` mentions, loaded lazily in the background.
+    mention_state: mention::IndexState,
+    mention_highlight: usize,
+    /// Composer text at which the user closed the `@` menu with Esc.
+    mention_dismissed: Option<SharedString>,
+    mention_scroll: ScrollHandle,
+    _mention_task: Task<()>,
     /// Position while stepping through previous user messages with Up/Down.
     history_index: Option<usize>,
     /// Exact composer text placed by history navigation; any edit leaves
@@ -607,10 +649,18 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new(composer_placeholder(), cx).with_attachments());
+        let composer = cx.new(|cx| {
+            TextInput::new(composer_placeholder(), cx)
+                .with_attachments()
+                .with_mentions()
+        });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
+            this.mention_highlight = 0;
+            if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
+                this.ensure_mention_index(cx);
+            }
             if this.history_index.is_some()
                 && this.history_recalled.as_ref() != Some(&composer.read(cx).text())
             {
@@ -646,6 +696,9 @@ impl ChatView {
         let appearance_subscriptions = [
             cx.observe_global::<crate::settings::Settings>(|this, cx| {
                 this.list_state.reset(this.rows.len());
+                if let Some(viewer) = &this.log_viewer {
+                    viewer.remeasure();
+                }
                 cx.notify();
             }),
             cx.observe_global::<crate::ui::Theme>(|this, cx| {
@@ -693,6 +746,11 @@ impl ChatView {
             slash_highlight: 0,
             slash_dismissed: None,
             slash_scroll: ScrollHandle::new(),
+            mention_state: mention::IndexState::Unloaded,
+            mention_highlight: 0,
+            mention_dismissed: None,
+            mention_scroll: ScrollHandle::new(),
+            _mention_task: Task::ready(()),
             history_index: None,
             history_recalled: None,
             compacting: false,
@@ -925,7 +983,7 @@ impl ChatView {
                         .flex_none()
                         .max_w(px(360.))
                         .gap(px(5.))
-                        .h(px(22.))
+                        .h(ui_px(22., cx))
                         .px(px(7.))
                         .rounded(px(5.))
                         .border_1()
@@ -1146,6 +1204,10 @@ impl ChatView {
         }
         if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
             self.accept_slash(index, true, window, cx);
+            return;
+        }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
             return;
         }
         // Chips for pasted files and images become their paths here.
@@ -1403,7 +1465,7 @@ impl ChatView {
                             links.push(link);
                         }
                     }
-                    let text = content_text(result);
+                    let text = tool_result_text(name, result);
                     // Live output shows its newest lines; a finished bash
                     // too, since the end (errors, exit code) matters most.
                     *output = if !finished || is_shell(name) {
@@ -1790,6 +1852,9 @@ impl ChatView {
     fn move_slash_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count = self.slash_matches(cx).len();
         if count == 0 {
+            if self.move_mention_highlight(delta, cx) {
+                return;
+            }
             cx.propagate();
             return;
         }
@@ -1808,19 +1873,149 @@ impl ChatView {
     }
 
     fn slash_complete(&mut self, _: &SlashComplete, window: &mut Window, cx: &mut Context<Self>) {
-        match self.slash_matches(cx).get(self.slash_highlight) {
-            Some(&index) => self.accept_slash(index, false, window, cx),
-            None => cx.propagate(),
+        if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
+            self.accept_slash(index, false, window, cx);
+            return;
         }
+        if let Some(&index) = self.mention_matches(cx).get(self.mention_highlight) {
+            self.accept_mention(index, cx);
+            return;
+        }
+        cx.propagate();
     }
 
     fn slash_dismiss(&mut self, _: &SlashDismiss, _: &mut Window, cx: &mut Context<Self>) {
-        if self.slash_matches(cx).is_empty() {
-            cx.propagate();
+        if !self.slash_matches(cx).is_empty() {
+            self.slash_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
             return;
         }
-        self.slash_dismissed = Some(self.composer.read(cx).text());
-        self.sync_composer_vertical_passthrough(cx);
+        if !self.mention_matches(cx).is_empty() || self.mention_loading_visible(cx) {
+            self.mention_dismissed = Some(self.composer.read(cx).text());
+            self.sync_composer_vertical_passthrough(cx);
+            cx.notify();
+            return;
+        }
+        cx.propagate();
+    }
+
+    /// The `@query` being typed at the cursor, as its range and query string.
+    pub(super) fn mention_token(&self, cx: &App) -> Option<(std::ops::Range<usize>, String)> {
+        // A recalled message keeps Up and Down for history, like the slash menu.
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
+            return None;
+        }
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        if self.mention_dismissed.as_ref() == Some(&text) {
+            return None;
+        }
+        let cursor = composer.cursor()?;
+        if composer.has_committed_mention_ending_at(cursor) {
+            return None;
+        }
+        let (start, query) = mention::typed_token(&text, cursor)?;
+        Some((start..cursor, query.to_string()))
+    }
+
+    fn mention_matches(&self, cx: &App) -> Vec<usize> {
+        let mention::IndexState::Loaded {
+            entries, matches, ..
+        } = &self.mention_state
+        else {
+            return Vec::new();
+        };
+        let Some((_, query)) = self.mention_token(cx) else {
+            return Vec::new();
+        };
+        matches.matching(entries, &query)
+    }
+
+    fn mention_loading_visible(&self, cx: &App) -> bool {
+        matches!(self.mention_state, mention::IndexState::Loading)
+            && self.mention_token(cx).is_some()
+    }
+
+    fn ensure_mention_index(&mut self, cx: &mut Context<Self>) {
+        match &mut self.mention_state {
+            mention::IndexState::Loading => return,
+            mention::IndexState::Loaded {
+                loaded_at,
+                refreshing,
+                ..
+            } => {
+                if *refreshing || loaded_at.elapsed() < mention::INDEX_TTL {
+                    return;
+                }
+                *refreshing = true;
+            }
+            mention::IndexState::Unloaded => {
+                self.mention_state = mention::IndexState::Loading;
+            }
+        }
+        let workspace = self.workspace.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let load = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move { mention::list_workspace_files(&workspace, &cancel) }
+        });
+        self._mention_task = cx.spawn(async move |this, cx| {
+            let _cancel = mention::CancelOnDrop(cancel);
+            let entries = load.await;
+            this.update(cx, |this, cx| {
+                let was_loading = matches!(this.mention_state, mention::IndexState::Loading);
+                this.mention_state = mention::IndexState::Loaded {
+                    entries,
+                    loaded_at: Instant::now(),
+                    refreshing: false,
+                    matches: mention::MatchCache::default(),
+                };
+                if was_loading {
+                    this.mention_highlight = 0;
+                }
+                this.sync_composer_vertical_passthrough(cx);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn move_mention_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let count = self.mention_matches(cx).len();
+        if count == 0 {
+            return false;
+        }
+        self.mention_highlight =
+            (self.mention_highlight as isize + delta).rem_euclid(count as isize) as usize;
+        self.mention_scroll.scroll_to_item(self.mention_highlight);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn accept_mention(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mention::IndexState::Loaded { entries, .. } = &self.mention_state else {
+            return;
+        };
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let is_dir = entry.is_dir;
+        let token = mention::format_token(entry);
+        let text = mention::format_insertion(entry);
+        let typed = self.mention_token(cx).map(|(range, _)| range);
+        self.composer.update(cx, |composer, cx| {
+            if is_dir {
+                match typed {
+                    Some(range) => composer.replace_range(range, &text, cx),
+                    None => composer.insert_text(&text, false, true, cx),
+                }
+            } else {
+                composer.replace_with_mention(typed, &token, cx);
+            }
+        });
+        self.mention_highlight = 0;
+        self.mention_scroll.scroll_to_item(0);
         cx.notify();
     }
 
@@ -1841,11 +2036,11 @@ impl ChatView {
         self.composer.read(cx).text().is_empty() && self.has_prompt_history()
     }
 
-    /// Up and Down go to the slash menu while it is open; prompt history only
+    /// Up and Down go to the slash or `@` menu while it is open; prompt history only
     /// gets them at the first and last row, so a recalled multi-line message
     /// can still be walked line by line.
     fn sync_composer_vertical_passthrough(&mut self, cx: &mut Context<Self>) {
-        let menu_open = !self.slash_matches(cx).is_empty();
+        let menu_open = !self.slash_matches(cx).is_empty() || !self.mention_matches(cx).is_empty();
         let history = !menu_open && self.history_passthrough(cx);
         self.composer.update(cx, |composer, _| {
             composer.set_vertical_passthrough(menu_open);
@@ -1863,6 +2058,7 @@ impl ChatView {
 
     fn step_prompt_history(&mut self, delta: isize, cx: &mut Context<Self>) {
         if !self.slash_matches(cx).is_empty()
+            || !self.mention_matches(cx).is_empty()
             || self.tree.is_some()
             || self.model_picker.is_some()
             || self.dialog.is_some()
@@ -2949,7 +3145,7 @@ impl ChatView {
                                         .when(!body.is_empty(), |this| this.mb(px(6.)))
                                         .children(skills.iter().map(|skill| {
                                             h_flex()
-                                                .h(px(20.))
+                                                .h(ui_px(20., cx))
                                                 .px(px(6.))
                                                 .gap(px(4.))
                                                 .rounded(px(4.))
@@ -2970,11 +3166,25 @@ impl ChatView {
                                 )
                             })
                             .when(!body.is_empty(), |this| {
-                                this.child(SelectableText::new(
-                                    key("user"),
-                                    attachments::display_text(body),
-                                    &self.selection,
-                                ))
+                                let display = attachments::display_text(body);
+                                let mention_color = cx.theme().colors.text_accent;
+                                let spans = mention::find_mentions(&display)
+                                    .into_iter()
+                                    .map(|range| {
+                                        (
+                                            range,
+                                            crate::selectable::SpanStyle {
+                                                color: Some(mention_color),
+                                                background: Some(mention_color.opacity(0.12)),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                this.child(
+                                    SelectableText::new(key("user"), display, &self.selection)
+                                        .spans(spans),
+                                )
                             })
                         }),
                 )
@@ -3103,7 +3313,7 @@ impl ChatView {
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .h(px(28.))
+                            .h(ui_px(28., cx))
                             .pl(px(8.))
                             .pr(px(4.))
                             .bg(colors.panel_background)
@@ -3145,6 +3355,12 @@ impl ChatView {
                             }),
                     )
                     .when(open, |this| {
+                        let spans = tool_output_spans(name, detail, output, &colors);
+                        let base_color = if spans.is_empty() {
+                            Color::Muted
+                        } else {
+                            Color::Default
+                        };
                         this.child(
                             div()
                                 .px(px(8.))
@@ -3157,8 +3373,9 @@ impl ChatView {
                                         SharedString::from(output.clone()),
                                         &self.selection,
                                     )
+                                    .spans(spans)
                                     .size(LabelSize::XSmall)
-                                    .color(Color::Muted)
+                                    .color(base_color)
                                     .monospace(),
                                 )
                                 .when(!images.is_empty(), |this| {
@@ -3339,7 +3556,8 @@ impl ChatView {
                 .items_center()
                 .justify_center()
                 .h_full()
-                .w(px(20.))
+                // A button the size of its icon's row: scales with the pill.
+                .w(ui_px(20., cx))
                 .map(|this| match sent_at {
                     Some(_) => this
                         .rounded_r(px(4.))
@@ -3376,7 +3594,7 @@ impl ChatView {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(ROW_GUTTER))
+            .px(row_gutter(crate::settings::Settings::get(cx)))
             .py(px(6.))
             .child(
                 div()
@@ -3393,9 +3611,10 @@ impl ChatView {
                         this.child(
                             h_flex()
                                 .absolute()
-                                .top(px(-11.))
+                                // Astride the row's top edge at every scale.
+                                .top(ui_px(-11., cx))
                                 .right(px(8.))
-                                .h(px(17.))
+                                .h(ui_px(17., cx))
                                 .rounded(px(5.))
                                 .border_1()
                                 .border_color(colors.border_variant)
@@ -3439,13 +3658,14 @@ impl ChatView {
                     .when(forkable, |this| {
                         // In the row's left gutter, which is part of the row's
                         // hover area, so the button stays while the pointer moves to it.
+                        let settings = crate::settings::Settings::get(cx);
+                        let top = fork_buttons_top(jump.is_some(), settings);
+                        let left = fork_buttons_left(settings);
                         this.child(
                             v_flex()
                                 .absolute()
-                                // Two buttons sit around the middle of the
-                                // first text line, one is level with it.
-                                .top(px(if jump.is_some() { -8. } else { 0. }))
-                                .left(px(-(ROW_GUTTER - 2.)))
+                                .top(top)
+                                .left(left)
                                 .opacity(0.)
                                 .group_hover(ROW_GROUP, |style| style.opacity(1.))
                                 .child(
@@ -3594,7 +3814,8 @@ impl ChatView {
                 .toggle_state(index == highlighted)
                 .start_slot(
                     div()
-                        .w(px(14.))
+                        // The check mark's column: as wide as the icon gets.
+                        .w(ui_px(14., cx))
                         .flex()
                         .justify_center()
                         .when(is_current, |this| {
@@ -3724,7 +3945,7 @@ impl ChatView {
         let chip = h_flex()
             .id("model-chip")
             .gap(px(4.))
-            .h(px(22.))
+            .h(ui_px(22., cx))
             .px(px(6.))
             .min_w(px(0.))
             .rounded(px(5.))
@@ -3787,7 +4008,16 @@ impl ChatView {
         let slash_matches = self.slash_matches(cx);
         let slash_menu =
             (!slash_matches.is_empty()).then(|| self.render_slash_menu(&slash_matches, cx));
-        let history_active = slash_menu.is_none() && self.history_passthrough(cx);
+        let mention_menu = if slash_menu.is_none() {
+            let mention_matches = self.mention_matches(cx);
+            let loading = self.mention_loading_visible(cx);
+            (!mention_matches.is_empty() || loading)
+                .then(|| self.render_mention_menu(&mention_matches, loading, cx))
+        } else {
+            None
+        };
+        let menu_open = slash_menu.is_some() || mention_menu.is_some();
+        let history_active = !menu_open && self.history_passthrough(cx);
         // Opening a dialog, the tree or the model picker turns history off too.
         self.composer.update(cx, |composer, _| {
             composer.set_edge_passthrough(history_active)
@@ -3796,7 +4026,7 @@ impl ChatView {
 
         // Fixed height, so the list does not jump when activity appears.
         let activity_line = h_flex()
-            .h(px(22.))
+            .h(ui_px(22., cx))
             .gap(px(6.))
             .when_some(self.activity(), |this, activity| {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
@@ -3898,7 +4128,7 @@ impl ChatView {
                     .child(
                         v_flex()
                             .relative()
-                            .when(slash_menu.is_some(), |this| this.key_context(SLASH_CONTEXT))
+                            .when(menu_open, |this| this.key_context(SLASH_CONTEXT))
                             .when(history_active, |this| this.key_context(HISTORY_CONTEXT))
                             // Files dropped from Finder become chips, like pasted ones.
                             .on_drop(cx.listener(
@@ -3915,6 +4145,7 @@ impl ChatView {
                                 move |style, _, _, _| style.border_color(border)
                             })
                             .children(slash_menu)
+                            .children(mention_menu)
                             .w_full()
                             .rounded(px(8.))
                             .border_1()
@@ -4058,7 +4289,8 @@ impl Render for ChatView {
             || self.compacting
             || self.navigating.is_some()
             || self.forking.is_some()
-            || self.tree.as_ref().is_some_and(|view| view.lines.is_none());
+            || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
+            || self.mention_loading_visible(cx);
         self.animation.set_active(animating, cx);
         // The picker scrolled to its highlight during this render's layout.
         if let Some(picker) = &mut self.model_picker {
@@ -4128,6 +4360,9 @@ impl Render for ChatView {
             .size_full()
             .bg(colors.editor_background)
             .text_color(colors.text)
+            // "Message size", which the interface scale leaves alone. Your
+            // own messages inherit it; an answer's markdown sets the same
+            // size itself, and interface text here has sizes of its own.
             .text_size(px(crate::settings::Settings::get(cx).agent_font_size))
             .line_height(px(crate::settings::Settings::get(cx).agent_line_height()))
             .children(self.render_connection_banner(cx))
@@ -4283,7 +4518,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                             links.push(link);
                         }
                     }
-                    let text = content_text(message);
+                    let text = tool_result_text(name, message);
                     *output = if is_shell(name) {
                         tail_lines(&text)
                     } else {
@@ -4586,6 +4821,103 @@ fn content_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Text shown for a tool call result: includes `details.diff` (or `details.patch`)
+/// for `edit` results when not already present in `content`.
+fn tool_result_text(name: &str, result: &Value) -> String {
+    let text = content_text(result);
+    if name == "edit"
+        && let Some(diff) = result["details"]["diff"]
+            .as_str()
+            .or_else(|| result["details"]["patch"].as_str())
+            .filter(|diff| !diff.trim().is_empty())
+        && !text.contains(diff)
+    {
+        if text.is_empty() {
+            return diff.to_string();
+        }
+        return format!("{text}\n{diff}");
+    }
+    text
+}
+
+/// Language token inferred from a file-oriented tool's detail string (e.g.
+/// `src/chat.rs` or `src/chat.rs:10-40`). The detail is the whole path, which
+/// may contain spaces.
+fn tool_output_language(detail: &str) -> Option<&str> {
+    let trimmed = detail.trim().trim_matches(['"', '\'']);
+    let without_lines = match trimmed.rsplit_once(':') {
+        Some((head, tail))
+            if !head.is_empty()
+                && tail
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '-') =>
+        {
+            head
+        }
+        _ => trimmed,
+    };
+    let path = Path::new(without_lines);
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        return Some(extension);
+    }
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("Makefile" | "GNUmakefile") => Some("makefile"),
+        Some("Dockerfile") => Some("dockerfile"),
+        _ => None,
+    }
+}
+
+/// Syntax or diff highlights for a tool call's output preview.
+fn tool_output_spans(
+    name: &str,
+    detail: &str,
+    output: &str,
+    colors: &crate::ui::ThemeColors,
+) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
+    if crate::highlight::looks_like_diff(output, name == "edit") {
+        return crate::highlight::highlight_diff(output, colors)
+            .iter()
+            .map(|(range, color, background)| {
+                (
+                    range.clone(),
+                    crate::selectable::SpanStyle {
+                        color: Some(*color),
+                        background: *background,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
+    // Only `read` shows file content; `write` answers with a status line.
+    if name != "read" {
+        return Vec::new();
+    }
+    // A longer preview ends with a "… N more lines" note, which is not code.
+    let code = if output.lines().count() > TOOL_OUTPUT_PREVIEW_LINES {
+        output.rsplit_once('\n').map_or(output, |(code, _)| code)
+    } else {
+        output
+    };
+    if let Some(language) = tool_output_language(detail)
+        && let Some(highlights) = crate::highlight::highlight(code, Some(language), &colors.syntax)
+    {
+        return highlights
+            .iter()
+            .map(|(range, color)| {
+                (
+                    range.clone(),
+                    crate::selectable::SpanStyle {
+                        color: Some(*color),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
 fn tool_detail(args: &Value) -> String {
     const PREFERRED_KEYS: [&str; 7] = [
         "command",
@@ -4718,6 +5050,36 @@ fn step_history_index(current: Option<usize>, len: usize, delta: isize) -> Optio
 
 #[cfg(test)]
 mod tests {
+
+    /// At scale 1 the padding is 28 px and the buttons stand at (-26, 0),
+    /// or (-26, -8) when there are two, as they always did. At 2 the button
+    /// is 36 px: with the fixed padding it covered 10 px of the message.
+    #[test]
+    fn the_fork_button_stays_between_the_row_edge_and_the_message() {
+        for (scale, gutter, left, one, two) in [
+            (0.8, 28., -22.4, 1.8, -4.4),
+            (1., 28., -26., 0., -8.),
+            (1.2, 32., -29.6, -1.8, -11.6),
+            (2., 46., -44., -9., -26.),
+        ] {
+            let settings = crate::settings::Settings {
+                ui_font_scale: scale,
+                ..Default::default()
+            };
+            let near = |pixels: Pixels, expected: f32| (pixels - px(expected)).abs() < px(0.001);
+            assert_eq!(row_gutter(&settings), px(gutter));
+            assert!(near(fork_buttons_left(&settings), left));
+            assert!(near(fork_buttons_top(false, &settings), one));
+            assert!(near(fork_buttons_top(true, &settings), two));
+            // Inside the padding, and clear of the message.
+            let button = ButtonSize::Compact.height(&settings);
+            assert!(fork_buttons_left(&settings) >= -row_gutter(&settings));
+            assert!(near(
+                fork_buttons_left(&settings) + button,
+                -FORK_BUTTON_GAP
+            ));
+        }
+    }
 
     #[test]
     fn tail_keeps_the_newest_lines() {
@@ -4867,6 +5229,46 @@ mod tests {
             tool_detail(&json!({ "path": "src/main.rs" })),
             "src/main.rs"
         );
+    }
+
+    #[test]
+    fn tool_outputs_detect_languages_and_edit_diffs() {
+        assert_eq!(tool_output_language("src/chat.rs"), Some("rs"));
+        assert_eq!(tool_output_language("src/chat.rs:10-40"), Some("rs"));
+        assert_eq!(tool_output_language("Cargo.toml"), Some("toml"));
+        assert_eq!(tool_output_language("Makefile"), Some("makefile"));
+        assert_eq!(tool_output_language("README"), None);
+        assert_eq!(tool_output_language("My Docs/notes.rs"), Some("rs"));
+
+        let edit_result = json!({
+            "content": [{ "type": "text", "text": "Successfully replaced text in src/a.rs." }],
+            "details": { "diff": "-1 old\n+1 new" }
+        });
+        let text = tool_result_text("edit", &edit_result);
+        assert_eq!(
+            text,
+            "Successfully replaced text in src/a.rs.\n-1 old\n+1 new"
+        );
+
+        let colors = crate::ui::Theme::ayu_dark().colors;
+        let diff_spans = tool_output_spans("edit", "src/a.rs", &text, &colors);
+        assert_eq!(diff_spans.len(), 2);
+        let code_spans = tool_output_spans("read", "src/a.rs", "fn main() {}\n", &colors);
+        assert!(!code_spans.is_empty());
+        // `write` answers with a status line, not the file.
+        let write_spans = tool_output_spans(
+            "write",
+            "src/new.go",
+            "Successfully wrote to src/new.go",
+            &colors,
+        );
+        assert!(write_spans.is_empty());
+        // The "… N more lines" note under a long read stays plain.
+        let preview = preview_lines(&"let x = 1;\n".repeat(TOOL_OUTPUT_PREVIEW_LINES + 9));
+        let note_start = preview.rfind('\n').unwrap() + 1;
+        let read_spans = tool_output_spans("read", "src/a.rs", &preview, &colors);
+        assert!(!read_spans.is_empty());
+        assert!(read_spans.iter().all(|(range, _)| range.end <= note_start));
     }
 
     #[test]

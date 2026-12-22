@@ -328,6 +328,8 @@ chat-select = Select
 chat-complete = Complete
 chat-run = Run
 chat-add-the-skill = Add the skill
+chat-add-the-file = Add the file
+chat-loading-files = Loading files…
 chat-close = Close
 chat-loading-the-session-tree = Loading the session tree…
 chat-tree-empty = Nothing here yet: send a message first.
@@ -653,15 +655,21 @@ settings-scrollbar-about = System follows your device: on macOS the "Show scroll
 settings-scrollbar-system = System
 settings-scrollbar-always = Always
 settings-scrollbar-never = Never
+settings-file-tabs = File tabs
+settings-file-tabs-about = Where files from the Files panel open.
+settings-file-tabs-tabs = Tabs
+settings-file-tabs-pane = Side pane
 settings-fonts = Fonts
 settings-interface-font = Interface font
 settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.
+settings-interface-size = Interface size
+settings-interface-size-about = Makes the interface bigger or smaller: its text, icons, rows and buttons. Messages and code keep their own sizes.
 settings-message-size = Message size
 settings-message-size-about = Text size of your messages and the agent's answers.
 settings-code-font = Code font
 settings-code-font-about = Font family of code blocks, tool output and inline code.
 settings-code-size = Code size
-settings-code-size-about = Text size of code blocks and tool output.
+settings-code-size-about = Text size of code blocks in messages and of open files.
 
 ## Settings: logging pi in to a model provider
 

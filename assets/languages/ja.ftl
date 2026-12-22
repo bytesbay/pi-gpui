@@ -313,6 +313,8 @@ chat-select = 選択
 chat-complete = 補完
 chat-run = 実行
 chat-add-the-skill = スキルを追加
+chat-add-the-file = ファイルを追加
+chat-loading-files = ファイルを読み込み中…
 chat-close = 閉じる
 chat-loading-the-session-tree = セッションツリーを読み込み中…
 chat-tree-empty = まだ何もありません: 先にメッセージを送ってください。
@@ -625,15 +627,21 @@ settings-scrollbar-about = システムは端末に従います: macOS では「
 settings-scrollbar-system = システム
 settings-scrollbar-always = 常に表示
 settings-scrollbar-never = 表示しない
+settings-file-tabs = ファイルタブ
+settings-file-tabs-about = ファイルパネルから開いたファイルを表示する場所です。
+settings-file-tabs-tabs = タブ
+settings-file-tabs-pane = サイドペイン
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
+settings-interface-size = インターフェースのサイズ
+settings-interface-size-about = インターフェースを拡大・縮小します：テキスト、アイコン、行、ボタン。メッセージとコードはそれぞれのサイズのままです。
 settings-message-size = メッセージサイズ
 settings-message-size-about = あなたのメッセージとエージェントの回答の文字サイズ。
 settings-code-font = コードフォント
 settings-code-font-about = コードブロック・ツール出力・インラインコードのフォントファミリー。
 settings-code-size = コードサイズ
-settings-code-size-about = コードブロックとツール出力の文字サイズ。
+settings-code-size-about = メッセージ内のコードブロックと開いたファイルの文字サイズ。
 
 ## 設定: pi をモデルプロバイダーにログイン
 

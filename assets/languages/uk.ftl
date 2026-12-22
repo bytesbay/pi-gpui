@@ -321,6 +321,8 @@ chat-select = Вибрати
 chat-complete = Доповнити
 chat-run = Виконати
 chat-add-the-skill = Додати скіл
+chat-add-the-file = Додати файл
+chat-loading-files = Завантаження файлів…
 chat-close = Закрити
 chat-loading-the-session-tree = Завантаження дерева сесії…
 chat-tree-empty = Тут поки порожньо: спершу надішліть повідомлення.
@@ -655,15 +657,21 @@ settings-scrollbar-about = «Як у системі» наслідує прис�
 settings-scrollbar-system = Як у системі
 settings-scrollbar-always = Завжди
 settings-scrollbar-never = Ніколи
+settings-file-tabs = Вкладки файлів
+settings-file-tabs-about = Де відкриваються файли з панелі файлів.
+settings-file-tabs-tabs = Вкладки
+settings-file-tabs-pane = Бічна панель
 settings-fonts = Шрифти
 settings-interface-font = Шрифт інтерфейсу
 settings-interface-font-about = Шрифт усього інтерфейсу. ".SystemUIFont" означає системний шрифт.
+settings-interface-size = Розмір інтерфейсу
+settings-interface-size-about = Робить інтерфейс більшим або меншим: його текст, значки, рядки й кнопки. Повідомлення та код зберігають свої розміри.
 settings-message-size = Розмір повідомлень
 settings-message-size-about = Розмір тексту ваших повідомлень і відповідей агента.
 settings-code-font = Шрифт коду
 settings-code-font-about = Шрифт блоків коду, виводу інструментів і коду в рядку.
 settings-code-size = Розмір коду
-settings-code-size-about = Розмір тексту в блоках коду й виводі інструментів.
+settings-code-size-about = Розмір тексту в блоках коду в повідомленнях і у відкритих файлах.
 
 ## Settings: logging pi in to a model provider
 

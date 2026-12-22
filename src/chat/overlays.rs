@@ -1,4 +1,4 @@
-//! The slash command menu above the composer and the session tree overlay.
+//! The slash command and `@` mention menus above the composer, and the session tree overlay.
 
 use gpui::{ClickEvent, Hsla, Pixels, Point, relative};
 
@@ -6,7 +6,11 @@ use super::tree::{Gutter, NodeKind, TreeLine};
 use super::*;
 
 const TREE_LINE_HEIGHT: f32 = 26.;
+/// One column of the branch drawing at scale 1, and where its line stands
+/// in it: under the middle of the 14 px dot column of the line it branches
+/// from. The dot follows `ui_font_scale`, so both follow it too.
 const TREE_GUTTER_WIDTH: f32 = 16.;
+const TREE_GUTTER_LINE: f32 = 7.;
 
 impl ChatView {
     pub(super) fn render_slash_menu(
@@ -26,7 +30,7 @@ impl ChatView {
             let active = position == highlighted;
             h_flex()
                 .id(("slash-command", index))
-                .h(px(30.))
+                .h(ui_px(30., cx))
                 .px(px(10.))
                 .gap(px(8.))
                 .rounded(px(5.))
@@ -111,6 +115,123 @@ impl ChatView {
             .into_any_element()
     }
 
+    pub(super) fn render_mention_menu(
+        &self,
+        matches: &[usize],
+        loading: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let entries = match &self.mention_state {
+            mention::IndexState::Loaded { entries, .. } => entries.as_slice(),
+            _ => &[],
+        };
+        let highlighted = self.mention_highlight.min(matches.len().saturating_sub(1));
+        let highlighted_is_dir = matches
+            .get(highlighted)
+            .and_then(|&index| entries.get(index))
+            .is_some_and(|entry| entry.is_dir);
+
+        let body: AnyElement = if matches.is_empty() && loading {
+            h_flex()
+                .h(ui_px(34., cx))
+                .px(px(12.))
+                .gap(px(8.))
+                .child(Spinner::new().size(IconSize::XSmall).color(Color::Muted))
+                .child(
+                    Label::new(t!("chat-loading-files"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element()
+        } else {
+            let rows = matches.iter().enumerate().filter_map(|(position, &index)| {
+                let entry = entries.get(index)?;
+                let active = position == highlighted;
+                let icon = if entry.is_dir {
+                    IconName::Folder
+                } else {
+                    IconName::File
+                };
+                Some(
+                    h_flex()
+                        .id(("mention-entry", index))
+                        .h(ui_px(30., cx))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .when(active, |this| this.bg(colors.element_active))
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| this.accept_mention(index, cx)))
+                        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                        .child(
+                            div().flex_none().child(
+                                Label::new(entry.name.clone())
+                                    .size(LabelSize::Small)
+                                    .weight(FontWeight::MEDIUM),
+                            ),
+                        )
+                        .when(!entry.parent.is_empty(), |this| {
+                            this.child(
+                                div().flex_1().min_w(px(0.)).child(
+                                    Label::new(entry.parent.clone())
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                ),
+                            )
+                        }),
+                )
+            });
+            div()
+                .id("mention-entries")
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .track_scroll(&self.mention_scroll)
+                .p(px(4.))
+                .children(rows)
+                .into_any_element()
+        };
+
+        v_flex()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_full()
+            .mb(px(6.))
+            .occlude()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .overflow_hidden()
+            .child(body)
+            .child(
+                h_flex()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_t_1()
+                    .border_color(colors.border_variant)
+                    .when(!matches.is_empty(), |this| {
+                        this.child(hint("↑↓", t!("chat-select")))
+                            .child(hint("Tab", t!("chat-complete")))
+                            .child(hint(
+                                "Enter",
+                                if highlighted_is_dir {
+                                    t!("chat-complete")
+                                } else {
+                                    t!("chat-add-the-file")
+                                },
+                            ))
+                    })
+                    .child(hint("Esc", t!("chat-close"))),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn render_tree(&self, view: &TreeView, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let body = match &view.lines {
@@ -180,8 +301,8 @@ impl ChatView {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .line_height(px(19.))
+                        .text_size(ui_px(13., cx))
+                        .line_height(ui_px(19., cx))
                         .text_color(colors.text)
                         .child(truncate_chars(&text, 3_000)),
                 );
@@ -331,18 +452,19 @@ impl ChatView {
             NodeKind::Assistant => colors.text_muted,
             NodeKind::Compaction | NodeKind::BranchSummary => colors.warning,
         };
+        // The dots mark scaled text and scale with it, like icons.
         let dot = if line.current {
             div()
-                .size(px(10.))
+                .size(ui_px(10., cx))
                 .rounded_full()
                 .border_2()
                 .border_color(colors.text_accent)
                 .bg(colors.elevated_surface_background)
         } else if line.active {
-            div().size(px(8.)).rounded_full().bg(kind_color)
+            div().size(ui_px(8., cx)).rounded_full().bg(kind_color)
         } else {
             div()
-                .size(px(8.))
+                .size(ui_px(8., cx))
                 .rounded_full()
                 .border_1()
                 .border_color(kind_color)
@@ -366,7 +488,7 @@ impl ChatView {
 
         h_flex()
             .id(("tree-line", index))
-            .h(px(TREE_LINE_HEIGHT))
+            .h(ui_px(TREE_LINE_HEIGHT, cx))
             .px(px(6.))
             .rounded(px(5.))
             .cursor_pointer()
@@ -378,10 +500,15 @@ impl ChatView {
                     this.navigate_to_selected(false, window, cx);
                 }
             }))
-            .children(line.gutter.iter().map(|cell| gutter_cell(*cell, connector)))
+            .children(
+                line.gutter
+                    .iter()
+                    .map(|cell| gutter_cell(*cell, connector, cx)),
+            )
             .child(
                 div()
-                    .w(px(14.))
+                    // The dot's column.
+                    .w(ui_px(14., cx))
                     .flex_none()
                     .flex()
                     .justify_center()
@@ -443,38 +570,40 @@ impl ChatView {
     }
 }
 
-/// One column of the branch drawing: `│`, `├─`, `└─` or empty.
-fn gutter_cell(cell: Gutter, color: Hsla) -> AnyElement {
-    let middle = TREE_LINE_HEIGHT / 2.;
-    let vertical = |height: f32| {
+/// One column of the branch drawing: `│`, `├─`, `└─` or empty, as tall as
+/// the tree line it belongs to. All of it is at the interface scale, like
+/// the dots the lines join; the lines stay 1 px thick.
+fn gutter_cell(cell: Gutter, color: Hsla, cx: &App) -> AnyElement {
+    let line_height = ui_px(TREE_LINE_HEIGHT, cx);
+    let middle = line_height / 2.;
+    let line = ui_px(TREE_GUTTER_LINE, cx);
+    let vertical = |height: Pixels| {
         div()
             .absolute()
-            .left(px(7.))
+            .left(line)
             .top_0()
             .w(px(1.))
-            .h(px(height))
+            .h(height)
             .bg(color)
     };
     let horizontal = || {
         div()
             .absolute()
-            .left(px(7.))
-            .top(px(middle))
-            .w(px(TREE_GUTTER_WIDTH - 7.))
+            .left(line)
+            .top(middle)
+            .w(ui_px(TREE_GUTTER_WIDTH - TREE_GUTTER_LINE, cx))
             .h(px(1.))
             .bg(color)
     };
     let container = div()
         .relative()
         .flex_none()
-        .w(px(TREE_GUTTER_WIDTH))
-        .h(px(TREE_LINE_HEIGHT));
+        .w(ui_px(TREE_GUTTER_WIDTH, cx))
+        .h(line_height);
     match cell {
         Gutter::Blank => container,
-        Gutter::Pipe => container.child(vertical(TREE_LINE_HEIGHT)),
-        Gutter::Tee => container
-            .child(vertical(TREE_LINE_HEIGHT))
-            .child(horizontal()),
+        Gutter::Pipe => container.child(vertical(line_height)),
+        Gutter::Tee => container.child(vertical(line_height)).child(horizontal()),
         Gutter::Corner => container.child(vertical(middle)).child(horizontal()),
     }
     .into_any_element()
@@ -538,11 +667,12 @@ impl ChatView {
                 }
             },
         )
-        .size(px(14.));
+        .size(ui_px(14., cx));
 
+        // As tall as the model chip next to it.
         let button = h_flex()
             .id("usage-ring")
-            .size(px(22.))
+            .size(ui_px(22., cx))
             .justify_center()
             .rounded(px(5.))
             .cursor_pointer()

@@ -317,6 +317,8 @@ chat-select = Choisir
 chat-complete = Compléter
 chat-run = Lancer
 chat-add-the-skill = Ajouter le skill
+chat-add-the-file = Ajouter le fichier
+chat-loading-files = Chargement des fichiers…
 chat-close = Fermer
 chat-loading-the-session-tree = Chargement de l’arbre de la session…
 chat-tree-empty = Rien ici pour l’instant : envoyez d’abord un message.
@@ -642,15 +644,21 @@ settings-scrollbar-about = Système suit votre appareil : sur macOS, le réglag
 settings-scrollbar-system = Système
 settings-scrollbar-always = Toujours
 settings-scrollbar-never = Jamais
+settings-file-tabs = Onglets de fichiers
+settings-file-tabs-about = Où s’ouvrent les fichiers du panneau Fichiers.
+settings-file-tabs-tabs = Onglets
+settings-file-tabs-pane = Panneau latéral
 settings-fonts = Polices
 settings-interface-font = Police de l’interface
 settings-interface-font-about = Famille de police de toute l’interface. ".SystemUIFont" est la police du système.
+settings-interface-size = Taille de l’interface
+settings-interface-size-about = Agrandit ou réduit l’interface : son texte, ses icônes, ses lignes et ses boutons. Les messages et le code gardent leurs propres tailles.
 settings-message-size = Taille des messages
 settings-message-size-about = Taille du texte de vos messages et des réponses de l’agent.
 settings-code-font = Police du code
 settings-code-font-about = Famille de police des blocs de code, de la sortie des outils et du code en ligne.
 settings-code-size = Taille du code
-settings-code-size-about = Taille du texte des blocs de code et de la sortie des outils.
+settings-code-size-about = Taille du texte des blocs de code dans les messages et des fichiers ouverts.
 
 ## Settings: logging pi in to a model provider
 
