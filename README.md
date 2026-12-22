@@ -65,7 +65,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it.
 - Read-only file tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there. File tabs open in the main tab bar or, with "Side pane" in Settings, in a pane beside the chat; drag its edge to resize it. `⌘F` finds text in a file tab, with the same keys as find in the chat.
 - Session tree with keyboard navigation and branch summaries.
-- Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one.
+- Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one. With text selected, `⌘F` looks for that text, here and in file tabs.
 - Search every session of every project (`⌘⇧F`), like Zed's project search: plain text or a regular expression, match case and whole words. Matching lines are grouped by session; `↩` or a click opens the session at that line. Your messages and pi's answers are searched, tool output is not.
 - Type `@` in the message field to pick a file or folder of the project, like in pi's terminal. The message gets `@path` as text and pi reads the file with its tools. Picking a folder lets you keep typing inside it; a picked file is one unit, like a chip, so Backspace deletes it whole.
 - Paste or drop files and images into the message field. They show up as chips in the text (hover an image to preview it) and are sent as paths, like in pi's terminal: a pasted image is saved to `$TMPDIR/pi-clipboard-*.png`, a file gets a temporary link. Images in messages and tool results are shown in the transcript.
@@ -101,7 +101,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
 | `⌘B` / `⌘R` | Show or hide the left / right panel |
 | `⌘⇧T` | Session tree |
-| `⌘F` | Find in this session (`↩` / `⇧↩` next and previous match, `esc` closes) |
+| `⌘F` | Find in this session or file tab (`↩` / `⇧↩` next and previous match, `esc` closes) |
 | `⌘⇧F` | Search sessions (`⌥⌘C` match case, `⌥⌘W` whole words, `⌥⌘X` regex) |
 | `⌘⇧C` | Compact the context (also the button next to the context ring) |
 | `⌘⇧M` | Model and thinking level |
