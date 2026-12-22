@@ -62,7 +62,7 @@
 
 ## Notes
 
-- Performance, measured with version 0.1.11 on an M1 Pro with no projects open: the app is 16 MB, its window opens in about 0.4 s and it uses about 75 MB of memory at idle. Method: https://github.com/bytesbay/pi-gpui/blob/main/docs/BENCHMARKS.md
+- Performance, measured with version 0.1.11 on an M1 Pro with no projects open: 16 MB on disk, window on screen in about 0.4 s, about 75 MB of memory at idle. Newer versions are larger (0.2.38 is 25 MB on disk). Method: https://github.com/bytesbay/pi-gpui/blob/main/docs/BENCHMARKS.md
 - Settings live in `~/Library/Application Support/pi-gpui/settings.json` on macOS, `~/.config/pi-gpui/settings.json` on Linux and `%APPDATA%\pi-gpui\settings.json` on Windows. The file is the source of truth and can be edited directly.
 - Plugins are folders with `plugin.json` and a program in any language; the app talks to them over stdin/stdout JSON lines in a separate process.
 - Known limits: extension status lines, widgets and window titles (`setStatus`, `setWidget`, `setTitle`) are not shown yet, and a pi running in a terminal on the same session is not detected.
