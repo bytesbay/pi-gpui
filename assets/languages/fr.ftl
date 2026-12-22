@@ -143,6 +143,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version } est à jour.
 hub-update-ready = Pi GPUI { $version } est prêt : utilisez « Redémarrer pour mettre à jour » dans la barre de titre.
+hub-update-available = Pi GPUI { $version } est disponible : cliquez dessus en bas du panneau gauche pour voir les changements et le télécharger.
 hub-update-failed = Échec de la mise à jour : { $error }
 hub-updated = Mis à jour vers Pi GPUI { $version } (depuis { $previous }).
 hub-restart-question = pi travaille encore. Redémarrer quand même ?
@@ -662,6 +663,12 @@ settings-code-font = Police du code
 settings-code-font-about = Famille de police des blocs de code, de la sortie des outils et du code en ligne.
 settings-code-size = Taille du code
 settings-code-size-about = Taille du texte des blocs de code dans les messages et des fichiers ouverts.
+settings-updates = Mises à jour
+settings-auto-update = Mises à jour de l’application
+settings-auto-update-about = « Automatique » télécharge une nouvelle version en arrière-plan ; vous redémarrez quand vous voulez. « Demander d’abord » signale qu’il y en a une et la télécharge quand vous cliquez. « Désactivé » ne cherche que lorsque vous utilisez « Rechercher des mises à jour », et demande aussi d’abord.
+settings-auto-update-auto = Automatique
+settings-auto-update-ask = Demander d’abord
+settings-auto-update-off = Désactivé
 
 ## Settings: logging pi in to a model provider
 
@@ -737,6 +744,12 @@ piup-updating-extensions = { $count ->
     [one] Mise à jour de { $count } extension
    *[other] Mise à jour de { $count } extensions
 }
+
+appup-available = Pi GPUI { $version } est disponible
+appup-title = Mise à jour de Pi GPUI
+appup-about = Elle se télécharge en arrière-plan. Quand elle est prête, « Redémarrer pour mettre à jour » apparaît dans la barre de titre.
+appup-download = Télécharger
+appup-see-changes = Voir les changements
 
 ## Running pi
 

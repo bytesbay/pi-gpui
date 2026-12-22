@@ -143,6 +143,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version } は最新です。
 hub-update-ready = Pi GPUI { $version } の準備ができました: タイトルバーの「再起動して更新」を使ってください。
+hub-update-available = Pi GPUI { $version } が利用できます: 左パネルの下にある表示をクリックすると、変更点の確認とダウンロードができます。
 hub-update-failed = 更新に失敗しました: { $error }
 hub-updated = Pi GPUI { $version } に更新しました（{ $previous } から）。
 hub-restart-question = pi はまだ作業中です。それでも再起動しますか？
@@ -645,6 +646,12 @@ settings-code-font = コードフォント
 settings-code-font-about = コードブロック・ツール出力・インラインコードのフォントファミリー。
 settings-code-size = コードサイズ
 settings-code-size-about = メッセージ内のコードブロックと開いたファイルの文字サイズ。
+settings-updates = アップデート
+settings-auto-update = アプリの更新
+settings-auto-update-about = 「自動」は新しいバージョンをバックグラウンドでダウンロードし、再起動は好きなときに行えます。「先に確認」は新しいバージョンがあることを知らせ、クリックするとダウンロードします。「オフ」は「アップデートを確認」を使ったときだけ探し、その場合も先に確認します。
+settings-auto-update-auto = 自動
+settings-auto-update-ask = 先に確認
+settings-auto-update-off = オフ
 
 ## 設定: pi をモデルプロバイダーにログイン
 
@@ -718,6 +725,12 @@ piup-update-all = { $count } 件をすべて更新
 piup-updating-extensions = { $count ->
    *[other] { $count } 件の拡張機能を更新中
 }
+
+appup-available = Pi GPUI { $version } が利用できます
+appup-title = Pi GPUI の更新
+appup-about = バックグラウンドでダウンロードします。準備ができると、タイトルバーに「再起動して更新」が表示されます。
+appup-download = ダウンロード
+appup-see-changes = 変更点を見る
 
 ## pi の実行
 

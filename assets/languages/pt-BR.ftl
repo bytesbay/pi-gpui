@@ -143,6 +143,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = O Pi GPUI { $version } está atualizado.
 hub-update-ready = O Pi GPUI { $version } está pronto: use “Reiniciar para atualizar” na barra de título.
+hub-update-available = O Pi GPUI { $version } está disponível: clique no aviso na parte de baixo do painel esquerdo para ver as mudanças e baixar.
 hub-update-failed = Não foi possível atualizar: { $error }
 hub-updated = Atualizado para o Pi GPUI { $version } (antes { $previous }).
 hub-restart-question = O pi ainda está trabalhando. Reiniciar mesmo assim?
@@ -662,6 +663,12 @@ settings-code-font = Fonte do código
 settings-code-font-about = Família de fonte dos blocos de código, da saída das ferramentas e do código em linha.
 settings-code-size = Tamanho do código
 settings-code-size-about = Tamanho do texto dos blocos de código nas mensagens e dos arquivos abertos.
+settings-updates = Atualizações
+settings-auto-update = Atualizações do aplicativo
+settings-auto-update-about = “Automático” baixa uma versão nova em segundo plano, e você reinicia quando quiser. “Perguntar antes” avisa que há uma e baixa quando você clica. “Desativado” só procura quando você usa “Procurar atualizações”, e também pergunta antes.
+settings-auto-update-auto = Automático
+settings-auto-update-ask = Perguntar antes
+settings-auto-update-off = Desativado
 
 ## Settings: logging pi in to a model provider
 
@@ -737,6 +744,12 @@ piup-updating-extensions = { $count ->
     [one] Atualizando { $count } extensão
    *[other] Atualizando { $count } extensões
 }
+
+appup-available = Pi GPUI { $version } está disponível
+appup-title = Atualização do Pi GPUI
+appup-about = Ela é baixada em segundo plano. Quando estiver pronta, “Reiniciar para atualizar” aparece na barra de título.
+appup-download = Baixar
+appup-see-changes = Ver as mudanças
 
 ## Running pi
 

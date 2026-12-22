@@ -154,6 +154,7 @@ hub-close-all-question = { $count ->
 
 hub-up-to-date = Pi GPUI { $version } is up to date.
 hub-update-ready = Pi GPUI { $version } is ready: use "Restart to update" in the title bar.
+hub-update-available = Pi GPUI { $version } is available: click it at the bottom of the left panel to see the changes and download it.
 hub-update-failed = Update failed: { $error }
 hub-updated = Updated to Pi GPUI { $version } (from { $previous }).
 hub-restart-question = pi is still working. Restart anyway?
@@ -673,6 +674,12 @@ settings-code-font = Code font
 settings-code-font-about = Font family of code blocks, tool output and inline code.
 settings-code-size = Code size
 settings-code-size-about = Text size of code blocks in messages and of open files.
+settings-updates = Updates
+settings-auto-update = App updates
+settings-auto-update-about = Automatic downloads a new version in the background; you restart when you like. Ask first shows that there is one and downloads it when you click. Off only looks when you use Check for Updates, and then asks too.
+settings-auto-update-auto = Automatic
+settings-auto-update-ask = Ask first
+settings-auto-update-off = Off
 
 ## Settings: logging pi in to a model provider
 
@@ -748,6 +755,12 @@ piup-updating-extensions = { $count ->
     [one] Updating { $count } extension
    *[other] Updating { $count } extensions
 }
+
+appup-available = Pi GPUI { $version } is available
+appup-title = Pi GPUI update
+appup-about = It downloads in the background. When it is ready, "Restart to update" appears in the title bar.
+appup-download = Download
+appup-see-changes = See the changes
 
 ## Running pi
 
