@@ -6,17 +6,18 @@
 - Source: https://github.com/bytesbay/pi-gpui
 - Releases: https://github.com/bytesbay/pi-gpui/releases/latest
 - License: MIT (https://github.com/bytesbay/pi-gpui/blob/main/LICENSE)
-- Requirements: pi 1.4 or newer within pi 1.x (https://github.com/earendil-works/pi)
+- Requirements: pi 1.4 or newer within pi 1.x (https://github.com/earendil-works/pi), installed separately. pi is made by its own authors and is not included in the app.
 - Platforms: macOS 13+ (Apple silicon and Intel, Intel in beta), Linux x86_64 and arm64 (beta), Windows x86_64 on Windows 10 or newer (beta)
+- Tested so far: Apple silicon Macs are the main platform. The Intel Mac build has run on one Intel machine (a Hackintosh). The Linux app was tested only on Ubuntu 24.04 on arm64 in a VM. The Windows app was only started on Windows 10 and 11, not used day to day.
 - Built with: Rust and GPUI (https://www.gpui.rs)
 
 ## Install
 
 - macOS: `brew install --cask bytesbay/tap/pi-gpui`, or download `Pi-GPUI-*-aarch64.zip` (Apple silicon) or `Pi-GPUI-*-x86_64.zip` (Intel) from Releases. Releases are signed with a Developer ID certificate and notarized by Apple.
 - Linux (no root): `curl -fsSL https://pi-gpui.dev/install.sh | sh`. The script installs to `~/.local/pi-gpui.app`, links `~/.local/bin/pi-gpui` and adds a launcher entry. Needs glibc 2.35+ and a Vulkan driver; runs on X11 and Wayland.
-- Windows: download `pi-gpui-*-x86_64-windows.zip` from Releases, unpack and run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet.
+- Windows: download `pi-gpui-*-x86_64-windows.zip` from Releases, unpack and run `pi-gpui.app\bin\pi-gpui.exe`. The build is not code-signed yet, so SmartScreen asks once.
 - The app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar.
-- Open sessions from the terminal in the app by installing the companion pi package: `pi install npm:pi-gpui`, then run `/gpui` in pi. Links use the `pi-gpui://open?workspace=/path/to/project&session=/path/to/session.jsonl` form.
+- On macOS and Linux, move a session from the terminal into the app with the companion pi package: `pi install npm:pi-gpui`, then run `/gpui` in pi. It closes that pi and opens the same session in the app. Links use the `pi-gpui://open?workspace=/path/to/project&session=/path/to/session.jsonl` form (the session is optional); on Linux and Windows pass the link to the app: `pi-gpui "pi-gpui://open?..."`.
 
 ## Features
 
@@ -29,7 +30,7 @@
 - Find in the open session and search across every session of every project (plain text or regex, match case, whole words).
 - Paste or drop files and images into the message field; attachments are sent as paths, like in pi's terminal.
 - Extension questions (`select`, `confirm`, `input`, `editor`) are asked inline in the transcript.
-- App plugins in any language: buttons, keybindings, status, tools for pi and live views inside tool calls. The bundled example gives pi a `doom` tool.
+- App plugins in any language: buttons, keybindings, status, tools for pi and live views inside tool calls. No plugins come with the app; the repository has examples, such as one that gives pi a playable `doom` tool (https://github.com/bytesbay/pi-gpui/tree/main/examples/plugins).
 - Per-session model and thinking level without touching pi's defaults; "pi setups" let each project run its own pi configuration and agent folder.
 - Model provider login from the app (Settings → Model providers or `/login`); pi's own `pi auth login` handles the credentials.
 - Markdown answers with syntax-highlighted code, selectable transcript text and Markdown copy on right click.
@@ -61,6 +62,7 @@
 
 ## Notes
 
-- Performance measured on an M1 Pro with no projects open: the app is 16 MB, its window opens in about 0.4 s and it uses about 75 MB of memory at idle.
+- Performance, measured with version 0.1.11 on an M1 Pro with no projects open: the app is 16 MB, its window opens in about 0.4 s and it uses about 75 MB of memory at idle. Method: https://github.com/bytesbay/pi-gpui/blob/main/docs/BENCHMARKS.md
 - Settings live in `~/Library/Application Support/pi-gpui/settings.json` on macOS, `~/.config/pi-gpui/settings.json` on Linux and `%APPDATA%\pi-gpui\settings.json` on Windows. The file is the source of truth and can be edited directly.
 - Plugins are folders with `plugin.json` and a program in any language; the app talks to them over stdin/stdout JSON lines in a separate process.
+- Known limits: extension status lines, widgets and window titles (`setStatus`, `setWidget`, `setTitle`) are not shown yet, and a pi running in a terminal on the same session is not detected.
