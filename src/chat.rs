@@ -3604,6 +3604,13 @@ impl ChatView {
                         crate::settings::Settings::get(cx).content_max_width,
                         |this, width| this.max_w(px(width)),
                     )
+                    // Assistant rows have no card padding to clear the pill's
+                    // overhang, so reserve the 8 px the cards use.
+                    .when(
+                        matches!(row, Row::Assistant { .. })
+                            && (sent_at.is_some() || copy_message.is_some()),
+                        |this| this.pt(ui_px(8., cx)),
+                    )
                     .child(content)
                     .when(sent_at.is_some() || copy_message.is_some(), |this| {
                         // A small pill on the row's top edge, like a chat app's
