@@ -2250,6 +2250,7 @@ impl HubView {
                 let (workspace, file) = (workspace.clone(), file.clone());
                 self.open_session(&workspace, file, cx);
             }
+            ChatEvent::OpenFile(path) => self.open_file(path.clone(), cx),
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);

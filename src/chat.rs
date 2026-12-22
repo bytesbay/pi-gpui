@@ -34,7 +34,7 @@ use crate::jsonl::{JsonlMessage, JsonlProcess};
 use crate::markdown;
 use crate::pi::{self, Installation};
 use crate::plugins::{self, CommandContext, PluginEvent, PluginRegistry};
-use crate::selectable::{SelectableText, TextSelection};
+use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::sessions;
 use crate::text_input::{self, TextInput};
@@ -317,6 +317,8 @@ pub enum ChatEvent {
     OpenSession { workspace: PathBuf, file: PathBuf },
     /// `/login [provider]` or `/logout`: the app's provider settings.
     Login { provider: Option<String> },
+    /// A clickable `@file` mention or file-tool path was clicked: open in a file tab/pane.
+    OpenFile(PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -617,7 +619,7 @@ pub struct ChatView {
     /// Parsed answer per assistant row, keyed by a hash of its text.
     markdown_cache: HashMap<usize, (u64, markdown::Document)>,
     selection: Entity<TextSelection>,
-    _selection_subscription: Subscription,
+    _selection_subscriptions: [Subscription; 2],
     animation: AnimationTicker,
     /// The extension dialog pi is waiting on.
     dialog: Option<dialog::PendingDialog>,
@@ -729,7 +731,15 @@ impl ChatView {
         let link_base = workspace.clone();
         let selection =
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
-        let selection_subscription = cx.observe(&selection, |_, _, cx| cx.notify());
+        let selection_subscriptions = [
+            cx.observe(&selection, |_, _, cx| cx.notify()),
+            cx.subscribe(
+                &selection,
+                |this, _, event: &SelectionEvent, cx| match event {
+                    SelectionEvent::OpenFile(path) => this.open_workspace_path(path.clone(), cx),
+                },
+            ),
+        ];
         let mut this = Self {
             handle: remote::next_handle(),
             plugin_calls: HashMap::new(),
@@ -797,7 +807,7 @@ impl ChatView {
             _appearance_subscriptions: appearance_subscriptions,
             markdown_cache: HashMap::new(),
             selection,
-            _selection_subscription: selection_subscription,
+            _selection_subscriptions: selection_subscriptions,
             animation: AnimationTicker::default(),
             dialog: None,
             focus_dialog: false,
@@ -853,6 +863,36 @@ impl ChatView {
 
     pub fn workspace(&self) -> &Path {
         &self.workspace
+    }
+
+    /// Opens `path` in a read-only file tab/pane if it is a file, or reveals it
+    /// in the OS file manager if it is a folder. Checked off the UI thread.
+    fn open_workspace_path(&self, path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let is_file = cx
+                .background_spawn({
+                    let path = path.clone();
+                    async move {
+                        let Ok(meta) = std::fs::metadata(&path) else {
+                            return None;
+                        };
+                        if meta.is_file() {
+                            Some(true)
+                        } else if meta.is_dir() {
+                            crate::platform::reveal_in_file_manager(&path);
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                })
+                .await;
+            if is_file == Some(true) {
+                this.update(cx, |_, cx| cx.emit(ChatEvent::OpenFile(path)))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     /// Scrolls to the newest message containing `line` (from session
@@ -3171,11 +3211,20 @@ impl ChatView {
                                 let spans = mention::find_mentions(&display)
                                     .into_iter()
                                     .map(|range| {
+                                        let target =
+                                            mention::parse_mention_path(&display[range.clone()]);
+                                        let link = (!target.is_empty()).then(|| {
+                                            (
+                                                range.start,
+                                                SharedString::from(format!("pi-file:{target}")),
+                                            )
+                                        });
                                         (
                                             range,
                                             crate::selectable::SpanStyle {
                                                 color: Some(mention_color),
                                                 background: Some(mention_color.opacity(0.12)),
+                                                link,
                                                 ..Default::default()
                                             },
                                         )
@@ -3328,15 +3377,45 @@ impl ChatView {
                                     .size(LabelSize::Small)
                                     .weight(FontWeight::MEDIUM),
                             )
-                            .child(
-                                div().flex_1().min_w(px(0.)).child(
-                                    Label::new(attachments::display_text(detail))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .monospace()
-                                        .truncate(),
-                                ),
-                            )
+                            .child({
+                                let detail_text = attachments::display_text(detail);
+                                if let Some(file_path) =
+                                    resolve_tool_file_path(name, detail, &self.workspace)
+                                {
+                                    div()
+                                        .id(("tool-path", index))
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .cursor_pointer()
+                                        .rounded(px(3.))
+                                        .px(px(2.))
+                                        .hover(|style| style.bg(colors.ghost_element_hover))
+                                        .tooltip(Tooltip::text(t!("chat-open-file")))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_workspace_path(file_path.clone(), cx);
+                                        }))
+                                        .child(
+                                            Label::new(detail_text)
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted)
+                                                .monospace()
+                                                .truncate(),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .child(
+                                            Label::new(detail_text)
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted)
+                                                .monospace()
+                                                .truncate(),
+                                        )
+                                        .into_any_element()
+                                }
+                            })
                             .when_some(timing, |this, timing| {
                                 this.child(
                                     Label::new(timing)
@@ -4592,6 +4671,38 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
     rows
 }
 
+fn resolve_tool_file_path(tool: &str, detail: &str, workspace: &Path) -> Option<PathBuf> {
+    if !matches!(tool, "read" | "write" | "edit") {
+        return None;
+    }
+    let trimmed = detail.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Strip trailing `:line`, `:start-end`, or `:line:col` suffixes.
+    let mut path_str = trimmed;
+    for _ in 0..2 {
+        match path_str.rsplit_once(':') {
+            Some((head, tail))
+                if !head.is_empty()
+                    && !tail.is_empty()
+                    && tail.chars().all(|c| c.is_ascii_digit() || c == '-') =>
+            {
+                path_str = head;
+            }
+            _ => break,
+        }
+    }
+    if let Some(rest) = path_str.strip_prefix("~/") {
+        return Some(sessions::home_directory()?.join(rest));
+    }
+    if Path::new(path_str).is_absolute() {
+        Some(PathBuf::from(path_str))
+    } else {
+        Some(workspace.join(path_str))
+    }
+}
+
 fn tool_icon(name: &str) -> IconName {
     match name {
         "bash" | "bash (manual)" => IconName::Terminal,
@@ -5306,5 +5417,27 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
+    }
+
+    #[test]
+    fn tool_file_path_resolution_handles_relative_absolute_and_line_ranges() {
+        let workspace = Path::new("/tmp/project");
+        assert_eq!(
+            resolve_tool_file_path("read", "src/chat.rs:10-40", workspace),
+            Some(PathBuf::from("/tmp/project/src/chat.rs"))
+        );
+        assert_eq!(
+            resolve_tool_file_path("edit", "src/main.rs:12:5", workspace),
+            Some(PathBuf::from("/tmp/project/src/main.rs"))
+        );
+        assert_eq!(
+            resolve_tool_file_path("write", "/etc/hosts", workspace),
+            Some(PathBuf::from("/etc/hosts"))
+        );
+        assert_eq!(
+            resolve_tool_file_path("bash", "src/chat.rs", workspace),
+            None
+        );
+        assert_eq!(resolve_tool_file_path("read", "   ", workspace), None);
     }
 }

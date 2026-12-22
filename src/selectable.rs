@@ -13,10 +13,10 @@ use std::rc::Rc;
 
 use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity,
-    FocusHandle, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill,
-    point, prelude::*, px, relative, size,
+    EventEmitter, FocusHandle, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
+    Hsla, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
+    Point, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window,
+    fill, point, prelude::*, px, relative, size,
 };
 
 use crate::settings::Settings;
@@ -101,6 +101,11 @@ impl SelectionGroup {
     }
 }
 
+/// Events raised when the user clicks an in-app link inside selectable text.
+pub enum SelectionEvent {
+    OpenFile(PathBuf),
+}
+
 pub struct TextSelection {
     /// The element that started the drag and still owns its mouse events.
     block: Option<SharedString>,
@@ -136,6 +141,8 @@ pub struct FoundMatch {
     /// Its first line, in window coordinates.
     pub bounds: Bounds<Pixels>,
 }
+
+impl EventEmitter<SelectionEvent> for TextSelection {}
 
 impl TextSelection {
     pub fn new(copy_focus: FocusHandle) -> Self {
@@ -540,11 +547,14 @@ impl SelectableText {
                 });
             }
             if span.link.is_some() {
-                run.color = colors.text_accent;
-                run.background_color = Some(colors.text.opacity(0.025));
+                let link_color = span.color.unwrap_or(colors.text_accent);
+                run.color = link_color;
+                if span.background.is_none() {
+                    run.background_color = Some(colors.text.opacity(0.025));
+                }
                 run.underline = Some(UnderlineStyle {
                     thickness: px(1.),
-                    color: Some(colors.text_accent.opacity(0.5)),
+                    color: Some(link_color.opacity(0.5)),
                     wavy: false,
                 });
             }
@@ -909,7 +919,15 @@ impl Element for SelectableText {
                 let offset = layout.offset_for_position(event.position - origin);
                 if let Some((_, url)) = links.iter().find(|(range, _)| range.contains(&offset)) {
                     let base = selection.read(cx).link_base.clone();
-                    open_link(url, base.as_deref(), cx);
+                    if let Some(raw_path) = url.strip_prefix("pi-file:") {
+                        if let Some(path) = resolve_lexical_path(raw_path, base.as_deref()) {
+                            selection.update(cx, |_, cx| {
+                                cx.emit(SelectionEvent::OpenFile(path));
+                            });
+                        }
+                    } else {
+                        open_link(url, base.as_deref(), cx);
+                    }
                 }
             }
         });
@@ -1037,6 +1055,21 @@ pub fn open_link(link: &str, base: Option<&Path>, cx: &App) {
         Some(path) => cx.open_with_system(&path),
         None => eprintln!("pi-gpui: link target not found: {link}"),
     }
+}
+
+/// Resolves a local path without touching the filesystem (safe on the UI thread).
+fn resolve_lexical_path(raw: &str, base: Option<&Path>) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        return Some(crate::sessions::home_directory()?.join(rest));
+    }
+    if Path::new(trimmed).is_absolute() {
+        return Some(PathBuf::from(trimmed));
+    }
+    Some(base?.join(trimmed))
 }
 
 fn resolve_file_link(link: &str, base: Option<&Path>) -> Option<PathBuf> {
@@ -1238,5 +1271,20 @@ mod tests {
         assert_eq!(resolve_file_link("docs/missing.pdf", Some(&root)), None);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn lexical_path_resolution_handles_relative_absolute_and_blank() {
+        let base = Path::new("/tmp/project");
+        assert_eq!(
+            resolve_lexical_path("src/chat.rs", Some(base)),
+            Some(PathBuf::from("/tmp/project/src/chat.rs"))
+        );
+        assert_eq!(
+            resolve_lexical_path("/etc/hosts", Some(base)),
+            Some(PathBuf::from("/etc/hosts"))
+        );
+        assert_eq!(resolve_lexical_path("   ", Some(base)), None);
+        assert_eq!(resolve_lexical_path("src/chat.rs", None), None);
     }
 }
