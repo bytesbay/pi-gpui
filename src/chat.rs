@@ -45,6 +45,7 @@ actions!(
     chat,
     [
         Submit,
+        SubmitSteer,
         CancelRun,
         ToggleModelPicker,
         DismissModelPicker,
@@ -106,6 +107,11 @@ const TOOL_OUTPUT_PREVIEW_CHARS: usize = 2_000;
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Submit, Some(text_input::KEY_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-enter"),
+            SubmitSteer,
+            Some(text_input::KEY_CONTEXT),
+        ),
         KeyBinding::new("escape", CancelRun, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-m"),
@@ -317,6 +323,29 @@ pub enum ChatEvent {
     OpenSession { workspace: PathBuf, file: PathBuf },
     /// `/login [provider]` or `/logout`: the app's provider settings.
     Login { provider: Option<String> },
+}
+
+/// A follow-up prompt waiting for the current run to finish.
+struct QueuedPrompt {
+    id: u64,
+    text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmissionMode {
+    Send,
+    Steer,
+    Queue,
+}
+
+fn submission_mode(running: bool, pending_prompt: bool, force_steer: bool) -> SubmissionMode {
+    if (running || pending_prompt) && !force_steer {
+        SubmissionMode::Queue
+    } else if force_steer && running {
+        SubmissionMode::Steer
+    } else {
+        SubmissionMode::Send
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -596,6 +625,10 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
+    /// Follow-up prompts queued while pi is busy, sent automatically when the
+    /// current run settles (unless aborted with Esc).
+    queued_prompts: Vec<QueuedPrompt>,
+    next_queue_id: u64,
     rows: Vec<Row>,
     list_state: ListState,
     active_assistant: Option<usize>,
@@ -780,6 +813,8 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
+            queued_prompts: Vec::new(),
+            next_queue_id: 0,
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
@@ -1196,6 +1231,17 @@ impl ChatView {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_composer(false, window, cx);
+    }
+
+    fn submit_steer(&mut self, _: &SubmitSteer, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.read(cx).is_ime_composing_or_just_committed() {
+            return;
+        }
+        self.submit_composer(true, window, cx);
+    }
+
+    fn submit_composer(&mut self, force_steer: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             let text = self.composer.read(cx).submit_text();
             if self.submit_to_dialog(&text, cx) {
@@ -1228,10 +1274,32 @@ impl ChatView {
             }
         }
 
+        match submission_mode(self.running, self.pending_prompt, force_steer) {
+            SubmissionMode::Queue => {
+                self.enqueue_prompt(message.to_string());
+                self.history_index = None;
+                self.history_recalled = None;
+                self.composer.update(cx, |composer, cx| composer.clear(cx));
+            }
+            SubmissionMode::Steer => {
+                if self.send_prompt(message, true, cx) {
+                    self.composer.update(cx, |composer, cx| composer.clear(cx));
+                }
+            }
+            SubmissionMode::Send => {
+                if self.send_prompt(message, false, cx) {
+                    self.composer.update(cx, |composer, cx| composer.clear(cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_prompt(&mut self, message: &str, steer: bool, cx: &mut Context<Self>) -> bool {
         // Skills named in the message come with their instructions; the
         // row holds the message as pi will keep it.
         let (sent, kept) = slash::with_skills(message, &self.slash_commands);
-        let steering = self.running;
+        let steering = steer && self.running;
         let mut command = json!({ "type": "prompt", "message": sent });
         if steering {
             command["streamingBehavior"] = json!("steer");
@@ -1252,16 +1320,60 @@ impl ChatView {
                 self.pending_prompt = true;
                 self.history_index = None;
                 self.history_recalled = None;
-                self.composer.update(cx, |composer, cx| composer.clear(cx));
                 // Sending is an explicit "show me the latest": re-enter follow mode.
                 self.list_state.reset(self.rows.len());
                 cx.emit(ChatEvent::Changed);
+                true
             }
             Err(error) => {
                 self.push_notice(Tone::Error, error);
                 self.sync_list(previous_len, Vec::new());
+                false
             }
         }
+    }
+
+    fn enqueue_prompt(&mut self, text: String) {
+        self.next_queue_id += 1;
+        self.queued_prompts.push(QueuedPrompt {
+            id: self.next_queue_id,
+            text,
+        });
+    }
+
+    fn steer_queued_prompt(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !matches!(self.connection, Connection::Ready(_)) {
+            return;
+        }
+        let Some(position) = self.queued_prompts.iter().position(|item| item.id == id) else {
+            return;
+        };
+        let item = self.queued_prompts.remove(position);
+        if !self.send_prompt(&item.text, true, cx) {
+            self.queued_prompts.insert(position, item);
+        }
+        cx.notify();
+    }
+
+    fn edit_queued_prompt(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(position) = self.queued_prompts.iter().position(|item| item.id == id) else {
+            return;
+        };
+        let item = self.queued_prompts.remove(position);
+        self.composer.update(cx, |composer, cx| {
+            let existing = composer.text();
+            if existing.trim().is_empty() {
+                composer.set_text(item.text, cx);
+            } else {
+                composer.set_text(format!("{}\n\n{existing}", item.text), cx);
+            }
+        });
+        window.focus(&self.composer_focus_handle(cx));
+        cx.notify();
+    }
+
+    fn remove_queued_prompt(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.queued_prompts.retain(|item| item.id != id);
         cx.notify();
     }
 
@@ -1300,11 +1412,15 @@ impl ChatView {
         let summary_before = (self.is_running(), self.title(), self.session_file.clone());
         let mut changed = Vec::new();
         let mut settled = false;
+        let mut aborted = false;
         self.forward_to_plugins(&batch, cx);
         for message in batch {
             match message {
                 JsonlMessage::Record(record) => {
-                    settled |= record["type"] == "agent_settled";
+                    if record["type"] == "agent_settled" {
+                        settled = true;
+                        aborted = record["aborted"].as_bool() == Some(true);
+                    }
                     self.apply_record(&record, &mut changed, cx);
                 }
                 JsonlMessage::Malformed(line) => self.push_notice(
@@ -1337,11 +1453,23 @@ impl ChatView {
         } else {
             self.sync_list(previous_len, changed);
         }
-        if summary_before != (self.is_running(), self.title(), self.session_file.clone()) {
-            cx.emit(ChatEvent::Changed);
-        }
         if settled || std::mem::take(&mut self.forked) {
             cx.emit(ChatEvent::Settled);
+        }
+        if settled
+            && !aborted
+            && !self.running
+            && !self.pending_prompt
+            && !self.queued_prompts.is_empty()
+            && matches!(self.connection, Connection::Ready(_))
+        {
+            let next = self.queued_prompts.remove(0);
+            if !self.send_prompt(&next.text, false, cx) {
+                self.queued_prompts.insert(0, next);
+            }
+        }
+        if summary_before != (self.is_running(), self.title(), self.session_file.clone()) {
+            cx.emit(ChatEvent::Changed);
         }
         cx.notify();
     }
@@ -4000,6 +4128,92 @@ impl ChatView {
             .into_any_element()
     }
 
+    fn render_queued_prompts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.queued_prompts.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let ready = matches!(self.connection, Connection::Ready(_));
+        let count = self.queued_prompts.len();
+        let items = self.queued_prompts.iter().map(|item| {
+            let id = item.id;
+            let preview = sessions::one_line(&attachments::display_text(&item.text), 120);
+            let send_tooltip = if self.running {
+                t!("chat-queue-steer-now")
+            } else {
+                t!("chat-queue-send-now")
+            };
+            h_flex()
+                .id(ElementId::Name(format!("queued-prompt:{id}").into()))
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(5.))
+                .bg(colors.element_background)
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(preview)
+                            .size(LabelSize::Small)
+                            .color(Color::Default)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("queued-steer:{id}").into()),
+                        IconName::ArrowUp,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .disabled(!ready)
+                    .tooltip(Tooltip::text(send_tooltip))
+                    .on_click(cx.listener(move |this, _, _, cx| this.steer_queued_prompt(id, cx))),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("queued-edit:{id}").into()),
+                        IconName::Pencil,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::text(t!("chat-queue-edit")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_queued_prompt(id, window, cx)
+                    })),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("queued-remove:{id}").into()),
+                        IconName::Close,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::text(t!("chat-queue-remove")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_queued_prompt(id, cx))),
+                )
+        });
+        Some(
+            v_flex()
+                .w_full()
+                .gap(px(4.))
+                .p(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.elevated_surface_background)
+                .child(
+                    h_flex().gap(px(6.)).px(px(2.)).child(
+                        Label::new(t!("chat-queued-header", count = count))
+                            .size(LabelSize::XSmall)
+                            .weight(FontWeight::MEDIUM)
+                            .color(Color::Muted),
+                    ),
+                )
+                .children(items)
+                .into_any_element(),
+        )
+    }
+
     fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let ready = matches!(self.connection, Connection::Ready(_));
@@ -4045,11 +4259,12 @@ impl ChatView {
                 )
             });
 
-        let send_tooltip = if self.running {
-            t!("chat-steer-the-run")
+        let send_tooltip = if self.running || self.pending_prompt {
+            t!("chat-queue-followup")
         } else {
             t!("chat-send")
         };
+        let queued_strip = self.render_queued_prompts(cx);
         let plugin_buttons: Vec<AnyElement> = {
             let registry = self.plugins.read(cx);
             registry
@@ -4094,6 +4309,22 @@ impl ChatView {
                         .on_click(cx.listener(|this, _, _, cx| this.request_abort(cx))),
                 )
             })
+            .when(self.running, |this| {
+                this.child(
+                    Button::new("steer", t!("chat-steer"))
+                        .style(if has_text && ready {
+                            ButtonStyle::Outlined
+                        } else {
+                            ButtonStyle::Subtle
+                        })
+                        .size(ButtonSize::Medium)
+                        .disabled(!has_text || !ready)
+                        .tooltip(Tooltip::with_keys(t!("chat-steer-the-run"), "⌘↩"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.submit_steer(&SubmitSteer, window, cx)
+                        })),
+                )
+            })
             .child(
                 IconButton::new("send", IconName::ArrowUp)
                     .style(if has_text && ready {
@@ -4125,6 +4356,7 @@ impl ChatView {
                     )
                     .gap(px(6.))
                     .child(activity_line)
+                    .children(queued_strip)
                     .child(
                         v_flex()
                             .relative()
@@ -4345,6 +4577,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::history_up))
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::submit_steer))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))
@@ -5306,5 +5539,15 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
+    }
+
+    #[test]
+    fn submission_mode_queues_followups_while_busy_and_steers_on_explicit_steer() {
+        assert_eq!(submission_mode(false, false, false), SubmissionMode::Send);
+        assert_eq!(submission_mode(false, false, true), SubmissionMode::Send);
+        assert_eq!(submission_mode(true, false, false), SubmissionMode::Queue);
+        assert_eq!(submission_mode(false, true, false), SubmissionMode::Queue);
+        assert_eq!(submission_mode(true, false, true), SubmissionMode::Steer);
+        assert_eq!(submission_mode(false, true, true), SubmissionMode::Send);
     }
 }
