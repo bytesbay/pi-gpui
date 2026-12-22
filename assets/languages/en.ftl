@@ -586,6 +586,9 @@ file-source = Source
 file-wrap = Wrap
 file-wrap-hint-on = Long lines wrap
 file-wrap-hint-off = Long lines scroll sideways
+file-find-placeholder = Find in this file…
+file-find-count = { $current } of { $total }
+file-find-count-more = { $current } of { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->

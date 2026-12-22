@@ -585,6 +585,9 @@ file-source = Źródło
 file-wrap = Zawijanie
 file-wrap-hint-on = Długie linie są zawijane
 file-wrap-hint-off = Długie linie przewijają się w poziomie
+file-find-placeholder = Znajdź w tym pliku…
+file-find-count = { $current } z { $total }
+file-find-count-more = { $current } z { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->

@@ -586,6 +586,9 @@ file-source = Джерело
 file-wrap = Перенос
 file-wrap-hint-on = Довгі рядки переносяться
 file-wrap-hint-off = Довгі рядки прокручуються горизонтально
+file-find-placeholder = Знайти в цьому файлі…
+file-find-count = { $current } з { $total }
+file-find-count-more = { $current } з { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->

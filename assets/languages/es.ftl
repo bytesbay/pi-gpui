@@ -575,6 +575,9 @@ file-source = Código
 file-wrap = Ajuste
 file-wrap-hint-on = Las líneas largas se ajustan
 file-wrap-hint-off = Las líneas largas se desplazan horizontalmente
+file-find-placeholder = Buscar en este archivo…
+file-find-count = { $current } de { $total }
+file-find-count-more = { $current } de { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->

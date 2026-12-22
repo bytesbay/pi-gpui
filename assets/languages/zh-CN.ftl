@@ -537,6 +537,9 @@ file-source = 源码
 file-wrap = 自动换行
 file-wrap-hint-on = 长行会自动换行
 file-wrap-hint-off = 长行可横向滚动
+file-find-placeholder = 在此文件中查找…
+file-find-count = { $current } / { $total }
+file-find-count-more = { $current } / { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $shown } 行

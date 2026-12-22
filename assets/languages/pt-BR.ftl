@@ -575,6 +575,9 @@ file-source = Fonte
 file-wrap = Quebra
 file-wrap-hint-on = Linhas longas quebram
 file-wrap-hint-off = Linhas longas rolam lateralmente
+file-find-placeholder = Buscar neste arquivo…
+file-find-count = { $current } de { $total }
+file-find-count-more = { $current } de { $total }+
 # { $count } is a number that picks the form; { $shown } is { $count }
 # written for reading: "1,204".
 file-status-lines = { $count ->
