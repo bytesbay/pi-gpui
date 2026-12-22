@@ -792,6 +792,7 @@ update-could-not-replace = nie udało się podmienić aplikacji: { $error }
 update-could-not-install = nie udało się zainstalować uaktualnienia: { $error }
 update-app-has-no-name = aplikacja nie ma nazwy
 update-missing-key = w pobranej aplikacji brakuje { $key }
+update-not-signed-by-developer = aktualizacja nie jest podpisana przez twórcę Pi GPUI, więc nie została zainstalowana i ta wersja zostaje ({ $error })
 
 ## Deleting a session file
 
