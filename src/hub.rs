@@ -2278,6 +2278,7 @@ impl HubView {
                 if self.files_panel.read(cx).workspace() == Some(workspace.as_path()) {
                     self.refresh_files(cx);
                 }
+                self.refresh_visible_file_changes(cx);
             }
         }
     }

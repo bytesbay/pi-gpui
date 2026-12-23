@@ -5,9 +5,10 @@
 use std::io::{Cursor, Read as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime};
 
+use futures::lock::Mutex;
 use gpui::{
     AnyElement, App, Asset as _, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
     ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle, SharedString,
@@ -15,7 +16,7 @@ use gpui::{
 };
 
 use crate::chat::{CloseFind, FindInSession, FindNext, FindPrevious, Submit};
-use crate::diff::{self, ChangeBlock, ChangeKind};
+use crate::diff::{ChangeBlock, ChangeKind, file_changes, head_log};
 use crate::hub::thousands;
 use crate::markdown;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
@@ -50,6 +51,8 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 const ROW_PADDING: f32 = 14.;
 /// Space between the line numbers and the text.
 const GUTTER_GAP: f32 = 10.;
+/// The strip at the left edge of a line that changed since HEAD.
+const CHANGE_STRIP_WIDTH: f32 = 3.;
 /// Extra room beside the widest row when lines scroll sideways.
 const UNWRAPPED_WIDTH_SLACK: f32 = 24.;
 
@@ -71,8 +74,16 @@ pub fn bind_keys(cx: &mut gpui::App) {
             FindPrevious,
             Some(KEY_CONTEXT),
         ),
-        KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
-        KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-f8"),
+            NextChange,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-f8"),
+            PreviousChange,
+            Some(KEY_CONTEXT),
+        ),
         KeyBinding::new("escape", CloseFind, Some(FILE_FIND_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
     ]);
@@ -116,7 +127,7 @@ struct TextRows {
     spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
     /// The 1-based logical line of the row, `None` on a continuation row of a
     /// line split for being longer than `MAX_ROW_BYTES`.
-    line_numbers: Vec<Option<u32>>,
+    line_numbers: Arc<Vec<Option<u32>>>,
     line_count: usize,
     /// The row with the most monospace cells and its cell count, for the
     /// width of the text when lines do not wrap.
@@ -164,7 +175,7 @@ impl TextRows {
             spans,
             widest_row,
             widest_cells,
-            line_numbers,
+            line_numbers: Arc::new(line_numbers),
             line_count,
         }
     }
@@ -233,14 +244,15 @@ enum State {
 
 /// The change marks of the text view since HEAD, one entry per list row.
 ///
-/// A deletion is drawn on the row of the line that follows it, clamped onto
-/// the last row when it sits after the last line; all rows of a wrapped
-/// logical line carry the marks of that line.
+/// A deletion is drawn on the row of the line that follows it, or under the
+/// last row when it sits after the last line; all rows of a split logical
+/// line carry the marks of that line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RowMarks {
     added: Vec<bool>,
     changed: Vec<bool>,
     deleted_before: Vec<bool>,
+    deleted_at_end: bool,
     /// Rows to jump to, one per hunk, sorted and without duplicates.
     jumps: Vec<usize>,
     /// Number of hunks.
@@ -248,60 +260,66 @@ struct RowMarks {
 }
 
 /// Maps the hunks of a file's diff since HEAD onto the rows of the text view.
-fn row_marks(
-    blocks: &[ChangeBlock],
-    line_numbers: &[Option<u32>],
-    row_count: usize,
-    line_count: u32,
-) -> RowMarks {
+fn row_marks(blocks: &[ChangeBlock], line_numbers: &[Option<u32>]) -> RowMarks {
+    let len = line_numbers.len();
     let mut marks = RowMarks {
-        added: vec![false; row_count],
-        changed: vec![false; row_count],
-        deleted_before: vec![false; row_count],
+        added: vec![false; len],
+        changed: vec![false; len],
+        deleted_before: vec![false; len],
+        deleted_at_end: false,
         jumps: Vec::new(),
         count: blocks.len(),
     };
-    let len = row_count.min(line_numbers.len());
     if len == 0 {
         return marks;
     }
     let mut line_of_row = Vec::with_capacity(len);
     let mut line = 0;
-    for number in line_numbers.iter().take(len) {
+    for number in line_numbers {
         if let Some(number) = number {
             line = *number;
         }
         line_of_row.push(line);
     }
+    let last_line_row = line_of_row.partition_point(|&row_line| row_line < line);
     for block in blocks {
-        let first = match block.kind {
-            ChangeKind::Deleted => {
-                // The boundary after the last line is clamped onto the last one.
-                let boundary = block.first_line.min(line_count);
-                line_of_row.partition_point(|&row_line| row_line < boundary)
-            }
-            _ => line_of_row.partition_point(|&row_line| row_line < block.first_line),
-        };
+        let first = line_of_row.partition_point(|&row_line| row_line < block.first_line);
         match block.kind {
             ChangeKind::Added | ChangeKind::Changed => {
-                let end = block.first_line.saturating_add(block.lines);
-                for row in first..len {
-                    if line_of_row[row] >= end {
-                        break;
-                    }
-                    match block.kind {
-                        ChangeKind::Added => marks.added[row] = true,
-                        _ => marks.changed[row] = true,
-                    }
-                }
+                let end_line = block.first_line.saturating_add(block.lines);
+                let end = line_of_row.partition_point(|&row_line| row_line < end_line);
+                let rows = match block.kind {
+                    ChangeKind::Added => &mut marks.added,
+                    _ => &mut marks.changed,
+                };
+                rows[first..end].fill(true);
             }
-            ChangeKind::Deleted => marks.deleted_before[first.min(len - 1)] = true,
+            ChangeKind::Deleted if first < len => marks.deleted_before[first] = true,
+            ChangeKind::Deleted => marks.deleted_at_end = true,
         }
-        marks.jumps.push(first.min(len - 1));
+        marks.jumps.push(first.min(last_line_row));
     }
     marks.jumps.sort_unstable();
     marks.jumps.dedup();
     marks
+}
+
+/// Only one tab at a time runs git for its marks. Leaving a tab drops its
+/// check while it waits, so switching tabs quickly does not pile up processes.
+static CHANGES_CHECK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+/// The next or previous of the `jumps`, around the end if needed. As in Zed it
+/// starts from the marked row while that is `on_screen`, else from the `top` row.
+fn change_jump(jumps: &[usize], on_screen: Option<usize>, top: usize, step: Step) -> Option<usize> {
+    let from = on_screen.unwrap_or(top);
+    match step {
+        Step::Next => jumps
+            .iter()
+            .find(|&&row| row > from || (row == from && on_screen.is_none()))
+            .or(jumps.first()),
+        Step::Previous => jumps.iter().rfind(|&&row| row < from).or(jumps.last()),
+    }
+    .copied()
 }
 
 /// A match of the find text in a row of the file, as byte offsets in the row.
@@ -356,8 +374,9 @@ pub struct FileView {
     find: Option<FileFind>,
     /// The change marks since HEAD; only set in the text view of the source.
     changes: Option<RowMarks>,
-    /// The jump the last change step went to.
-    change_current: Option<usize>,
+    /// The log of HEAD and its stamp when the marks were read. The marks are
+    /// read again when it moves, for a commit made outside the app.
+    head: Option<(PathBuf, Option<FileStamp>)>,
     focus_handle: FocusHandle,
     generation: u64,
     /// Monotonic id of the newest file read; older reads are ignored.
@@ -365,7 +384,8 @@ pub struct FileView {
     /// A read is in flight: the watch waits for it instead of starting another.
     reading: bool,
     stamp: Option<FileStamp>,
-    /// The line the file was last opened at, marked by its number.
+    /// The line the file was last opened at or a change jumped to, marked by
+    /// its number.
     target_line: Option<u32>,
     /// `target_line` still has to be scrolled to, once the read finishes.
     scroll_to_target: bool,
@@ -421,7 +441,7 @@ impl FileView {
             selection,
             find: None,
             changes: None,
-            change_current: None,
+            head: None,
             focus_handle,
             generation: 0,
             load_id: 0,
@@ -458,33 +478,26 @@ impl FileView {
         }
         let path = self.path.clone();
         let colors = cx.theme().colors.syntax;
-        let rendered = self.preview && (is_markdown(&self.path) || is_svg(&self.path));
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
-            let (text_rows, stats, changes) = match &preview {
-                Preview::Text(text) => {
-                    let text_rows = TextRows::new(text, language(&path), &colors);
-                    let stats = Some(TextStats::new(text));
-                    let changes = if rendered {
-                        None
-                    } else {
-                        diff::file_changes(&path)
-                    };
-                    (text_rows, stats, changes)
-                }
-                _ => (TextRows::default(), None, None),
+            let (text_rows, stats) = match &preview {
+                Preview::Text(text) => (
+                    TextRows::new(text, language(&path), &colors),
+                    Some(TextStats::new(text)),
+                ),
+                _ => (TextRows::default(), None),
             };
-            (stamp, preview, text_rows, stats, changes)
+            (stamp, preview, text_rows, stats)
         });
         self._load = cx.spawn(async move |this, cx| {
-            let (stamp, preview, text_rows, stats, changes) = load.await;
+            let (stamp, preview, text_rows, stats) = load.await;
             this.update(cx, |this, cx| {
                 if !read_is_current(load_id, this.load_id) {
                     return;
                 }
                 this.reading = false;
                 this.stamp = stamp;
-                this.apply(preview, text_rows, stats, changes, cx);
+                this.apply(preview, text_rows, stats, cx);
                 cx.notify();
             })
             .ok();
@@ -504,6 +517,7 @@ impl FileView {
             self.refresh_changes(cx);
             self.watch(cx)
         } else {
+            self._changes = Task::ready(());
             Task::ready(())
         };
     }
@@ -515,38 +529,37 @@ impl FileView {
             && !(self.preview && (is_markdown(&self.path) || is_svg(&self.path)))
     }
 
-    /// Looks for changes since HEAD in the background.
+    /// Looks for changes since HEAD in the background. The old marks stay
+    /// until then, so they do not blink on every edit.
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        if !self.shows_changes() || self.reading {
+        if !self.shown || !self.shows_changes() {
             return;
         }
         let load_id = self.load_id;
         let path = self.path.clone();
-        let load = cx.background_spawn(async move { diff::file_changes(&path) });
+        let line_numbers = self.text_rows.line_numbers.clone();
+        let line_count = u32::try_from(self.text_rows.line_count).unwrap_or(u32::MAX);
+        let check = cx.background_spawn(async move {
+            let _one_at_a_time = CHANGES_CHECK.lock().await;
+            let log = head_log(&path)?;
+            // Read before the diff: a commit made meanwhile shows as a move.
+            let stamp = FileStamp::read(&log);
+            let blocks = file_changes(&path, line_count);
+            let marks = (!blocks.is_empty()).then(|| row_marks(&blocks, &line_numbers));
+            Some(((log, stamp), marks))
+        });
         self._changes = cx.spawn(async move |this, cx| {
-            let changes = load.await;
+            let (head, marks) = check.await.unzip();
             this.update(cx, |this, cx| {
                 if this.load_id != load_id || !this.shows_changes() {
                     return;
                 }
-                this.set_changes(changes);
+                this.head = head;
+                this.changes = marks.flatten();
                 cx.notify();
             })
             .ok();
         });
-    }
-
-    fn set_changes(&mut self, changes: Option<diff::FileChanges>) {
-        self.changes = changes.map(|changes| {
-            row_marks(
-                &changes.blocks,
-                &self.text_rows.line_numbers,
-                self.text_rows.rows.len(),
-                self.text_rows.line_count as u32,
-            )
-        });
-        let count = self.changes.as_ref().map_or(0, |marks| marks.jumps.len());
-        self.change_current = self.change_current.filter(|index| *index < count);
     }
 
     /// Brings a 1-based line into view and marks its number. A tab that was
@@ -564,14 +577,30 @@ impl FileView {
         let path = self.path.clone();
         cx.spawn(async move |this, cx| {
             loop {
+                let Ok(head) = this.read_with(cx, |this, _| this.head.clone()) else {
+                    return;
+                };
                 let check = cx.background_spawn({
                     let path = path.clone();
-                    async move { FileStamp::read(&path) }
+                    async move {
+                        let moved = head.and_then(|(log, stamp)| {
+                            let now = FileStamp::read(&log);
+                            (now != stamp).then_some((log, now))
+                        });
+                        (FileStamp::read(&path), moved)
+                    }
                 });
-                let stamp = check.await;
+                let (stamp, head_moved) = check.await;
                 let watched = this.update(cx, |this, cx| {
-                    if !this.reading && stamp != this.stamp {
+                    if this.reading {
+                        return;
+                    }
+                    if stamp != this.stamp {
                         this.request_read(false, cx);
+                    } else if head_moved.is_some() {
+                        // Kept now, so a slow check is not started again.
+                        this.head = head_moved;
+                        this.refresh_changes(cx);
                     }
                 });
                 if watched.is_err() {
@@ -587,7 +616,6 @@ impl FileView {
         preview: Preview,
         text_rows: TextRows,
         stats: Option<TextStats>,
-        file_changes: Option<diff::FileChanges>,
         cx: &mut Context<Self>,
     ) {
         let mut scroll = self.list.logical_scroll_top();
@@ -603,8 +631,6 @@ impl FileView {
             State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
         };
-        self.changes = None;
-        self.change_current = None;
         self.stats = stats;
         self.generation += 1;
         self._svg = Task::ready(());
@@ -616,9 +642,6 @@ impl FileView {
                 self.text = SharedString::from(text);
                 self.text_rows = text_rows;
                 self.state = State::Text;
-                if self.shows_changes() {
-                    self.set_changes(file_changes);
-                }
                 self.list.reset(self.text_rows.rows.len());
                 self.list.scroll_to(scroll);
                 if self.preview && is_svg(&self.path) && !self.text_rows.rows.is_empty() {
@@ -671,6 +694,11 @@ impl FileView {
         }
         if let Some(frame) = previous_image {
             cx.drop_image(frame, None);
+        }
+        if self.shows_changes() {
+            self.refresh_changes(cx);
+        } else {
+            self.changes = None;
         }
     }
 
@@ -820,7 +848,6 @@ impl FileView {
         self._markdown = Task::ready(());
         self.generation += 1;
         self.changes = None;
-        self.change_current = None;
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         self.stop_find(cx);
@@ -1122,19 +1149,25 @@ impl FileView {
         self.show_current_match(cx);
     }
 
+    /// Goes to the next or previous change and marks its line by its number.
     fn change_step(&mut self, step: Step, cx: &mut Context<Self>) {
         let Some(changes) = &self.changes else {
             return;
         };
-        let Some(index) = step_match(self.change_current, changes.jumps.len(), step) else {
+        let line_numbers = &self.text_rows.line_numbers;
+        let on_screen = self
+            .target_line
+            .and_then(|line| line_numbers.iter().position(|&number| number == Some(line)))
+            .filter(|&row| self.row_on_screen(row));
+        let top = self.list.logical_scroll_top().item_ix;
+        let Some(line) = change_jump(&changes.jumps, on_screen, top, step)
+            .and_then(|row| line_numbers.get(row).copied().flatten())
+        else {
             return;
         };
-        let Some(&row) = changes.jumps.get(index) else {
-            return;
-        };
-        self.change_current = Some(index);
+        self.target_line = Some(line);
         self.list.scroll_to(ListOffset {
-            item_ix: row,
+            item_ix: first_row_to_show(&self.text_rows, line),
             offset_in_item: px(0.),
         });
         cx.notify();
@@ -1258,19 +1291,6 @@ impl FileView {
                     }))
                     .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx)))
             });
-        let changes_button = self
-            .changes
-            .as_ref()
-            .filter(|changes| changes.count > 0)
-            .map(|changes| {
-                Button::new(
-                    "file-changes-count",
-                    t!("file-changes-count", count = changes.count),
-                )
-                .size(ButtonSize::Compact)
-                .tooltip(Tooltip::with_keys(t!("file-changes-count-hint"), "F7"))
-                .on_click(cx.listener(|this, _, _, cx| this.change_step(Step::Next, cx)))
-            });
         h_flex()
             .flex_none()
             .h(ui_px(34., cx))
@@ -1289,7 +1309,6 @@ impl FileView {
             )
             .children(preview_toggle)
             .children(wrap_toggle)
-            .children(changes_button)
             .child(
                 Button::new("file-open-in-editor", t!("files-open-in-editor"))
                     .icon(IconName::File)
@@ -1383,13 +1402,23 @@ impl FileView {
                 let gutter_background = cx.theme().colors.editor_background;
                 let added_color = cx.theme().colors.success;
                 let changed_color = cx.theme().colors.warning;
+                let deleted_height = line_height / 2.;
                 let deleted_color = cx.theme().colors.error;
+                let deleted_mark = move || {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(2. * CHANGE_STRIP_WIDTH))
+                        .h(deleted_height)
+                        .rounded_r(deleted_height / 2.)
+                        .bg(deleted_color)
+                };
                 let gutter_digits = gutter_digits(self.text_rows.line_count);
                 // Padding, numbers and the gap before the text.
                 let gutter_width = px(ROW_PADDING + GUTTER_GAP) + widths.gutter;
                 let lines = list(
                     self.list.clone(),
-                    cx.processor(move |this, index: usize, _, cx| {
+                    cx.processor(move |this, index: usize, _, _| {
                         let line = this.text_rows.rows.get(index).cloned().unwrap_or_default();
                         let spans = this.text_rows.spans.get(index).cloned().unwrap_or_default();
                         let text = if line.is_empty() {
@@ -1418,31 +1447,25 @@ impl FileView {
                         } else {
                             -this.h_scroll.offset().x
                         };
-                        let (added, changed, deleted) =
-                            this.changes
-                                .as_ref()
-                                .map_or((false, false, false), |marks| {
-                                    (
-                                        marks.added.get(index).copied().unwrap_or(false),
-                                        marks.changed.get(index).copied().unwrap_or(false),
-                                        marks.deleted_before.get(index).copied().unwrap_or(false),
-                                    )
-                                });
+                        let last_row = index + 1 == this.text_rows.rows.len();
+                        let marks = this.changes.as_ref();
+                        let marked = |rows: fn(&RowMarks) -> &Vec<bool>| {
+                            marks.is_some_and(|marks| rows(marks).get(index) == Some(&true))
+                        };
+                        let strip = if marked(|marks| &marks.changed) {
+                            Some(changed_color)
+                        } else if marked(|marks| &marks.added) {
+                            Some(added_color)
+                        } else {
+                            None
+                        };
+                        let deleted_above = marked(|marks| &marks.deleted_before);
+                        let deleted_below =
+                            last_row && marks.is_some_and(|marks| marks.deleted_at_end);
                         div()
                             .relative()
                             .pl(gutter_width)
                             .pr(px(ROW_PADDING))
-                            .when(deleted, |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(ui_px(2., cx))
-                                        .bg(deleted_color),
-                                )
-                            })
                             .child(if wrap { text } else { text.no_wrap() })
                             .child(
                                 div()
@@ -1462,27 +1485,22 @@ impl FileView {
                                     } else {
                                         gutter_color
                                     })
-                                    .when(added, |this| {
-                                        this.child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .bottom_0()
-                                                .left_0()
-                                                .w(ui_px(2., cx))
-                                                .bg(added_color),
-                                        )
+                                    .children(strip.map(|color| {
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left_0()
+                                            .w(px(CHANGE_STRIP_WIDTH))
+                                            .bg(color)
+                                    }))
+                                    // Half over each of the two lines the
+                                    // deleted ones were between, as in Zed.
+                                    .when(deleted_above, |this| {
+                                        this.child(deleted_mark().top(-deleted_height / 2.))
                                     })
-                                    .when(changed, |this| {
-                                        this.child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .bottom_0()
-                                                .left_0()
-                                                .w(ui_px(2., cx))
-                                                .bg(changed_color),
-                                        )
+                                    .when(deleted_below, |this| {
+                                        this.child(deleted_mark().bottom(-deleted_height / 2.))
                                     })
                                     .child(number),
                             )
@@ -1572,20 +1590,40 @@ impl FileView {
             return None;
         }
         let colors = cx.theme().colors.clone();
+        // Here and not in the toolbar, which is full in a narrow side pane.
+        let changes_button = self
+            .changes
+            .as_ref()
+            .filter(|changes| changes.count > 0)
+            .map(|changes| {
+                Button::new(
+                    "file-changes-count",
+                    t!("file-changes-count", count = changes.count),
+                )
+                .size(ButtonSize::Compact)
+                .tooltip(Tooltip::with_keys(t!("file-changes-count-hint"), "⌘F8"))
+                .on_click(cx.listener(|this, _, _, cx| this.change_step(Step::Next, cx)))
+            });
         Some(
             h_flex()
                 .flex_none()
                 .h(ui_px(24., cx))
-                .px(px(12.))
+                .pl(px(12.))
+                .pr(px(6.))
+                .gap(px(8.))
                 .items_center()
                 .border_t_1()
                 .border_color(colors.border_variant)
                 .bg(colors.panel_background)
                 .child(
-                    Label::new(facts.join(" · "))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder),
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(facts.join(" · "))
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder)
+                            .truncate(),
+                    ),
                 )
+                .children(changes_button)
                 .into_any_element(),
         )
     }
@@ -2523,11 +2561,12 @@ mod tests {
             },
         ];
         assert_eq!(
-            row_marks(&blocks, &lines, 3, 3),
+            row_marks(&blocks, &lines),
             RowMarks {
                 added: vec![true, true, false],
                 changed: vec![false, false, true],
                 deleted_before: vec![false, false, false],
+                deleted_at_end: false,
                 jumps: vec![0, 2],
                 count: 2,
             }
@@ -2538,7 +2577,7 @@ mod tests {
             lines: 3,
             kind: ChangeKind::Added,
         }];
-        let marks = row_marks(&untracked, &lines, 3, 3);
+        let marks = row_marks(&untracked, &lines);
         assert_eq!(marks.added, vec![true, true, true]);
         assert_eq!(marks.jumps, vec![0]);
         assert_eq!(marks.count, 1);
@@ -2551,12 +2590,12 @@ mod tests {
             lines: 1,
             kind: ChangeKind::Changed,
         }];
-        let marks = row_marks(&mark, &numbers, 4, 3);
+        let marks = row_marks(&mark, &numbers);
         assert_eq!(marks.changed, vec![false, true, true, false]);
         assert_eq!(marks.jumps, vec![1]);
-        assert_eq!(row_marks(&[], &numbers, 4, 3).count, 0);
-        assert_eq!(row_marks(&[], &numbers, 4, 3).jumps, Vec::<usize>::new());
-        assert!(row_marks(&[], &[], 0, 0).added.is_empty());
+        assert_eq!(row_marks(&[], &numbers).count, 0);
+        assert_eq!(row_marks(&[], &numbers).jumps, Vec::<usize>::new());
+        assert!(row_marks(&[], &[]).added.is_empty());
     }
 
     #[test]
@@ -2570,8 +2609,6 @@ mod tests {
                     kind: ChangeKind::Deleted,
                 }],
                 &lines,
-                4,
-                4,
             )
         };
         let first = deleted(1);
@@ -2580,9 +2617,10 @@ mod tests {
         let middle = deleted(3);
         assert_eq!(middle.deleted_before, vec![false, false, true, false]);
         assert_eq!(middle.jumps, vec![2]);
-        // After the last line, the mark is clamped onto the last row.
+        // After the last line, the mark goes under the last row.
         let end = deleted(5);
-        assert_eq!(end.deleted_before, vec![false, false, false, true]);
+        assert_eq!(end.deleted_before, vec![false; 4]);
+        assert!(end.deleted_at_end);
         assert_eq!(end.jumps, vec![3]);
         // A wrapped line moves the boundary to its first row.
         let wrapped = [Some(1), None, Some(2), Some(3)];
@@ -2593,8 +2631,6 @@ mod tests {
                 kind: ChangeKind::Deleted,
             }],
             &wrapped,
-            4,
-            3,
         );
         assert_eq!(marks.deleted_before, vec![false, false, true, false]);
         assert_eq!(marks.jumps, vec![2]);
@@ -2620,12 +2656,30 @@ mod tests {
                 kind: ChangeKind::Deleted,
             },
         ];
-        let marks = row_marks(&blocks, &lines, 3, 3);
+        let marks = row_marks(&blocks, &lines);
         assert_eq!(marks.jumps, vec![0, 2]);
         assert_eq!(marks.count, 3);
         assert_eq!(marks.added, vec![false, false, true]);
         assert_eq!(marks.changed, vec![true, false, false]);
         assert_eq!(marks.deleted_before, vec![false, false, true]);
+    }
+
+    #[test]
+    fn change_steps_start_from_the_marked_row_or_the_top_of_the_view() {
+        let jumps = [2, 10, 30];
+        let next = |on_screen, top| change_jump(&jumps, on_screen, top, Step::Next);
+        let previous = |on_screen, top| change_jump(&jumps, on_screen, top, Step::Previous);
+        assert_eq!(next(None, 0), Some(2));
+        assert_eq!(next(Some(2), 0), Some(10));
+        assert_eq!(next(Some(10), 7), Some(30));
+        assert_eq!(next(Some(30), 27), Some(2));
+        assert_eq!(previous(Some(10), 7), Some(2));
+        assert_eq!(previous(Some(2), 0), Some(30));
+        // Scrolled away from the marked row: from what is on screen.
+        assert_eq!(next(None, 10), Some(10));
+        assert_eq!(next(None, 11), Some(30));
+        assert_eq!(previous(None, 10), Some(2));
+        assert_eq!(change_jump(&[], None, 0, Step::Next), None);
     }
 
     #[test]
@@ -2732,7 +2786,7 @@ mod tests {
         let text = format!("first\n{long}\nlast");
         assert_eq!(numbers(&text), [Some(1), Some(2), None, Some(3)]);
         let rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
-        assert_eq!(rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
+        assert_eq!(*rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
         assert_eq!(rows.line_count, 3);
     }
 
