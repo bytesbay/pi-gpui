@@ -319,6 +319,37 @@ pub enum ChatEvent {
     Login { provider: Option<String> },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellCommand<'a> {
+    command: &'a str,
+    exclude_from_context: bool,
+}
+
+fn parse_shell_command(message: &str, shell_mode: bool) -> Option<ShellCommand<'_>> {
+    let trimmed = message.trim();
+    if let Some(rest) = trimmed.strip_prefix("!!") {
+        let command = rest.trim();
+        return (!command.is_empty()).then_some(ShellCommand {
+            command,
+            exclude_from_context: true,
+        });
+    }
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        let command = rest.trim();
+        return (!command.is_empty()).then_some(ShellCommand {
+            command,
+            exclude_from_context: false,
+        });
+    }
+    if shell_mode && !trimmed.is_empty() {
+        return Some(ShellCommand {
+            command: trimmed,
+            exclude_from_context: false,
+        });
+    }
+    None
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SummaryKind {
     Compaction,
@@ -596,6 +627,12 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
+    /// Composer sends plain text directly to `pi`'s `bash` RPC command.
+    shell_mode: bool,
+    /// Active manual `!command` request id and its `Row::Tool` index.
+    running_bash: Option<(String, usize)>,
+    /// Set when a manual `!command` completes so the hub refreshes diff/files.
+    bash_settled: bool,
     rows: Vec<Row>,
     list_state: ListState,
     active_assistant: Option<usize>,
@@ -780,6 +817,9 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
+            shell_mode: false,
+            running_bash: None,
+            bash_settled: false,
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
@@ -1070,9 +1110,9 @@ impl ChatView {
         self.session_file.as_deref()
     }
 
-    /// True from the moment a prompt is sent, so the sidebar reacts immediately.
+    /// True from the moment a prompt or manual command is sent, so the sidebar reacts immediately.
     pub fn is_running(&self) -> bool {
-        self.running || self.pending_prompt
+        self.running || self.pending_prompt || self.running_bash.is_some()
     }
 
     pub fn title(&self) -> String {
@@ -1106,6 +1146,8 @@ impl ChatView {
         self.focused_view = None;
         self.running = false;
         self.pending_prompt = false;
+        self.running_bash = None;
+        self.bash_settled = false;
         self.switching_model = false;
         self.forking = None;
         self.jumping = None;
@@ -1219,13 +1261,24 @@ impl ChatView {
         if self.compacting || self.navigating.is_some() {
             return;
         }
-        if let Some((name, arguments)) = slash::parse(message) {
+        if !self.shell_mode
+            && let Some((name, arguments)) = slash::parse(message)
+        {
             let (name, arguments) = (name.to_string(), arguments.to_string());
             if self.run_builtin(&name, &arguments, window, cx) {
                 self.composer.update(cx, |composer, cx| composer.clear(cx));
                 cx.notify();
                 return;
             }
+        }
+        if let Some(shell) = parse_shell_command(message, self.shell_mode) {
+            if self.run_shell_command(shell.command, shell.exclude_from_context, cx) {
+                self.history_index = None;
+                self.history_recalled = None;
+                self.composer.update(cx, |composer, cx| composer.clear(cx));
+            }
+            cx.notify();
+            return;
         }
 
         // Skills named in the message come with their instructions; the
@@ -1265,6 +1318,61 @@ impl ChatView {
         cx.notify();
     }
 
+    fn toggle_shell_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell_mode = !self.shell_mode;
+        let placeholder = self.placeholder_now();
+        self.composer
+            .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+        window.focus(&self.composer_focus_handle(cx));
+        cx.notify();
+    }
+
+    fn run_shell_command(
+        &mut self,
+        command: &str,
+        exclude_from_context: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let previous_len = self.rows.len();
+        if self.running_bash.is_some() {
+            self.push_notice(Tone::Info, t!("chat-bash-already-running"));
+            self.sync_list(previous_len, Vec::new());
+            return false;
+        }
+        let mut rpc = json!({ "type": "bash", "command": command });
+        if exclude_from_context {
+            rpc["excludeFromContext"] = json!(true);
+        }
+        match self.send(rpc) {
+            Ok(id) => {
+                let row_index = self.rows.len();
+                self.rows.push(Row::Tool {
+                    name: "bash (manual)".to_string(),
+                    detail: tool_detail(&json!({ "command": command })),
+                    status: ToolStatus::Running,
+                    output: String::new(),
+                    images: Vec::new(),
+                    expanded: Some(true),
+                    view: None,
+                    log: ToolLog {
+                        started: Some(Instant::now()),
+                        ..ToolLog::default()
+                    },
+                    links: Vec::new(),
+                });
+                self.running_bash = Some((id, row_index));
+                self.list_state.reset(self.rows.len());
+                cx.emit(ChatEvent::Changed);
+                true
+            }
+            Err(error) => {
+                self.push_notice(Tone::Error, error);
+                self.sync_list(previous_len, Vec::new());
+                false
+            }
+        }
+    }
+
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
             return;
@@ -1284,14 +1392,23 @@ impl ChatView {
     }
 
     fn request_abort(&mut self, cx: &mut Context<Self>) {
-        if !self.running && !self.compacting {
+        if !self.running && !self.compacting && self.running_bash.is_none() {
             return;
         }
-        if let Err(error) = self.send(json!({ "type": "abort" })) {
-            let previous_len = self.rows.len();
-            self.push_notice(Tone::Error, error);
-            self.sync_list(previous_len, Vec::new());
-            cx.notify();
+        let mut commands = Vec::new();
+        if self.running || self.compacting {
+            commands.push(json!({ "type": "abort" }));
+        }
+        if self.running_bash.is_some() {
+            commands.push(json!({ "type": "abort_bash" }));
+        }
+        for command in commands {
+            if let Err(error) = self.send(command) {
+                let previous_len = self.rows.len();
+                self.push_notice(Tone::Error, error);
+                self.sync_list(previous_len, Vec::new());
+                cx.notify();
+            }
         }
     }
 
@@ -1340,7 +1457,7 @@ impl ChatView {
         if summary_before != (self.is_running(), self.title(), self.session_file.clone()) {
             cx.emit(ChatEvent::Changed);
         }
-        if settled || std::mem::take(&mut self.forked) {
+        if settled || std::mem::take(&mut self.forked) || std::mem::take(&mut self.bash_settled) {
             cx.emit(ChatEvent::Settled);
         }
         cx.notify();
@@ -1364,7 +1481,7 @@ impl ChatView {
     fn apply_record(&mut self, record: &Value, changed: &mut Vec<usize>, cx: &mut Context<Self>) {
         let record_type = record["type"].as_str().unwrap_or_default();
         match record_type {
-            "response" => self.apply_response(record, cx),
+            "response" => self.apply_response(record, changed, cx),
             "agent_start" => {
                 self.running = true;
                 self.pending_prompt = false;
@@ -1569,7 +1686,7 @@ impl ChatView {
         }
     }
 
-    fn apply_response(&mut self, record: &Value, cx: &mut Context<Self>) {
+    fn apply_response(&mut self, record: &Value, changed: &mut Vec<usize>, cx: &mut Context<Self>) {
         if self.finish_plugin_call(record, cx) {
             return;
         }
@@ -1585,7 +1702,37 @@ impl ChatView {
             .navigating
             .as_ref()
             .is_some_and(|(id, _)| record["id"].as_str() == Some(id.as_str()));
+        let bash_row = (command == "bash")
+            .then(|| {
+                let matches_id = self
+                    .running_bash
+                    .as_ref()
+                    .is_some_and(|(id, _)| record["id"].as_str().is_none_or(|rid| rid == id));
+                matches_id
+                    .then(|| self.running_bash.take().map(|(_, index)| index))
+                    .flatten()
+            })
+            .flatten();
         if record["success"].as_bool() == Some(false) {
+            if let Some(index) = bash_row {
+                let error = record["error"]
+                    .as_str()
+                    .map_or_else(|| t!("chat-unknown-error"), str::to_string);
+                if let Some(Row::Tool {
+                    status,
+                    output,
+                    log,
+                    ..
+                }) = self.rows.get_mut(index)
+                {
+                    *status = ToolStatus::Failed;
+                    *output = tail_lines(&error);
+                    log.text = Arc::from(error);
+                    log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
+                    changed.push(index);
+                }
+                return;
+            }
             if matches!(command, "get_fork_messages" | "fork" | "clone") {
                 self.forking = None;
             }
@@ -1768,6 +1915,46 @@ impl ChatView {
                     cx.open_with_system(Path::new(path));
                 }
             }
+            "bash" => {
+                if let Some(index) = bash_row
+                    && let Some(Row::Tool {
+                        status,
+                        output,
+                        log,
+                        ..
+                    }) = self.rows.get_mut(index)
+                {
+                    let text = data["output"].as_str().unwrap_or_default();
+                    let cancelled = data["cancelled"].as_bool() == Some(true);
+                    let exit_code = data["exitCode"].as_i64();
+                    *status = if !cancelled && exit_code == Some(0) {
+                        ToolStatus::Done
+                    } else {
+                        ToolStatus::Failed
+                    };
+                    *output = if text.is_empty() && cancelled {
+                        t!("chat-bash-cancelled")
+                    } else if text.is_empty()
+                        && let Some(code) = exit_code.filter(|&code| code != 0)
+                    {
+                        t!("chat-bash-exit-code", code = code)
+                    } else {
+                        tail_lines(text)
+                    };
+                    log.text = Arc::from(text);
+                    log.file = data["fullOutputPath"].as_str().map(PathBuf::from);
+                    log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
+                    if self
+                        .log_viewer
+                        .as_ref()
+                        .is_some_and(|viewer| viewer.row == index)
+                    {
+                        self.log_finished = Some(index);
+                    }
+                    changed.push(index);
+                }
+                self.bash_settled = true;
+            }
             _ => {}
         }
     }
@@ -1833,7 +2020,11 @@ impl ChatView {
     /// text, and the commands it matches: any command at the start of the
     /// message, skills anywhere after.
     fn slash_typed(&self, cx: &App) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
-        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
+        if self.shell_mode
+            || self.tree.is_some()
+            || self.model_picker.is_some()
+            || self.history_index.is_some()
+        {
             return None;
         }
         let composer = self.composer.read(cx);
@@ -2951,6 +3142,12 @@ impl ChatView {
     ) {
         self.running = false;
         self.pending_prompt = false;
+        if let Some((_, index)) = self.running_bash.take()
+            && let Some(Row::Tool { status, .. }) = self.rows.get_mut(index)
+        {
+            *status = ToolStatus::Failed;
+            changed.push(index);
+        }
         self.finish_streaming(changed);
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
         self.queued_dialog_answer = None;
@@ -2990,6 +3187,9 @@ impl ChatView {
             return Some(t!("chat-status-loading"));
         }
         if !self.running {
+            if self.running_bash.is_some() {
+                return Some(t!("chat-status-running", tool = "bash"));
+            }
             return self.pending_prompt.then(|| t!("chat-status-sending"));
         }
         if self.dialog.is_some() {
@@ -4022,7 +4222,10 @@ impl ChatView {
         self.composer.update(cx, |composer, _| {
             composer.set_edge_passthrough(history_active)
         });
-        let has_text = !self.composer.read(cx).text().trim().is_empty();
+        let text_now = self.composer.read(cx).text();
+        let has_text = !text_now.trim().is_empty();
+        let is_shell_input = parse_shell_command(&text_now, self.shell_mode).is_some();
+        let stoppable = self.running || self.running_bash.is_some();
 
         // Fixed height, so the list does not jump when activity appears.
         let activity_line = h_flex()
@@ -4032,7 +4235,7 @@ impl ChatView {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
                     .child(LoadingLabel::new(activity).size(LabelSize::Small))
             })
-            .when(self.running, |this| {
+            .when(stoppable, |this| {
                 this.child(div().flex_1()).child(
                     h_flex()
                         .gap(px(4.))
@@ -4045,7 +4248,9 @@ impl ChatView {
                 )
             });
 
-        let send_tooltip = if self.running {
+        let send_tooltip = if is_shell_input {
+            t!("chat-run-shell-command")
+        } else if self.running {
             t!("chat-steer-the-run")
         } else {
             t!("chat-send")
@@ -4084,7 +4289,7 @@ impl ChatView {
         let actions = h_flex()
             .gap(px(4.))
             .children(plugin_buttons)
-            .when(self.running, |this| {
+            .when(stoppable, |this| {
                 this.child(
                     IconButton::new("stop-run", IconName::Stop)
                         .style(ButtonStyle::Tinted(TintColor::Error))
@@ -4095,17 +4300,24 @@ impl ChatView {
                 )
             })
             .child(
-                IconButton::new("send", IconName::ArrowUp)
-                    .style(if has_text && ready {
-                        ButtonStyle::Tinted(TintColor::Accent)
+                IconButton::new(
+                    "send",
+                    if is_shell_input {
+                        IconName::Terminal
                     } else {
-                        ButtonStyle::Filled
-                    })
-                    .size(ButtonSize::Medium)
-                    .disabled(!has_text || !ready)
-                    .loading(self.pending_prompt && !self.running)
-                    .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
+                        IconName::ArrowUp
+                    },
+                )
+                .style(if has_text && ready {
+                    ButtonStyle::Tinted(TintColor::Accent)
+                } else {
+                    ButtonStyle::Filled
+                })
+                .size(ButtonSize::Medium)
+                .disabled(!has_text || !ready)
+                .loading(self.pending_prompt && !self.running)
+                .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
+                .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
             );
 
         div()
@@ -4173,6 +4385,23 @@ impl ChatView {
                                             .gap(px(2.))
                                             .child(self.render_model_chip(cx))
                                             .children(self.render_usage_ring(cx))
+                                            .child(
+                                                IconButton::new(
+                                                    "toggle-shell-mode",
+                                                    IconName::Terminal,
+                                                )
+                                                .icon_size(IconSize::Small)
+                                                .toggle_state(self.shell_mode)
+                                                .when(self.shell_mode, |this| {
+                                                    this.style(ButtonStyle::Tinted(
+                                                        TintColor::Accent,
+                                                    ))
+                                                })
+                                                .tooltip(Tooltip::text(t!("chat-shell-mode")))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_shell_mode(window, cx)
+                                                })),
+                                            )
                                             .child(
                                                 IconButton::new("compact", IconName::Compact)
                                                     .icon_size(IconSize::Small)
@@ -4284,6 +4513,7 @@ impl Render for ChatView {
         // Spinners and loading labels only move while pi is busy.
         let animating = self.running
             || self.pending_prompt
+            || self.running_bash.is_some()
             || self.loading_history
             || self.switching_model
             || self.compacting
@@ -5306,5 +5536,41 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
+    }
+
+    #[test]
+    fn shell_command_parsing_supports_bang_double_bang_and_shell_mode() {
+        assert_eq!(
+            parse_shell_command("!git status", false),
+            Some(ShellCommand {
+                command: "git status",
+                exclude_from_context: false,
+            })
+        );
+        assert_eq!(
+            parse_shell_command("!!  ls -la ", false),
+            Some(ShellCommand {
+                command: "ls -la",
+                exclude_from_context: true,
+            })
+        );
+        assert_eq!(parse_shell_command("!", false), None);
+        assert_eq!(parse_shell_command("!!   ", false), None);
+        assert_eq!(parse_shell_command("plain prompt", false), None);
+        assert_eq!(
+            parse_shell_command("cargo test", true),
+            Some(ShellCommand {
+                command: "cargo test",
+                exclude_from_context: false,
+            })
+        );
+        assert_eq!(
+            parse_shell_command("!!echo hi", true),
+            Some(ShellCommand {
+                command: "echo hi",
+                exclude_from_context: true,
+            })
+        );
+        assert_eq!(parse_shell_command("   ", true), None);
     }
 }
