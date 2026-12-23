@@ -2250,7 +2250,19 @@ impl HubView {
                 let (workspace, file) = (workspace.clone(), file.clone());
                 self.open_session(&workspace, file, cx);
             }
-            ChatEvent::OpenFile(path) => self.open_file(path.clone(), cx),
+            ChatEvent::OpenFile { path, line } => {
+                self.open_file(path.clone(), cx);
+                if let Some(line) = *line
+                    && let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == *path)
+                {
+                    tab.view.update(cx, |view, cx| view.go_to_line(line, cx));
+                }
+            }
+            ChatEvent::FileMissing(path) => {
+                let file = crate::sessions::display_path(path);
+                self.notice = Some((t!("link-file-not-found-long", file = file), Color::Warning));
+                cx.notify();
+            }
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);

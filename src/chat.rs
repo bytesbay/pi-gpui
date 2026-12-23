@@ -1,6 +1,7 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
 mod dialog;
+mod file_target;
 mod find;
 mod log_viewer;
 pub(crate) mod mention;
@@ -40,6 +41,7 @@ use crate::sessions;
 use crate::text_input::{self, TextInput};
 use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
+use file_target::{FileTarget, FoundTarget};
 
 actions!(
     chat,
@@ -317,8 +319,10 @@ pub enum ChatEvent {
     OpenSession { workspace: PathBuf, file: PathBuf },
     /// `/login [provider]` or `/logout`: the app's provider settings.
     Login { provider: Option<String> },
-    /// A clickable `@file` mention or file-tool path was clicked: open in a file tab/pane.
-    OpenFile(PathBuf),
+    /// An `@file` mention or the path of a file tool was clicked.
+    OpenFile { path: PathBuf, line: Option<u32> },
+    /// The clicked file is not on disk.
+    FileMissing(PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -407,6 +411,8 @@ enum Row {
     Tool {
         name: String,
         detail: String,
+        /// The file of a `read`, `write` or `edit`, opened by a click on it.
+        file: Option<FileTarget>,
         status: ToolStatus,
         output: String,
         /// Images the tool returned (e.g. `read` on a picture).
@@ -733,12 +739,12 @@ impl ChatView {
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let selection_subscriptions = [
             cx.observe(&selection, |_, _, cx| cx.notify()),
-            cx.subscribe(
-                &selection,
-                |this, _, event: &SelectionEvent, cx| match event {
-                    SelectionEvent::OpenFile(path) => this.open_workspace_path(path.clone(), cx),
-                },
-            ),
+            cx.subscribe(&selection, |this, _, event: &SelectionEvent, cx| {
+                let SelectionEvent::OpenMention(mention) = event;
+                if let Some(target) = FileTarget::from_mention(mention) {
+                    this.open_file_target(target, cx);
+                }
+            }),
         ];
         let mut this = Self {
             handle: remote::next_handle(),
@@ -865,32 +871,24 @@ impl ChatView {
         &self.workspace
     }
 
-    /// Opens `path` in a read-only file tab/pane if it is a file, or reveals it
-    /// in the OS file manager if it is a folder. Checked off the UI thread.
-    fn open_workspace_path(&self, path: PathBuf, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let is_file = cx
-                .background_spawn({
-                    let path = path.clone();
-                    async move {
-                        let Ok(meta) = std::fs::metadata(&path) else {
-                            return None;
-                        };
-                        if meta.is_file() {
-                            Some(true)
-                        } else if meta.is_dir() {
-                            crate::platform::reveal_in_file_manager(&path);
-                            Some(false)
-                        } else {
-                            None
-                        }
-                    }
-                })
-                .await;
-            if is_file == Some(true) {
-                this.update(cx, |_, cx| cx.emit(ChatEvent::OpenFile(path)))
-                    .ok();
+    /// Opens a file named in the chat in a file tab, or shows a folder in the
+    /// system's file manager. The disk is read off the UI thread.
+    fn open_file_target(&self, target: FileTarget, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let find = cx.background_spawn(async move {
+            let found = target.find(&workspace);
+            if let FoundTarget::Folder(path) = &found {
+                crate::platform::reveal_in_file_manager(path);
             }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let event = match find.await {
+                FoundTarget::File { path, line } => ChatEvent::OpenFile { path, line },
+                FoundTarget::Missing(path) => ChatEvent::FileMissing(path),
+                FoundTarget::Folder(_) => return,
+            };
+            this.update(cx, |_, cx| cx.emit(event)).ok();
         })
         .detach();
     }
@@ -1444,6 +1442,7 @@ impl ChatView {
                 let name = record["toolName"].as_str().unwrap_or("tool").to_string();
                 let detail = tool_detail(&record["args"]);
                 self.rows.push(Row::Tool {
+                    file: FileTarget::from_tool(&name, &record["args"]),
                     name,
                     detail,
                     status: ToolStatus::Running,
@@ -1490,6 +1489,7 @@ impl ChatView {
                 if let Some(index) = index
                     && let Some(Row::Tool {
                         name,
+                        file,
                         status,
                         output,
                         images,
@@ -1504,6 +1504,9 @@ impl ChatView {
                         if !links.contains(&link) {
                             links.push(link);
                         }
+                    }
+                    if let Some(file) = file {
+                        file.set_changed_line(&result["details"]);
                     }
                     let text = tool_result_text(name, result);
                     // Live output shows its newest lines; a finished bash
@@ -3211,20 +3214,13 @@ impl ChatView {
                                 let spans = mention::find_mentions(&display)
                                     .into_iter()
                                     .map(|range| {
-                                        let target =
-                                            mention::parse_mention_path(&display[range.clone()]);
-                                        let link = (!target.is_empty()).then(|| {
-                                            (
-                                                range.start,
-                                                SharedString::from(format!("pi-file:{target}")),
-                                            )
-                                        });
+                                        let token = display[range.clone()].to_string();
                                         (
                                             range,
                                             crate::selectable::SpanStyle {
                                                 color: Some(mention_color),
                                                 background: Some(mention_color.opacity(0.12)),
-                                                link,
+                                                mention: Some(token.into()),
                                                 ..Default::default()
                                             },
                                         )
@@ -3303,6 +3299,7 @@ impl ChatView {
             Row::Tool {
                 name,
                 detail,
+                file,
                 status,
                 output,
                 images,
@@ -3378,43 +3375,32 @@ impl ChatView {
                                     .weight(FontWeight::MEDIUM),
                             )
                             .child({
-                                let detail_text = attachments::display_text(detail);
-                                if let Some(file_path) =
-                                    resolve_tool_file_path(name, detail, &self.workspace)
-                                {
-                                    div()
+                                let label = Label::new(attachments::display_text(detail))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .monospace()
+                                    .truncate();
+                                // Only the path is clickable, not the room
+                                // right of it.
+                                h_flex().flex_1().min_w(px(0.)).child(match file.clone() {
+                                    Some(file) => div()
                                         .id(("tool-path", index))
-                                        .flex_1()
                                         .min_w(px(0.))
-                                        .cursor_pointer()
+                                        // The hover background reaches past
+                                        // the text without moving it.
+                                        .mx(px(-3.))
+                                        .px(px(3.))
                                         .rounded(px(3.))
-                                        .px(px(2.))
+                                        .cursor_pointer()
                                         .hover(|style| style.bg(colors.ghost_element_hover))
                                         .tooltip(Tooltip::text(t!("chat-open-file")))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_workspace_path(file_path.clone(), cx);
+                                            this.open_file_target(file.clone(), cx)
                                         }))
-                                        .child(
-                                            Label::new(detail_text)
-                                                .size(LabelSize::Small)
-                                                .color(Color::Muted)
-                                                .monospace()
-                                                .truncate(),
-                                        )
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .child(
-                                            Label::new(detail_text)
-                                                .size(LabelSize::Small)
-                                                .color(Color::Muted)
-                                                .monospace()
-                                                .truncate(),
-                                        )
-                                        .into_any_element()
-                                }
+                                        .child(label)
+                                        .into_any_element(),
+                                    None => label.into_any_element(),
+                                })
                             })
                             .when_some(timing, |this, timing| {
                                 this.child(
@@ -4561,6 +4547,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                             &block["arguments"],
                             &Value::Null,
                         ),
+                        file: FileTarget::from_tool(&name, &block["arguments"]),
                         name,
                         detail: tool_detail(&block["arguments"]),
                         status: ToolStatus::Running,
@@ -4582,6 +4569,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                 if let Some(index) = index
                     && let Some(Row::Tool {
                         name,
+                        file,
                         status,
                         output,
                         images,
@@ -4596,6 +4584,9 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         if !links.contains(&link) {
                             links.push(link);
                         }
+                    }
+                    if let Some(file) = file {
+                        file.set_changed_line(&message["details"]);
                     }
                     let text = tool_result_text(name, message);
                     *output = if is_shell(name) {
@@ -4620,6 +4611,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                 rows.push(Row::Tool {
                     name: "bash (manual)".to_string(),
                     detail: tool_detail(&json!({ "command": message["command"] })),
+                    file: None,
                     status: if message["exitCode"].as_i64() == Some(0) {
                         ToolStatus::Done
                     } else {
@@ -4669,38 +4661,6 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
         }
     }
     rows
-}
-
-fn resolve_tool_file_path(tool: &str, detail: &str, workspace: &Path) -> Option<PathBuf> {
-    if !matches!(tool, "read" | "write" | "edit") {
-        return None;
-    }
-    let trimmed = detail.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    // Strip trailing `:line`, `:start-end`, or `:line:col` suffixes.
-    let mut path_str = trimmed;
-    for _ in 0..2 {
-        match path_str.rsplit_once(':') {
-            Some((head, tail))
-                if !head.is_empty()
-                    && !tail.is_empty()
-                    && tail.chars().all(|c| c.is_ascii_digit() || c == '-') =>
-            {
-                path_str = head;
-            }
-            _ => break,
-        }
-    }
-    if let Some(rest) = path_str.strip_prefix("~/") {
-        return Some(sessions::home_directory()?.join(rest));
-    }
-    if Path::new(path_str).is_absolute() {
-        Some(PathBuf::from(path_str))
-    } else {
-        Some(workspace.join(path_str))
-    }
 }
 
 fn tool_icon(name: &str) -> IconName {
@@ -5417,27 +5377,5 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
-    }
-
-    #[test]
-    fn tool_file_path_resolution_handles_relative_absolute_and_line_ranges() {
-        let workspace = Path::new("/tmp/project");
-        assert_eq!(
-            resolve_tool_file_path("read", "src/chat.rs:10-40", workspace),
-            Some(PathBuf::from("/tmp/project/src/chat.rs"))
-        );
-        assert_eq!(
-            resolve_tool_file_path("edit", "src/main.rs:12:5", workspace),
-            Some(PathBuf::from("/tmp/project/src/main.rs"))
-        );
-        assert_eq!(
-            resolve_tool_file_path("write", "/etc/hosts", workspace),
-            Some(PathBuf::from("/etc/hosts"))
-        );
-        assert_eq!(
-            resolve_tool_file_path("bash", "src/chat.rs", workspace),
-            None
-        );
-        assert_eq!(resolve_tool_file_path("read", "   ", workspace), None);
     }
 }
