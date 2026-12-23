@@ -4137,6 +4137,7 @@ impl HubView {
         match platform::move_to_trash(&file) {
             Ok(()) => {
                 self.hidden_sessions.remove(&file);
+                crate::drafts::remove(&file, cx);
                 self.save(cx);
             }
             Err(error) => {

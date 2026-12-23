@@ -30,6 +30,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::attachments::{self, Picture};
+use crate::drafts;
 use crate::jsonl::{JsonlMessage, JsonlProcess};
 use crate::markdown;
 use crate::pi::{self, Installation};
@@ -526,6 +527,10 @@ pub struct ChatView {
     plugin_calls: HashMap<String, remote::PluginCall>,
     workspace: PathBuf,
     session_file: Option<PathBuf>,
+    /// The session the text in the composer is kept for (see `drafts`).
+    /// `None` in a new session until its first message: pi names the file at
+    /// once but writes it only then, so its draft could never be found again.
+    draft_session: Option<PathBuf>,
     session_name: Option<String>,
     installation: Installation,
     connection: Connection,
@@ -650,23 +655,21 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            let mut input = TextInput::new(composer_placeholder(), cx)
+            let input = TextInput::new(composer_placeholder(), cx)
                 .with_attachments()
                 .with_mentions();
-            if let Some(draft) = crate::drafts::get(cx, session_file.as_deref()) {
-                input.set_text(draft, cx);
+            let draft = session_file
+                .as_deref()
+                .and_then(|file| drafts::get(file, cx));
+            match draft {
+                Some(draft) => input.with_draft(draft),
+                None => input,
             }
-            input
         });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
             this.slash_highlight = 0;
             this.mention_highlight = 0;
-            if this.dialog.is_none() {
-                let text = composer.read(cx).text();
-                let file = this.session_file.clone();
-                crate::drafts::set(cx, file.as_deref(), &text);
-            }
             if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
                 this.ensure_mention_index(cx);
             }
@@ -676,6 +679,7 @@ impl ChatView {
                 this.history_index = None;
                 this.history_recalled = None;
             }
+            this.save_draft(cx);
             this.sync_composer_vertical_passthrough(cx);
             cx.notify();
         });
@@ -743,6 +747,7 @@ impl ChatView {
             handle: remote::next_handle(),
             plugin_calls: HashMap::new(),
             workspace,
+            draft_session: session_file.clone(),
             session_file,
             session_name: None,
             installation,
@@ -1626,14 +1631,9 @@ impl ChatView {
                 self.running = data["isStreaming"].as_bool().unwrap_or(false);
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
-                    let path = PathBuf::from(file);
-                    let was_none = self.session_file.is_none();
-                    self.session_file = Some(path.clone());
-                    if was_none && self.dialog.is_none() {
-                        let text = self.composer.read(cx).text();
-                        if !text.trim().is_empty() {
-                            crate::drafts::set(cx, Some(path.as_path()), &text);
-                        }
+                    self.session_file = Some(PathBuf::from(file));
+                    if self.draft_session.is_some() {
+                        self.draft_session = self.session_file.clone();
                     }
                 }
             }
@@ -1651,6 +1651,8 @@ impl ChatView {
                 self.needs_list_reset = true;
                 self.history_loaded = true;
                 self.sync_composer_vertical_passthrough(cx);
+                // Text typed right after a fork had no session to belong to.
+                self.save_draft(cx);
                 self.request_stats();
             }
             "get_available_models" => {
@@ -2034,6 +2036,21 @@ impl ChatView {
         self.mention_highlight = 0;
         self.mention_scroll.scroll_to_item(0);
         cx.notify();
+    }
+
+    /// Keeps the unsent text for the next time this session is opened.
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        // An answer to a question and an old message brought back with Up are
+        // not drafts.
+        if self.composer_answers_dialog() || self.history_index.is_some() {
+            return;
+        }
+        if self.draft_session.is_none() && self.has_prompt_history() {
+            self.draft_session = self.session_file.clone();
+        }
+        if let Some(session) = &self.draft_session {
+            drafts::set(session, self.composer.read(cx).draft(), cx);
+        }
     }
 
     fn has_prompt_history(&self) -> bool {
@@ -2683,6 +2700,8 @@ impl ChatView {
             self.push_notice(Tone::Warning, t!("chat-fork-cancelled"));
             return;
         }
+        // What was typed before stays with the session it was typed in.
+        self.draft_session = None;
         let text = sessions::typed_text(data["text"].as_str().unwrap_or_default());
         self.composer.update(cx, |composer, cx| {
             if edit && !text.is_empty() {
