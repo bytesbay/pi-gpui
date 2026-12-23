@@ -15,6 +15,7 @@ mod automation;
 mod chat;
 mod diff;
 mod dock;
+mod drafts;
 mod file_tree;
 mod file_view;
 mod highlight;
@@ -127,6 +128,7 @@ fn main() {
     });
     app.run(move |cx: &mut App| {
         settings::init(cx);
+        drafts::init(cx);
         // gpui's built-in prompt overlay clips long text instead of wrapping
         // it; macOS and Windows keep their native prompts.
         #[cfg(target_os = "linux")]
