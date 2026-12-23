@@ -489,14 +489,7 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
         Err(GitError::Failed(_)) => return Ok(None),
         Err(GitError::Spawn(error)) => return Err(error),
     };
-    // A fresh repository has no HEAD yet: compare with the empty tree.
-    let base = match git(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        Ok(_) => "HEAD".to_string(),
-        Err(_) => git(&root, &["hash-object", "-t", "tree", "/dev/null"])
-            .map_err(GitError::message)?
-            .trim()
-            .to_string(),
-    };
+    let base = head_base(&root).map_err(GitError::message)?;
     let diff = git(
         &root,
         &[
@@ -518,6 +511,175 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(Some(Changes { root, files }))
+}
+
+/// What to diff against: HEAD, or the empty tree in a fresh repository.
+fn head_base(root: &Path) -> Result<String, GitError> {
+    match git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(_) => Ok("HEAD".to_string()),
+        Err(_) => Ok(git(root, &["hash-object", "-t", "tree", "/dev/null"])?
+            .trim()
+            .to_string()),
+    }
+}
+
+/// A change of one kind since HEAD, as lines of the new file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Changed,
+    Deleted,
+}
+
+/// One hunk of a file's diff since HEAD. `first_line` is the 1-based new-file
+/// line the hunk starts at; a deletion sits at the boundary before that line.
+/// `lines` is the number of changed new lines, or deleted old lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeBlock {
+    pub first_line: u32,
+    pub lines: u32,
+    pub kind: ChangeKind,
+}
+
+/// All changes of a file since HEAD: its hunks, and how many there are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChanges {
+    pub blocks: Vec<ChangeBlock>,
+    pub count: usize,
+}
+
+/// Reads the `@@ -old +new @@` hunk headers of a `-U0` diff.
+pub fn parse_change_blocks(patch: &str) -> Vec<ChangeBlock> {
+    let mut blocks = Vec::new();
+    for line in patch.lines() {
+        let Some(rest) = line.strip_prefix("@@ ") else {
+            continue;
+        };
+        let Some((old, rest)) = rest.split_once(' ') else {
+            continue;
+        };
+        let Some((new, _)) = rest.split_once(' ') else {
+            continue;
+        };
+        let Some((_, old_len)) = parse_range(old.strip_prefix('-')) else {
+            continue;
+        };
+        let Some((new_start, new_len)) = parse_range(new.strip_prefix('+')) else {
+            continue;
+        };
+        let block = match (old_len, new_len) {
+            (0, lines) => ChangeBlock {
+                first_line: new_start,
+                lines,
+                kind: ChangeKind::Added,
+            },
+            (lines, 0) => ChangeBlock {
+                first_line: new_start + 1,
+                lines,
+                kind: ChangeKind::Deleted,
+            },
+            (_, lines) => ChangeBlock {
+                first_line: new_start,
+                lines,
+                kind: ChangeKind::Changed,
+            },
+        };
+        blocks.push(block);
+    }
+    blocks
+}
+
+/// `5,3` as `(5, 3)`; a range without a count has one line, unless it starts at 0.
+fn parse_range(range: Option<&str>) -> Option<(u32, u32)> {
+    let range = range?;
+    let (start, len) = match range.split_once(',') {
+        Some((start, len)) => (start, Some(len)),
+        None => (range, None),
+    };
+    let start: u32 = start.parse().ok()?;
+    let len = match len {
+        Some(len) => len.parse().ok()?,
+        None => u32::from(start > 0),
+    };
+    Some((start, len))
+}
+
+/// A file's changes since HEAD, or `None` when it is unchanged, ignored,
+/// binary, empty or outside a git work tree.
+pub fn file_changes(file: &Path) -> Option<FileChanges> {
+    let parent = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = git(parent, &["rev-parse", "--show-toplevel"]).ok()?;
+    let root = PathBuf::from(root.trim_end_matches(['\n', '\r']));
+    let root = root.canonicalize().unwrap_or(root);
+    let full = file.canonicalize().ok()?;
+    let rel = full.strip_prefix(&root).ok()?;
+    let rel = rel
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    let status = git(
+        &root,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "status",
+            "--porcelain",
+            "--",
+            &rel,
+        ],
+    )
+    .ok()?;
+    if status.lines().any(|line| line.starts_with("??")) {
+        let bytes = fs::read(&full).ok()?;
+        if bytes.contains(&0) {
+            return None;
+        }
+        let lines = logical_line_count(&String::from_utf8_lossy(&bytes));
+        let lines = u32::try_from(lines).ok()?;
+        return (lines > 0).then(|| FileChanges {
+            blocks: vec![ChangeBlock {
+                first_line: 1,
+                lines,
+                kind: ChangeKind::Added,
+            }],
+            count: 1,
+        });
+    }
+    let base = head_base(&root).ok()?;
+    let patch = git(
+        &root,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "-U0",
+            &base,
+            "--",
+            &rel,
+        ],
+    )
+    .ok()?;
+    let blocks = parse_change_blocks(&patch);
+    if blocks.is_empty() {
+        return None;
+    }
+    let count = blocks.len();
+    Some(FileChanges { blocks, count })
+}
+
+/// Lines as the file viewer counts them: a trailing newline ends the last line.
+fn logical_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+    newlines + usize::from(!text.ends_with('\n'))
 }
 
 enum GitError {
@@ -765,6 +927,150 @@ mod tests {
         assert!(keyword(1, "fn"));
         assert!(keyword(2, "let"));
         assert!(keyword(3, "\"two\""));
+    }
+
+    #[test]
+    fn parses_change_blocks_from_zero_context_hunks() {
+        let patch = "\
+diff --git a/f.txt b/f.txt
+index 1111111..2222222 100644
+--- a/f.txt
++++ b/f.txt
+@@ -5,3 +5,2 @@ fn main() {
+-old
+-other
++new
+@@ -11,0 +11,2 @@
++added
++lines
+@@ -20,2 +19,0 @@
+-bye
+-gone
+\\ No newline at end of file
+";
+        let blocks = parse_change_blocks(patch);
+        assert_eq!(
+            blocks,
+            [
+                ChangeBlock {
+                    first_line: 5,
+                    lines: 2,
+                    kind: ChangeKind::Changed,
+                },
+                ChangeBlock {
+                    first_line: 11,
+                    lines: 2,
+                    kind: ChangeKind::Added,
+                },
+                ChangeBlock {
+                    first_line: 20,
+                    lines: 2,
+                    kind: ChangeKind::Deleted,
+                },
+            ]
+        );
+        assert_eq!(
+            parse_change_blocks("@@ -0,0 +1,3 @@\n+a\n+b\n+c\n"),
+            [ChangeBlock {
+                first_line: 1,
+                lines: 3,
+                kind: ChangeKind::Added,
+            }]
+        );
+        assert_eq!(
+            parse_change_blocks("@@ -1 +1 @@\nx\n"),
+            [ChangeBlock {
+                first_line: 1,
+                lines: 1,
+                kind: ChangeKind::Changed,
+            }]
+        );
+        assert_eq!(
+            parse_change_blocks("@@ -1,5 +0,0 @@\n-a\n"),
+            [ChangeBlock {
+                first_line: 1,
+                lines: 5,
+                kind: ChangeKind::Deleted,
+            }]
+        );
+        assert!(parse_change_blocks("no hunks here\n+not a header\n").is_empty());
+    }
+
+    #[test]
+    fn file_changes_reads_tracked_untracked_and_ignored_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "pi-gpui-diff-changes-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("f.txt");
+        fs::write(&file, "1\n2\n3\n4\n5\n").unwrap();
+        let run = |arguments: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(arguments)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let initialized = run(&["init", "-q"])
+            && run(&["config", "user.email", "test@example.com"])
+            && run(&["config", "user.name", "test"])
+            && run(&["add", "f.txt"])
+            && run(&["commit", "-qm", "init"]);
+        if initialized {
+            assert_eq!(file_changes(&file), None);
+            fs::write(&file, "1\n2\nX\n4\n").unwrap();
+            assert_eq!(
+                file_changes(&file),
+                Some(FileChanges {
+                    blocks: vec![
+                        ChangeBlock {
+                            first_line: 3,
+                            lines: 1,
+                            kind: ChangeKind::Changed,
+                        },
+                        ChangeBlock {
+                            first_line: 5,
+                            lines: 1,
+                            kind: ChangeKind::Deleted,
+                        },
+                    ],
+                    count: 2,
+                })
+            );
+            let new = root.join("new.txt");
+            fs::write(&new, "a\nb\n").unwrap();
+            assert_eq!(
+                file_changes(&new),
+                Some(FileChanges {
+                    blocks: vec![ChangeBlock {
+                        first_line: 1,
+                        lines: 2,
+                        kind: ChangeKind::Added,
+                    }],
+                    count: 1,
+                })
+            );
+            fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+            let ignored = root.join("ignored.txt");
+            fs::write(&ignored, "x\n").unwrap();
+            assert_eq!(file_changes(&ignored), None);
+        }
+        let _ = fs::remove_dir_all(&root);
+        let outside = std::env::temp_dir().join(format!(
+            "pi-gpui-diff-outside-{}-{nanos}.txt",
+            std::process::id()
+        ));
+        fs::write(&outside, "x\n").unwrap();
+        assert_eq!(file_changes(&outside), None);
+        let _ = fs::remove_file(&outside);
     }
 
     #[test]

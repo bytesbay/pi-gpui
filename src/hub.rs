@@ -3279,6 +3279,17 @@ impl HubView {
     fn refresh_visible_panels(&mut self, cx: &mut Context<Self>) {
         self.refresh_files(cx);
         self.refresh_diff(cx);
+        self.refresh_visible_file_changes(cx);
+    }
+
+    /// Reloads the change marks of the file tab on screen.
+    fn refresh_visible_file_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.visible_file() else {
+            return;
+        };
+        if let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == path) {
+            tab.view.update(cx, |view, cx| view.refresh_changes(cx));
+        }
     }
 
     fn render_workspace(

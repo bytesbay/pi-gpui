@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::chat::{CloseFind, FindInSession, FindNext, FindPrevious, Submit};
+use crate::diff::{self, ChangeBlock, ChangeKind};
 use crate::hub::thousands;
 use crate::markdown;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
@@ -22,7 +23,7 @@ use crate::text_input::{self, TextInput};
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
 
-actions!(file_view, [CopySelection]);
+actions!(file_view, [CopySelection, NextChange, PreviousChange]);
 
 const KEY_CONTEXT: &str = "FileView";
 const FILE_FIND_CONTEXT: &str = "FileFind";
@@ -70,6 +71,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
             FindPrevious,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(FILE_FIND_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
     ]);
@@ -228,6 +231,79 @@ enum State {
     ImageFailed(String),
 }
 
+/// The change marks of the text view since HEAD, one entry per list row.
+///
+/// A deletion is drawn on the row of the line that follows it, clamped onto
+/// the last row when it sits after the last line; all rows of a wrapped
+/// logical line carry the marks of that line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RowMarks {
+    added: Vec<bool>,
+    changed: Vec<bool>,
+    deleted_before: Vec<bool>,
+    /// Rows to jump to, one per hunk, sorted and without duplicates.
+    jumps: Vec<usize>,
+    /// Number of hunks.
+    count: usize,
+}
+
+/// Maps the hunks of a file's diff since HEAD onto the rows of the text view.
+fn row_marks(
+    blocks: &[ChangeBlock],
+    line_numbers: &[Option<u32>],
+    row_count: usize,
+    line_count: u32,
+) -> RowMarks {
+    let mut marks = RowMarks {
+        added: vec![false; row_count],
+        changed: vec![false; row_count],
+        deleted_before: vec![false; row_count],
+        jumps: Vec::new(),
+        count: blocks.len(),
+    };
+    let len = row_count.min(line_numbers.len());
+    if len == 0 {
+        return marks;
+    }
+    let mut line_of_row = Vec::with_capacity(len);
+    let mut line = 0;
+    for number in line_numbers.iter().take(len) {
+        if let Some(number) = number {
+            line = *number;
+        }
+        line_of_row.push(line);
+    }
+    for block in blocks {
+        let first = match block.kind {
+            ChangeKind::Deleted => {
+                // The boundary after the last line is clamped onto the last one.
+                let boundary = block.first_line.min(line_count);
+                line_of_row.partition_point(|&row_line| row_line < boundary)
+            }
+            _ => line_of_row.partition_point(|&row_line| row_line < block.first_line),
+        };
+        match block.kind {
+            ChangeKind::Added | ChangeKind::Changed => {
+                let end = block.first_line.saturating_add(block.lines);
+                for row in first..len {
+                    if line_of_row[row] >= end {
+                        break;
+                    }
+                    match block.kind {
+                        ChangeKind::Added => marks.added[row] = true,
+                        _ => marks.changed[row] = true,
+                    }
+                }
+            }
+            ChangeKind::Deleted => marks.deleted_before[first.min(len - 1)] = true,
+        }
+        marks.jumps.push(first.min(len - 1));
+    }
+    marks.jumps.sort_unstable();
+    marks.jumps.dedup();
+    marks
+}
+
 /// A match of the find text in a row of the file, as byte offsets in the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileMatch {
@@ -278,6 +354,10 @@ pub struct FileView {
     list: ListState,
     selection: Entity<TextSelection>,
     find: Option<FileFind>,
+    /// The change marks since HEAD; only set in the text view of the source.
+    changes: Option<RowMarks>,
+    /// The jump the last change step went to.
+    change_current: Option<usize>,
     focus_handle: FocusHandle,
     generation: u64,
     /// Monotonic id of the newest file read; older reads are ignored.
@@ -301,6 +381,7 @@ pub struct FileView {
     _highlight: Task<()>,
     _svg: Task<()>,
     _markdown: Task<()>,
+    _changes: Task<()>,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -335,6 +416,8 @@ impl FileView {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             selection,
             find: None,
+            changes: None,
+            change_current: None,
             focus_handle,
             generation: 0,
             load_id: 0,
@@ -352,6 +435,7 @@ impl FileView {
             _highlight: Task::ready(()),
             _svg: Task::ready(()),
             _markdown: Task::ready(()),
+            _changes: Task::ready(()),
             _watch: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -368,26 +452,33 @@ impl FileView {
         }
         let path = self.path.clone();
         let colors = cx.theme().colors.syntax;
+        let rendered = self.preview && (is_markdown(&self.path) || is_svg(&self.path));
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
-            let (text_rows, stats) = match &preview {
-                Preview::Text(text) => (
-                    TextRows::new(text, language(&path), &colors),
-                    Some(TextStats::new(text)),
-                ),
-                _ => (TextRows::default(), None),
+            let (text_rows, stats, changes) = match &preview {
+                Preview::Text(text) => {
+                    let text_rows = TextRows::new(text, language(&path), &colors);
+                    let stats = Some(TextStats::new(text));
+                    let changes = if rendered {
+                        None
+                    } else {
+                        diff::file_changes(&path)
+                    };
+                    (text_rows, stats, changes)
+                }
+                _ => (TextRows::default(), None, None),
             };
-            (stamp, preview, text_rows, stats)
+            (stamp, preview, text_rows, stats, changes)
         });
         self._load = cx.spawn(async move |this, cx| {
-            let (stamp, preview, text_rows, stats) = load.await;
+            let (stamp, preview, text_rows, stats, changes) = load.await;
             this.update(cx, |this, cx| {
                 if !read_is_current(load_id, this.load_id) {
                     return;
                 }
                 this.reading = false;
                 this.stamp = stamp;
-                this.apply(preview, text_rows, stats, cx);
+                this.apply(preview, text_rows, stats, changes, cx);
                 cx.notify();
             })
             .ok();
@@ -404,10 +495,52 @@ impl FileView {
         }
         self.shown = shown;
         self._watch = if shown {
+            self.refresh_changes(cx);
             self.watch(cx)
         } else {
             Task::ready(())
         };
+    }
+
+    /// Whether the text view currently shows change marks.
+    fn shows_changes(&self) -> bool {
+        matches!(self.state, State::Text)
+            && !self.text_rows.rows.is_empty()
+            && !(self.preview && (is_markdown(&self.path) || is_svg(&self.path)))
+    }
+
+    /// Looks for changes since HEAD in the background.
+    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_changes() || self.reading {
+            return;
+        }
+        let load_id = self.load_id;
+        let path = self.path.clone();
+        let load = cx.background_spawn(async move { diff::file_changes(&path) });
+        self._changes = cx.spawn(async move |this, cx| {
+            let changes = load.await;
+            this.update(cx, |this, cx| {
+                if this.load_id != load_id || !this.shows_changes() {
+                    return;
+                }
+                this.set_changes(changes);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn set_changes(&mut self, changes: Option<diff::FileChanges>) {
+        self.changes = changes.map(|changes| {
+            row_marks(
+                &changes.blocks,
+                &self.text_rows.line_numbers,
+                self.text_rows.rows.len(),
+                self.text_rows.line_count as u32,
+            )
+        });
+        let count = self.changes.as_ref().map_or(0, |marks| marks.jumps.len());
+        self.change_current = self.change_current.filter(|index| *index < count);
     }
 
     fn watch(&self, cx: &mut Context<Self>) -> Task<()> {
@@ -437,6 +570,7 @@ impl FileView {
         preview: Preview,
         text_rows: TextRows,
         stats: Option<TextStats>,
+        file_changes: Option<diff::FileChanges>,
         cx: &mut Context<Self>,
     ) {
         let scroll = self.list.logical_scroll_top();
@@ -444,6 +578,8 @@ impl FileView {
             State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
         };
+        self.changes = None;
+        self.change_current = None;
         self.stats = stats;
         self.generation += 1;
         self._svg = Task::ready(());
@@ -455,6 +591,9 @@ impl FileView {
                 self.text = SharedString::from(text);
                 self.text_rows = text_rows;
                 self.state = State::Text;
+                if self.shows_changes() {
+                    self.set_changes(file_changes);
+                }
                 self.list.reset(self.text_rows.rows.len());
                 self.list.scroll_to(scroll);
                 if self.preview && is_svg(&self.path) && !self.text_rows.rows.is_empty() {
@@ -655,6 +794,8 @@ impl FileView {
         self._svg = Task::ready(());
         self._markdown = Task::ready(());
         self.generation += 1;
+        self.changes = None;
+        self.change_current = None;
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         self.stop_find(cx);
@@ -678,6 +819,8 @@ impl FileView {
             } else if is_markdown(&self.path) {
                 self.render_markdown(cx);
             }
+        } else {
+            self.refresh_changes(cx);
         }
         cx.notify();
     }
@@ -954,6 +1097,24 @@ impl FileView {
         self.show_current_match(cx);
     }
 
+    fn change_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let Some(index) = step_match(self.change_current, changes.jumps.len(), step) else {
+            return;
+        };
+        let Some(&row) = changes.jumps.get(index) else {
+            return;
+        };
+        self.change_current = Some(index);
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    }
+
     fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let colors = cx.theme().colors.clone();
@@ -1072,6 +1233,19 @@ impl FileView {
                     }))
                     .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx)))
             });
+        let changes_button = self
+            .changes
+            .as_ref()
+            .filter(|changes| changes.count > 0)
+            .map(|changes| {
+                Button::new(
+                    "file-changes-count",
+                    t!("file-changes-count", count = changes.count),
+                )
+                .size(ButtonSize::Compact)
+                .tooltip(Tooltip::with_keys(t!("file-changes-count-hint"), "F7"))
+                .on_click(cx.listener(|this, _, _, cx| this.change_step(Step::Next, cx)))
+            });
         h_flex()
             .flex_none()
             .h(ui_px(34., cx))
@@ -1090,6 +1264,7 @@ impl FileView {
             )
             .children(preview_toggle)
             .children(wrap_toggle)
+            .children(changes_button)
             .child(
                 Button::new("file-open-in-editor", t!("files-open-in-editor"))
                     .icon(IconName::File)
@@ -1179,12 +1354,15 @@ impl FileView {
                 let font_family = settings.buffer_font_family.clone();
                 let gutter_color = cx.theme().colors.text_placeholder;
                 let gutter_background = cx.theme().colors.editor_background;
+                let added_color = cx.theme().colors.success;
+                let changed_color = cx.theme().colors.warning;
+                let deleted_color = cx.theme().colors.error;
                 let gutter_digits = gutter_digits(self.text_rows.line_count);
                 // Padding, numbers and the gap before the text.
                 let gutter_width = px(ROW_PADDING + GUTTER_GAP) + widths.gutter;
                 let lines = list(
                     self.list.clone(),
-                    cx.processor(move |this, index: usize, _, _| {
+                    cx.processor(move |this, index: usize, _, cx| {
                         let line = this.text_rows.rows.get(index).cloned().unwrap_or_default();
                         let spans = this.text_rows.spans.get(index).cloned().unwrap_or_default();
                         let text = if line.is_empty() {
@@ -1212,10 +1390,31 @@ impl FileView {
                         } else {
                             -this.h_scroll.offset().x
                         };
+                        let (added, changed, deleted) =
+                            this.changes
+                                .as_ref()
+                                .map_or((false, false, false), |marks| {
+                                    (
+                                        marks.added.get(index).copied().unwrap_or(false),
+                                        marks.changed.get(index).copied().unwrap_or(false),
+                                        marks.deleted_before.get(index).copied().unwrap_or(false),
+                                    )
+                                });
                         div()
                             .relative()
                             .pl(gutter_width)
                             .pr(px(ROW_PADDING))
+                            .when(deleted, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(ui_px(2., cx))
+                                        .bg(deleted_color),
+                                )
+                            })
                             .child(if wrap { text } else { text.no_wrap() })
                             .child(
                                 div()
@@ -1231,6 +1430,28 @@ impl FileView {
                                     .text_size(font_size)
                                     .line_height(line_height)
                                     .text_color(gutter_color)
+                                    .when(added, |this| {
+                                        this.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .bottom_0()
+                                                .left_0()
+                                                .w(ui_px(2., cx))
+                                                .bg(added_color),
+                                        )
+                                    })
+                                    .when(changed, |this| {
+                                        this.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .bottom_0()
+                                                .left_0()
+                                                .w(ui_px(2., cx))
+                                                .bg(changed_color),
+                                        )
+                                    })
                                     .child(number),
                             )
                             .into_any_element()
@@ -1373,6 +1594,10 @@ impl Render for FileView {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| this.change_step(Step::Next, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousChange, _, cx| this.change_step(Step::Previous, cx)),
+            )
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(Step::Next, cx)))
             .on_action(
                 cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(Step::Previous, cx)),
@@ -2227,6 +2452,127 @@ mod tests {
         assert_eq!(step_match(Some(1), 3, Step::Previous), Some(0));
         assert_eq!(step_match(None, 0, Step::Next), None);
         assert_eq!(step_match(Some(0), 0, Step::Previous), None);
+    }
+
+    #[test]
+    fn change_marks_map_hunks_to_rows() {
+        let lines = [Some(1), Some(2), Some(3)];
+        let blocks = [
+            ChangeBlock {
+                first_line: 1,
+                lines: 2,
+                kind: ChangeKind::Added,
+            },
+            ChangeBlock {
+                first_line: 3,
+                lines: 1,
+                kind: ChangeKind::Changed,
+            },
+        ];
+        assert_eq!(
+            row_marks(&blocks, &lines, 3, 3),
+            RowMarks {
+                added: vec![true, true, false],
+                changed: vec![false, false, true],
+                deleted_before: vec![false, false, false],
+                jumps: vec![0, 2],
+                count: 2,
+            }
+        );
+        // An untracked file is all added.
+        let untracked = [ChangeBlock {
+            first_line: 1,
+            lines: 3,
+            kind: ChangeKind::Added,
+        }];
+        let marks = row_marks(&untracked, &lines, 3, 3);
+        assert_eq!(marks.added, vec![true, true, true]);
+        assert_eq!(marks.jumps, vec![0]);
+        assert_eq!(marks.count, 1);
+        // A continuation row of a long line carries its line's mark.
+        let text = format!("first\n{}\nlast", "x".repeat(MAX_ROW_BYTES + 1));
+        let numbers = row_ranges(&text).1;
+        assert_eq!(numbers, [Some(1), Some(2), None, Some(3)]);
+        let mark = [ChangeBlock {
+            first_line: 2,
+            lines: 1,
+            kind: ChangeKind::Changed,
+        }];
+        let marks = row_marks(&mark, &numbers, 4, 3);
+        assert_eq!(marks.changed, vec![false, true, true, false]);
+        assert_eq!(marks.jumps, vec![1]);
+        assert_eq!(row_marks(&[], &numbers, 4, 3).count, 0);
+        assert_eq!(row_marks(&[], &numbers, 4, 3).jumps, Vec::<usize>::new());
+        assert!(row_marks(&[], &[], 0, 0).added.is_empty());
+    }
+
+    #[test]
+    fn deleted_change_marks_sit_before_their_boundary() {
+        let lines = [Some(1), Some(2), Some(3), Some(4)];
+        let deleted = |first_line| {
+            row_marks(
+                &[ChangeBlock {
+                    first_line,
+                    lines: 1,
+                    kind: ChangeKind::Deleted,
+                }],
+                &lines,
+                4,
+                4,
+            )
+        };
+        let first = deleted(1);
+        assert_eq!(first.deleted_before, vec![true, false, false, false]);
+        assert_eq!(first.jumps, vec![0]);
+        let middle = deleted(3);
+        assert_eq!(middle.deleted_before, vec![false, false, true, false]);
+        assert_eq!(middle.jumps, vec![2]);
+        // After the last line, the mark is clamped onto the last row.
+        let end = deleted(5);
+        assert_eq!(end.deleted_before, vec![false, false, false, true]);
+        assert_eq!(end.jumps, vec![3]);
+        // A wrapped line moves the boundary to its first row.
+        let wrapped = [Some(1), None, Some(2), Some(3)];
+        let marks = row_marks(
+            &[ChangeBlock {
+                first_line: 2,
+                lines: 1,
+                kind: ChangeKind::Deleted,
+            }],
+            &wrapped,
+            4,
+            3,
+        );
+        assert_eq!(marks.deleted_before, vec![false, false, true, false]);
+        assert_eq!(marks.jumps, vec![2]);
+    }
+
+    #[test]
+    fn change_jumps_are_sorted_and_deduplicated() {
+        let lines = [Some(1), Some(2), Some(3)];
+        let blocks = [
+            ChangeBlock {
+                first_line: 3,
+                lines: 1,
+                kind: ChangeKind::Added,
+            },
+            ChangeBlock {
+                first_line: 1,
+                lines: 1,
+                kind: ChangeKind::Changed,
+            },
+            ChangeBlock {
+                first_line: 3,
+                lines: 1,
+                kind: ChangeKind::Deleted,
+            },
+        ];
+        let marks = row_marks(&blocks, &lines, 3, 3);
+        assert_eq!(marks.jumps, vec![0, 2]);
+        assert_eq!(marks.count, 3);
+        assert_eq!(marks.added, vec![false, false, true]);
+        assert_eq!(marks.changed, vec![true, false, false]);
+        assert_eq!(marks.deleted_before, vec![false, false, true]);
     }
 
     #[test]
