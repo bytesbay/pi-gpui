@@ -2,7 +2,10 @@
 //! data folder), so it is still there after closing the session or the app.
 //!
 //! The file is a list with the oldest draft first:
-//! `[{"session": "/….jsonl", "text": "…", "attachments": […]}]`.
+//! `[{"session": "/….jsonl", "text": "…", "attachments": […]}]`. The text of a
+//! new session has `"project"` and `"setup"` instead of `"session"`: pi writes
+//! a session file with the first message, so until then there is nothing to
+//! open again. The next new session in that project continues it.
 
 use std::fs;
 use std::io::Write as _;
@@ -15,6 +18,8 @@ use serde_json::{Value, json};
 
 use crate::attachments::{Attachment, AttachmentKind};
 use crate::sessions;
+use crate::settings::Settings;
+use crate::setups::SetupKey;
 
 /// Changes are written at most this often while the user types.
 const SAVE_INTERVAL: Duration = Duration::from_millis(400);
@@ -29,8 +34,32 @@ pub struct Draft {
     pub attachments: Vec<Attachment>,
 }
 
-/// Drafts by session file, the one edited last at the end.
-type Drafts = Vec<(PathBuf, Draft)>;
+/// What a draft belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Owner {
+    /// The session in this file.
+    Session(PathBuf),
+    /// A new session with no message yet. `tab` is the open chat's handle;
+    /// `None` when the app quit while the chat was open.
+    NewSession {
+        project: PathBuf,
+        setup: SetupKey,
+        tab: Option<String>,
+    },
+}
+
+impl Owner {
+    pub fn new_session(project: &Path, tab: &str, cx: &App) -> Self {
+        Owner::NewSession {
+            project: project.to_path_buf(),
+            setup: Settings::get(cx).setup_key(project),
+            tab: Some(tab.to_string()),
+        }
+    }
+}
+
+/// The draft edited last is at the end.
+type Drafts = Vec<(Owner, Draft)>;
 
 struct DraftStore {
     path: Option<PathBuf>,
@@ -65,16 +94,22 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-pub fn get(session: &Path, cx: &App) -> Option<Draft> {
+pub fn get(owner: &Owner, cx: &App) -> Option<Draft> {
     let store = cx.global::<DraftStore>();
-    let (_, draft) = store.drafts.iter().find(|(file, _)| file == session)?;
+    let (_, draft) = store.drafts.iter().find(|(other, _)| other == owner)?;
     Some(draft.clone())
 }
 
-/// Keeps `draft` for `session`; an empty one removes what was kept.
-pub fn set(session: &Path, draft: Draft, cx: &mut App) {
+/// The newest text a new session of the same project had when the app quit.
+/// It belongs to `owner` from now on.
+pub fn take_over(owner: &Owner, cx: &mut App) -> Option<Draft> {
+    take_left(&mut cx.global_mut::<DraftStore>().drafts, owner)
+}
+
+/// Keeps `draft` for `owner`; an empty one removes what was kept.
+pub fn set(owner: &Owner, draft: Draft, cx: &mut App) {
     let store = cx.global_mut::<DraftStore>();
-    if !put(&mut store.drafts, session, draft) {
+    if !put(&mut store.drafts, owner, draft) {
         return;
     }
     store.revision += 1;
@@ -99,8 +134,8 @@ pub fn set(session: &Path, draft: Draft, cx: &mut App) {
     .detach();
 }
 
-pub fn remove(session: &Path, cx: &mut App) {
-    set(session, Draft::default(), cx);
+pub fn remove(owner: &Owner, cx: &mut App) {
+    set(owner, Draft::default(), cx);
 }
 
 impl DraftStore {
@@ -122,8 +157,8 @@ impl DraftStore {
 }
 
 /// Puts a draft at the end of the list. `false` when nothing changed.
-fn put(drafts: &mut Drafts, session: &Path, draft: Draft) -> bool {
-    let position = drafts.iter().position(|(file, _)| file == session);
+fn put(drafts: &mut Drafts, owner: &Owner, draft: Draft) -> bool {
+    let position = drafts.iter().position(|(other, _)| other == owner);
     if draft.text.trim().is_empty() {
         return position.map(|position| drafts.remove(position)).is_some();
     }
@@ -133,11 +168,26 @@ fn put(drafts: &mut Drafts, session: &Path, draft: Draft) -> bool {
         }
         drafts.remove(position);
     }
-    drafts.push((session.to_path_buf(), draft));
+    drafts.push((owner.clone(), draft));
     if drafts.len() > MAX_DRAFTS {
         drafts.remove(0);
     }
     true
+}
+
+/// The file stays as it is: the text is still that of a new session.
+fn take_left(drafts: &mut Drafts, owner: &Owner) -> Option<Draft> {
+    let Owner::NewSession { project, setup, .. } = owner else {
+        return None;
+    };
+    let left = Owner::NewSession {
+        project: project.clone(),
+        setup: setup.clone(),
+        tab: None,
+    };
+    let (other, draft) = drafts.iter_mut().rfind(|(other, _)| *other == left)?;
+    *other = owner.clone();
+    Some(draft.clone())
 }
 
 /// Does nothing when the file already has this revision or a newer one.
@@ -157,16 +207,23 @@ fn write_revision(
 }
 
 fn write(path: &Path, drafts: &Drafts) -> Result<(), String> {
-    let contents = Value::from_iter(drafts.iter().map(|(session, draft)| {
-        json!({
-            "session": session.to_string_lossy(),
+    let contents = Value::from_iter(drafts.iter().map(|(owner, draft)| {
+        let mut entry = json!({
             "text": draft.text.as_ref(),
             "attachments": draft.attachments.iter().map(|attachment| json!({
                 "label": attachment.label,
                 "path": attachment.path.to_string_lossy(),
                 "image": attachment.kind == AttachmentKind::Image,
             })).collect::<Vec<_>>(),
-        })
+        });
+        match owner {
+            Owner::Session(file) => entry["session"] = json!(file.to_string_lossy()),
+            Owner::NewSession { project, setup, .. } => {
+                entry["project"] = json!(project.to_string_lossy());
+                entry["setup"] = json!(setup.as_ref().map(|name| name.as_ref()));
+            }
+        }
+        entry
     }));
     let contents = serde_json::to_vec_pretty(&contents).map_err(|error| error.to_string())?;
     let directory = path.parent().ok_or("no parent folder")?;
@@ -197,10 +254,18 @@ fn load(path: &Path) -> Drafts {
     };
     let mut drafts = Vec::new();
     for entry in saved.as_array().into_iter().flatten() {
-        let (Some(session), Some(text)) = (entry["session"].as_str(), entry["text"].as_str())
-        else {
+        let owner = if let Some(file) = entry["session"].as_str() {
+            Owner::Session(file.into())
+        } else if let Some(project) = entry["project"].as_str() {
+            Owner::NewSession {
+                project: project.into(),
+                setup: entry["setup"].as_str().map(|name| name.to_string().into()),
+                tab: None,
+            }
+        } else {
             continue;
         };
+        let text = entry["text"].as_str().unwrap_or_default();
         let attachments = entry["attachments"]
             .as_array()
             .into_iter()
@@ -221,7 +286,7 @@ fn load(path: &Path) -> Drafts {
             text: text.to_string().into(),
             attachments,
         };
-        put(&mut drafts, Path::new(session), draft);
+        drafts.push((owner, draft));
     }
     drafts
 }
@@ -235,6 +300,23 @@ mod tests {
             text: text.to_string().into(),
             attachments: Vec::new(),
         }
+    }
+
+    fn new_session(project: &str, setup: Option<&'static str>, tab: Option<&str>) -> Owner {
+        Owner::NewSession {
+            project: project.into(),
+            setup: setup.map(Into::into),
+            tab: tab.map(str::to_string),
+        }
+    }
+
+    /// What the next run of the app finds.
+    fn quit_and_start(drafts: &Drafts, name: &str) -> Drafts {
+        let path = temporary_file(name);
+        write(&path, drafts).unwrap();
+        let loaded = load(&path);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        loaded
     }
 
     fn temporary_file(name: &str) -> PathBuf {
@@ -263,8 +345,10 @@ mod tests {
             },
         ];
         let drafts = vec![
-            ("/s/z.jsonl".into(), draft("older")),
-            ("/s/a.jsonl".into(), with_chips),
+            (Owner::Session("/s/z.jsonl".into()), draft("older")),
+            (Owner::Session("/s/a.jsonl".into()), with_chips),
+            (new_session("/code/a", None, None), draft("first prompt")),
+            (new_session("/code/a", Some("work"), None), draft("other")),
         ];
         write(&path, &drafts).unwrap();
         assert_eq!(load(&path), drafts);
@@ -284,11 +368,11 @@ mod tests {
     #[test]
     fn blank_text_removes_the_draft() {
         let mut drafts = Vec::new();
-        let session = Path::new("/s/a.jsonl");
-        assert!(!put(&mut drafts, session, draft("")));
-        assert!(put(&mut drafts, session, draft("hello")));
-        assert!(!put(&mut drafts, session, draft("hello")));
-        assert!(put(&mut drafts, session, draft("  \n")));
+        let session = Owner::Session("/s/a.jsonl".into());
+        assert!(!put(&mut drafts, &session, draft("")));
+        assert!(put(&mut drafts, &session, draft("hello")));
+        assert!(!put(&mut drafts, &session, draft("hello")));
+        assert!(put(&mut drafts, &session, draft("  \n")));
         assert!(drafts.is_empty());
     }
 
@@ -296,15 +380,15 @@ mod tests {
     fn the_draft_edited_longest_ago_makes_room() {
         let mut drafts = Vec::new();
         // Names in reverse order: the alphabet must not decide who goes.
-        let session = |index: usize| PathBuf::from(format!("/s/{:03}.jsonl", 999 - index));
+        let session = |index: usize| Owner::Session(format!("/s/{:03}.jsonl", 999 - index).into());
         for index in 0..MAX_DRAFTS {
             put(&mut drafts, &session(index), draft("text"));
         }
         put(&mut drafts, &session(0), draft("edited again"));
         put(&mut drafts, &session(MAX_DRAFTS), draft("new"));
         assert_eq!(drafts.len(), MAX_DRAFTS);
-        assert!(drafts.iter().all(|(file, _)| *file != session(1)));
-        assert!(drafts.iter().any(|(file, _)| *file == session(0)));
+        assert!(drafts.iter().all(|(owner, _)| *owner != session(1)));
+        assert!(drafts.iter().any(|(owner, _)| *owner == session(0)));
         assert_eq!(drafts.last().unwrap().0, session(MAX_DRAFTS));
     }
 
@@ -312,11 +396,91 @@ mod tests {
     fn a_late_write_does_not_replace_a_newer_one() {
         let path = temporary_file("late-write");
         let written = Mutex::new(0);
-        let older = vec![("/s/a.jsonl".into(), draft("hel"))];
-        let newer = vec![("/s/a.jsonl".into(), draft("hello"))];
+        let session = Owner::Session("/s/a.jsonl".into());
+        let older = vec![(session.clone(), draft("hel"))];
+        let newer = vec![(session, draft("hello"))];
         write_revision(&path, &newer, 2, &written).unwrap();
         write_revision(&path, &older, 1, &written).unwrap();
         assert_eq!(load(&path), newer);
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_new_session_takes_over_the_text_left_when_the_app_quit_once() {
+        let mut drafts = Vec::new();
+        put(
+            &mut drafts,
+            &new_session("/code/a", None, Some("1")),
+            draft("a long first prompt"),
+        );
+        let mut drafts = quit_and_start(&drafts, "once");
+        let (first, second) = (
+            new_session("/code/a", None, Some("1")),
+            new_session("/code/a", None, Some("2")),
+        );
+        assert_eq!(
+            take_left(&mut drafts, &first),
+            Some(draft("a long first prompt"))
+        );
+        assert_eq!(take_left(&mut drafts, &second), None);
+
+        // Quitting again before sending it leaves it for the next run.
+        let mut again = quit_and_start(&drafts, "once-again");
+        assert!(take_left(&mut again, &second).is_some());
+
+        // Sent: nothing is left.
+        assert!(put(&mut drafts, &first, draft("")));
+        assert!(quit_and_start(&drafts, "once-sent").is_empty());
+    }
+
+    #[test]
+    fn closing_a_new_session_discards_its_text() {
+        let mut drafts = Vec::new();
+        let (closed, open) = (
+            new_session("/code/a", None, Some("1")),
+            new_session("/code/a", None, Some("2")),
+        );
+        put(&mut drafts, &open, draft("still open"));
+        put(&mut drafts, &closed, draft("not wanted"));
+        // `remove` puts an empty draft.
+        put(&mut drafts, &closed, Draft::default());
+        let mut drafts = quit_and_start(&drafts, "closed");
+        let next = new_session("/code/a", None, Some("1"));
+        assert_eq!(take_left(&mut drafts, &next), Some(draft("still open")));
+        assert_eq!(take_left(&mut drafts, &open), None);
+    }
+
+    #[test]
+    fn two_new_sessions_never_share_a_draft() {
+        let mut drafts = Vec::new();
+        let (first, second) = (
+            new_session("/code/a", None, Some("1")),
+            new_session("/code/a", None, Some("2")),
+        );
+        put(&mut drafts, &first, draft("one"));
+        // The first one is still open, so its text is not up for taking.
+        assert_eq!(take_left(&mut drafts, &second), None);
+        put(&mut drafts, &second, draft("two"));
+
+        // Both were open when the app quit: the newest goes first.
+        let mut drafts = quit_and_start(&drafts, "two");
+        assert_eq!(take_left(&mut drafts, &first), Some(draft("two")));
+        assert_eq!(take_left(&mut drafts, &second), Some(draft("one")));
+        put(&mut drafts, &second, draft("one, edited"));
+        assert!(drafts.contains(&(first, draft("two"))));
+    }
+
+    #[test]
+    fn another_project_or_setup_does_not_get_the_text() {
+        let mut drafts = vec![(new_session("/code/a", Some("work"), None), draft("text"))];
+        for other in [
+            new_session("/code/b", Some("work"), Some("1")),
+            new_session("/code/a", None, Some("1")),
+            Owner::Session("/code/a".into()),
+        ] {
+            assert_eq!(take_left(&mut drafts, &other), None);
+        }
+        let same = new_session("/code/a", Some("work"), Some("1"));
+        assert!(take_left(&mut drafts, &same).is_some());
     }
 }

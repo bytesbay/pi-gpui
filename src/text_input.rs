@@ -545,13 +545,14 @@ impl TextInput {
         }
     }
 
-    /// Starts with a draft, cursor at the end. Undo does not go back past it.
-    pub fn with_draft(mut self, draft: Draft) -> Self {
+    /// Puts a draft into a field nobody has typed in yet, cursor at the end.
+    /// Undo does not go back past it.
+    pub fn set_draft(&mut self, draft: Draft, cx: &mut Context<Self>) {
         self.attachments = draft.attachments;
         self.content = draft.text;
         let end = self.content.len();
         self.select_range(end..end, false);
-        self
+        cx.notify();
     }
 
     /// Adds files (pasted, dropped or picked) as chips at the cursor.
