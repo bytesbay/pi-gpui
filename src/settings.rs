@@ -54,6 +54,12 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // "pt-BR", "ja", or that of a file in the languages folder.
   "language": "system",
 
+  // New versions of the app: "auto" downloads them in the background and
+  // offers to restart, "ask" shows that there is one and downloads it when
+  // you click, "off" does not look for them; Check for Updates still does,
+  // and then asks. pi and its extensions are only updated when you click.
+  "auto_update": "auto",
+
   // pi setups: a pi of its own for some projects, for example one agent
   // folder (accounts, settings, extensions) per Claude subscription. A
   // project that is in no setup runs on the default pi. Settings edits the
@@ -118,6 +124,7 @@ pub struct Settings {
     pub ui_font_scale: f32,
     pub scrollbar: ScrollbarShow,
     pub file_tabs: FileTabsPlacement,
+    pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
@@ -140,6 +147,7 @@ impl Default for Settings {
             ui_font_scale: 1.,
             scrollbar: ScrollbarShow::System,
             file_tabs: FileTabsPlacement::Tabs,
+            auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
@@ -206,6 +214,10 @@ impl Settings {
                 .as_str()
                 .and_then(FileTabsPlacement::from_setting)
                 .unwrap_or(defaults.file_tabs),
+            auto_update: value["auto_update"]
+                .as_str()
+                .and_then(AutoUpdate::from_setting)
+                .unwrap_or(defaults.auto_update),
             plugin_values: value
                 .as_object()
                 .into_iter()
@@ -578,6 +590,44 @@ impl FileTabsPlacement {
         match self {
             Self::Tabs => t!("settings-file-tabs-tabs"),
             Self::Pane => t!("settings-file-tabs-pane"),
+        }
+    }
+}
+
+/// What the app does about new versions of itself (`"auto_update"` in
+/// settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoUpdate {
+    /// Checks in the background and downloads what it finds.
+    Auto,
+    /// Checks in the background; downloads when the user clicks.
+    Ask,
+    /// Checks only when the user asks for it; downloads when they click.
+    Off,
+}
+
+impl AutoUpdate {
+    pub const OPTIONS: [Self; 3] = [Self::Auto, Self::Ask, Self::Off];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Ask => "ask",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Auto => t!("settings-auto-update-auto"),
+            Self::Ask => t!("settings-auto-update-ask"),
+            Self::Off => t!("settings-auto-update-off"),
         }
     }
 }
@@ -1110,6 +1160,18 @@ mod tests {
             &json!(FileTabsPlacement::Pane.setting()),
         );
         assert_eq!(parse(&updated).unwrap().file_tabs, FileTabsPlacement::Pane);
+    }
+
+    #[test]
+    fn auto_update_setting_is_auto_ask_or_off() {
+        let setting = |text: &str| parse(text).unwrap().auto_update;
+        assert_eq!(setting("{}"), AutoUpdate::Auto);
+        for option in AutoUpdate::OPTIONS {
+            let text = set_top_level_value(DEFAULT_FILE, "auto_update", &json!(option.setting()));
+            assert_eq!(setting(&text), option);
+        }
+        assert_eq!(setting(r#"{ "auto_update": " Ask " }"#), AutoUpdate::Ask);
+        assert_eq!(setting(r#"{ "auto_update": "never" }"#), AutoUpdate::Auto);
     }
 
     #[test]
