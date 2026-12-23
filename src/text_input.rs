@@ -318,6 +318,16 @@ impl TextLayout {
         self.text_offset(self.line_starts[index] + local.min(line.len()))
     }
 
+    /// The character under `position`, `None` beside or below the text.
+    pub(crate) fn character_at_position(&self, position: Point<Pixels>) -> Option<usize> {
+        let index = self.line_tops.iter().rposition(|top| *top <= position.y)?;
+        let position = point(position.x, position.y - self.line_tops[index]);
+        let local = self.lines[index]
+            .index_for_position(position, self.line_height)
+            .ok()?;
+        Some(self.text_offset(self.line_starts[index] + local))
+    }
+
     /// Start and end of the visual (wrapped) row containing `offset`.
     fn visual_row(&self, offset: usize) -> Range<usize> {
         let y = self.position_for_offset(offset).y + self.line_height / 2.;

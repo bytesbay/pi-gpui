@@ -293,6 +293,7 @@ chat-hide-summary = Zusammenfassung ausblenden
 chat-show-summary = Zusammenfassung einblenden
 chat-hide-thought = Gedanken ausblenden
 chat-show-thought = Gedanken einblenden
+chat-open-file = Datei öffnen
 # Under the first lines of a tool's output.
 chat-more-lines = { $count ->
     [one] … { $count } weitere Zeile
