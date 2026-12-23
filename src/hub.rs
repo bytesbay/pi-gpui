@@ -320,6 +320,7 @@ struct TabFace {
 struct OpenFile {
     path: PathBuf,
     view: Entity<FileView>,
+    _subscription: Subscription,
 }
 
 /// What a drag of a divider resizes: one of the docks or the file pane.
@@ -2456,9 +2457,11 @@ impl HubView {
     fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !self.file_tabs.iter().any(|tab| tab.path == path) {
             let view = cx.new(|cx| FileView::new(path.clone(), cx));
+            let subscription = cx.observe(&view, |_, _, cx| cx.notify());
             self.file_tabs.push(OpenFile {
                 path: path.clone(),
                 view,
+                _subscription: subscription,
             });
         }
         self.activate_file(path, cx);
@@ -2487,7 +2490,52 @@ impl HubView {
         }
     }
 
-    fn close_file_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
+    fn close_file_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == path) else {
+            return;
+        };
+        if !tab.view.read(cx).is_dirty() {
+            self.remove_file_tab(path, cx);
+            return;
+        }
+        let path = path.to_path_buf();
+        let view = tab.view.clone();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| sessions::display_path(&path));
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("file-close-dirty-question", name = name),
+            Some(&t!("file-close-dirty-about")),
+            &[
+                t!("file-close-save").as_str(),
+                t!("file-close-discard").as_str(),
+                t!("hub-cancel").as_str(),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| match answer.await.ok() {
+            Some(0) => {
+                this.update(cx, |this, cx| {
+                    let saved = view.update(cx, |view, cx| view.save_now(cx));
+                    if saved {
+                        this.remove_file_tab(&path, cx);
+                    }
+                })
+                .ok();
+            }
+            Some(1) => {
+                this.update(cx, |this, cx| this.remove_file_tab(&path, cx))
+                    .ok();
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    fn remove_file_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(index) = self.file_tabs.iter().position(|tab| tab.path == path) else {
             return;
         };
@@ -3065,7 +3113,7 @@ impl HubView {
                     self.confirm_close(view, window, cx);
                 }
             }
-            Tab::File(path) => self.close_file_tab(path, cx),
+            Tab::File(path) => self.close_file_tab(path, window, cx),
             Tab::Search => self.close_session_search(cx),
             Tab::Settings => self.close_settings(cx),
         }
@@ -3105,10 +3153,28 @@ impl HubView {
                     .iter()
                     .map(|file| file.path.clone())
                     .collect();
+                let dirty = self
+                    .file_tabs
+                    .iter()
+                    .any(|file| file.path == *path && file.view.read(cx).is_dirty());
+                let marker = if dirty {
+                    h_flex()
+                        .gap(px(4.))
+                        .child(icon(IconName::File))
+                        .child(Indicator::dot(Color::Warning))
+                        .into_any_element()
+                } else {
+                    icon(IconName::File)
+                };
+                let tooltip = if dirty {
+                    format!("{} · {}", sessions::display_path(path), t!("file-unsaved"))
+                } else {
+                    sessions::display_path(path)
+                };
                 TabFace {
                     title: file_tab_title(path, &open),
-                    tooltip: Some(sessions::display_path(path)),
-                    marker: icon(IconName::File),
+                    tooltip: Some(tooltip),
+                    marker,
                     is_active: self.file_tab_active(path),
                     close: t!("hub-close-file"),
                 }
@@ -4386,14 +4452,14 @@ impl HubView {
                 });
         if pane_focused {
             if let Some(path) = self.active_file.clone() {
-                self.close_file_tab(&path, cx);
+                self.close_file_tab(&path, window, cx);
             }
             return;
         }
         match self.shown_tab() {
             ShownTab::Settings => self.close_settings(cx),
             ShownTab::Search => self.close_session_search(cx),
-            ShownTab::File(path) => self.close_file_tab(&path, cx),
+            ShownTab::File(path) => self.close_file_tab(&path, window, cx),
             _ => {
                 if let Some(view) = self.active_chat.clone() {
                     self.confirm_close(view, window, cx);
