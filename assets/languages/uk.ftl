@@ -295,6 +295,7 @@ chat-hide-summary = Сховати підсумок
 chat-show-summary = Показати підсумок
 chat-hide-thought = Сховати міркування
 chat-show-thought = Показати міркування
+chat-open-file = Відкрити файл
 # Under the first lines of a tool's output.
 chat-more-lines = { $count ->
     [one] … ще { $count } рядок

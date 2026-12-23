@@ -291,6 +291,7 @@ chat-hide-summary = 要約を隠す
 chat-show-summary = 要約を表示
 chat-hide-thought = 思考を隠す
 chat-show-thought = 思考を表示
+chat-open-file = ファイルを開く
 # ツール出力の最初の行の下。
 chat-more-lines = { $count ->
    *[other] … 他 { $count } 行

@@ -365,6 +365,10 @@ pub struct FileView {
     /// A read is in flight: the watch waits for it instead of starting another.
     reading: bool,
     stamp: Option<FileStamp>,
+    /// The line the file was last opened at, marked by its number.
+    target_line: Option<u32>,
+    /// `target_line` still has to be scrolled to, once the read finishes.
+    scroll_to_target: bool,
     /// The tab is on screen; only then is the file watched.
     shown: bool,
     preview: bool,
@@ -423,6 +427,8 @@ impl FileView {
             load_id: 0,
             reading: false,
             stamp: None,
+            target_line: None,
+            scroll_to_target: false,
             shown: false,
             preview,
             wrap: true,
@@ -543,6 +549,17 @@ impl FileView {
         self.change_current = self.change_current.filter(|index| *index < count);
     }
 
+    /// Brings a 1-based line into view and marks its number. A tab that was
+    /// open already may show an older text, so the file is read again first.
+    pub fn go_to_line(&mut self, line: u32, cx: &mut Context<Self>) {
+        self.target_line = Some(line);
+        self.scroll_to_target = true;
+        if !self.reading {
+            self.request_read(false, cx);
+        }
+        cx.notify();
+    }
+
     fn watch(&self, cx: &mut Context<Self>) -> Task<()> {
         let path = self.path.clone();
         cx.spawn(async move |this, cx| {
@@ -573,7 +590,15 @@ impl FileView {
         file_changes: Option<diff::FileChanges>,
         cx: &mut Context<Self>,
     ) {
-        let scroll = self.list.logical_scroll_top();
+        let mut scroll = self.list.logical_scroll_top();
+        if std::mem::take(&mut self.scroll_to_target)
+            && let Some(line) = self.target_line
+        {
+            scroll = ListOffset {
+                item_ix: first_row_to_show(&text_rows, line),
+                offset_in_item: px(0.),
+            };
+        }
         let previous_image = match &self.state {
             State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
@@ -1353,6 +1378,8 @@ impl FileView {
                 let line_height = px(settings.buffer_line_height());
                 let font_family = settings.buffer_font_family.clone();
                 let gutter_color = cx.theme().colors.text_placeholder;
+                let target_color = cx.theme().colors.text;
+                let target_line = self.target_line;
                 let gutter_background = cx.theme().colors.editor_background;
                 let added_color = cx.theme().colors.success;
                 let changed_color = cx.theme().colors.warning;
@@ -1378,8 +1405,9 @@ impl FileView {
                         .text_size(font_size, line_height)
                         .monospace()
                         .spans(spans);
-                        let number = match this.text_rows.line_numbers.get(index).copied().flatten()
-                        {
+                        let line_number = this.text_rows.line_numbers.get(index).copied().flatten();
+                        let is_target = line_number.is_some() && line_number == target_line;
+                        let number = match line_number {
                             Some(number) => format!("{number:>gutter_digits$}"),
                             None => String::new(),
                         };
@@ -1429,7 +1457,11 @@ impl FileView {
                                     .font_family(font_family.clone())
                                     .text_size(font_size)
                                     .line_height(line_height)
-                                    .text_color(gutter_color)
+                                    .text_color(if is_target {
+                                        target_color
+                                    } else {
+                                        gutter_color
+                                    })
                                     .when(added, |this| {
                                         this.child(
                                             div()
@@ -1609,6 +1641,27 @@ impl Render for FileView {
             .child(self.render_body(window, cx))
             .children(self.render_footer(cx))
     }
+}
+
+/// The row at the top of the view when a file opens at `line`: a few rows
+/// above it, unless long lines there could push it out of the view.
+fn first_row_to_show(text_rows: &TextRows, line: u32) -> usize {
+    const ROWS_ABOVE: usize = 3;
+    const LONG_ROW_BYTES: usize = 200;
+    let last_line = u32::try_from(text_rows.line_count).unwrap_or(u32::MAX);
+    let line = Some(line.min(last_line));
+    let row = text_rows
+        .line_numbers
+        .iter()
+        .position(|number| *number == line)
+        .unwrap_or(0);
+    let above = text_rows.rows[..row]
+        .iter()
+        .rev()
+        .take(ROWS_ABOVE)
+        .take_while(|text| text.len() < LONG_ROW_BYTES)
+        .count();
+    row - above
 }
 
 /// Whether a read started under `request` is still the newest one.
@@ -2681,6 +2734,23 @@ mod tests {
         let rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
         assert_eq!(rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
         assert_eq!(rows.line_count, 3);
+    }
+
+    #[test]
+    fn a_file_opens_a_few_rows_above_its_line() {
+        let colors = SyntaxColors::github_dark();
+        let rows = |text: &str| TextRows::new(text, None, &colors);
+        let short = rows(&"x\n".repeat(20));
+        assert_eq!(first_row_to_show(&short, 10), 6);
+        assert_eq!(first_row_to_show(&short, 2), 0);
+        // Past the end after the file got shorter: the last line.
+        assert_eq!(first_row_to_show(&short, 90), 16);
+        assert_eq!(first_row_to_show(&rows(""), 5), 0);
+        // Rows count the pieces of a long line, and long ones stay out.
+        let long = rows(&format!("{}\na\nb\n", "x".repeat(MAX_ROW_BYTES + 1)));
+        assert_eq!(first_row_to_show(&long, 3), 1);
+        let wrapped = rows(&format!("a\n{}\nb\n", "x".repeat(400)));
+        assert_eq!(first_row_to_show(&wrapped, 3), 2);
     }
 
     #[test]
