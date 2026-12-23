@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::chat::{ChatEvent, ChatStatus, ChatView, DetailsExpanded, TreePreviewHeight};
 use crate::diff::DiffPanel;
 use crate::dock::{DockSide, Docks, PanelKind};
+use crate::drafts;
 use crate::file_tree::{FilesEvent, FilesPanel};
 use crate::file_view::FileView;
 use crate::pi::{self, Installation};
@@ -1405,6 +1406,8 @@ impl HubView {
             let handle = chat.view.read(cx).handle().to_string();
             self.plugins
                 .update(cx, |registry, cx| registry.session_closed(&handle, cx));
+            chat.view
+                .update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
         if let Some(active) = &self.active_chat
             && removed.chats.iter().any(|chat| chat.view == *active)
@@ -1575,7 +1578,13 @@ impl HubView {
             .pending_reveal
             .take_if(|(file, _)| session.as_deref() == Some(file.as_path()))
             .map(|(_, line)| line);
+        let is_new = session.is_none();
         let view = cx.new(|cx| ChatView::new(workspace_path, session, installation, plugins, cx));
+        // Not into a session a plugin opens in the background: the user would
+        // not see where the text went.
+        if is_new && activate {
+            view.update(cx, |view, cx| view.take_over_draft(cx));
+        }
         if let Some(line) = reveal {
             view.update(cx, |view, cx| view.reveal_line(line, cx));
         }
@@ -4070,6 +4079,7 @@ impl HubView {
         let position = entry.chats.iter().position(|chat| &chat.view == view);
         entry.chats.retain(|chat| &chat.view != view);
         let workspace = entry.path.clone();
+        view.update(cx, |chat, cx| chat.discard_unsent_session(cx));
         if self.active_chat.as_ref() == Some(view) {
             // The neighbour in the same project takes its place, if any.
             let next = position.and_then(|position| {
@@ -4146,10 +4156,12 @@ impl HubView {
             if let Some(entry) = self.entry_mut(&row.workspace) {
                 entry.chats.retain(|chat| &chat.view != view);
             }
+            view.update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
         match platform::move_to_trash(&file) {
             Ok(()) => {
                 self.hidden_sessions.remove(&file);
+                drafts::remove(&drafts::Owner::Session(file), cx);
                 self.save(cx);
             }
             Err(error) => {
