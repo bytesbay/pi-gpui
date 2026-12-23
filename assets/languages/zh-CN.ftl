@@ -281,6 +281,7 @@ chat-hide-summary = 隐藏摘要
 chat-show-summary = 显示摘要
 chat-hide-thought = 隐藏思考
 chat-show-thought = 显示思考
+chat-open-file = 打开文件
 # Under the first lines of a tool's output.
 chat-more-lines = … 还有 { $count } 行
 # Above the last lines of a tool's output.
