@@ -618,6 +618,7 @@ pub struct ChatView {
     markdown_cache: HashMap<usize, (u64, markdown::Document)>,
     selection: Entity<TextSelection>,
     _selection_subscription: Subscription,
+    _attach_task: Task<()>,
     animation: AnimationTicker,
     /// The extension dialog pi is waiting on.
     dialog: Option<dialog::PendingDialog>,
@@ -798,6 +799,7 @@ impl ChatView {
             markdown_cache: HashMap::new(),
             selection,
             _selection_subscription: selection_subscription,
+            _attach_task: Task::ready(()),
             animation: AnimationTicker::default(),
             dialog: None,
             focus_dialog: false,
@@ -2168,6 +2170,45 @@ impl ChatView {
         }
         self.sync_list(previous_len, Vec::new());
         true
+    }
+
+    fn prompt_attach_files(&mut self, cx: &mut Context<Self>) {
+        self.prompt_attach(false, cx);
+    }
+
+    fn prompt_attach(&mut self, directories_only: bool, cx: &mut Context<Self>) {
+        let options = attach_prompt_options(
+            cx.can_select_mixed_files_and_dirs(),
+            directories_only,
+            t!("chat-attach-prompt"),
+        );
+        let paths = cx.prompt_for_paths(options);
+        self._attach_task = cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                this.update(cx, |this, cx| {
+                    this.composer
+                        .update(cx, |composer, cx| composer.attach_paths(&paths, cx));
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+    }
+
+    fn open_slash_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.slash_dismissed = None;
+        if self.slash_matches(cx).is_empty() {
+            self.composer.update(cx, |composer, cx| {
+                let text = composer.text();
+                if text.trim().is_empty() {
+                    composer.set_text("/".to_string(), cx);
+                } else {
+                    composer.insert_text("/", false, true, cx);
+                }
+            });
+        }
+        window.focus(&self.composer_focus_handle(cx));
+        cx.notify();
     }
 
     /// ⌘⇧C and the composer button: `/compact` without instructions.
@@ -4174,6 +4215,45 @@ impl ChatView {
                                             .child(self.render_model_chip(cx))
                                             .children(self.render_usage_ring(cx))
                                             .child(
+                                                div()
+                                                    .when(ready, |this| {
+                                                        this.on_mouse_down(
+                                                            MouseButton::Right,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.prompt_attach(true, cx);
+                                                            }),
+                                                        )
+                                                    })
+                                                    .child(
+                                                        IconButton::new(
+                                                            "attach-files",
+                                                            IconName::Plus,
+                                                        )
+                                                        .icon_size(IconSize::Small)
+                                                        .disabled(!ready)
+                                                        .tooltip(Tooltip::text(t!(
+                                                            "chat-attach-files"
+                                                        )))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.prompt_attach_files(cx)
+                                                        })),
+                                                    ),
+                                            )
+                                            .child(
+                                                IconButton::new(
+                                                    "slash-commands",
+                                                    IconName::Sparkle,
+                                                )
+                                                .icon_size(IconSize::Small)
+                                                .disabled(!ready)
+                                                .tooltip(Tooltip::text(t!(
+                                                    "chat-commands-and-skills"
+                                                )))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.open_slash_commands(window, cx)
+                                                })),
+                                            )
+                                            .child(
                                                 IconButton::new("compact", IconName::Compact)
                                                     .icon_size(IconSize::Small)
                                                     .disabled(!self.can_compact())
@@ -5048,6 +5128,30 @@ fn step_history_index(current: Option<usize>, len: usize, delta: isize) -> Optio
     }
 }
 
+/// Builds `PathPromptOptions` for the composer `+` attach button.
+///
+/// On Linux (`org.freedesktop.portal.FileChooser`) and Windows (`FOS_PICKFOLDERS`),
+/// setting `directories: true` switches the OS dialog into a folder-only picker where
+/// files cannot be chosen. Only ask for mixed files + folders when the platform
+/// supports it (macOS).
+fn attach_prompt_options(
+    mixed_supported: bool,
+    directories_only: bool,
+    prompt: String,
+) -> gpui::PathPromptOptions {
+    let (files, directories) = if directories_only {
+        (false, true)
+    } else {
+        (true, mixed_supported)
+    };
+    gpui::PathPromptOptions {
+        files,
+        directories,
+        multiple: true,
+        prompt: Some(prompt.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -5306,5 +5410,24 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
+    }
+
+    #[test]
+    fn attach_prompt_options_picks_files_when_mixed_mode_is_unsupported() {
+        // Linux / Windows: left-click picks files only (so portal doesn't lock to folders).
+        let linux_files = attach_prompt_options(false, false, "Attach".into());
+        assert!(linux_files.files);
+        assert!(!linux_files.directories);
+        assert!(linux_files.multiple);
+
+        // Right-click explicitly asks for folders.
+        let linux_dirs = attach_prompt_options(false, true, "Attach".into());
+        assert!(!linux_dirs.files);
+        assert!(linux_dirs.directories);
+
+        // macOS: left-click allows selecting both files and folders.
+        let mac_mixed = attach_prompt_options(true, false, "Attach".into());
+        assert!(mac_mixed.files);
+        assert!(mac_mixed.directories);
     }
 }
