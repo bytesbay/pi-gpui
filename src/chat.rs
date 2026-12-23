@@ -3588,6 +3588,14 @@ impl ChatView {
                         .color(Color::Muted),
                 )
         });
+        // Assistant rows have no card padding to clear the pill's overhang,
+        // so reserve the 8 px the cards use.
+        let has_pill = sent_at.is_some() || copy_message.is_some();
+        let pill_space = if has_pill && matches!(row, Row::Assistant { .. }) {
+            ui_px(8., cx)
+        } else {
+            px(0.)
+        };
         div()
             .id(("row", index))
             .group(ROW_GROUP)
@@ -3604,15 +3612,9 @@ impl ChatView {
                         crate::settings::Settings::get(cx).content_max_width,
                         |this, width| this.max_w(px(width)),
                     )
-                    // Assistant rows have no card padding to clear the pill's
-                    // overhang, so reserve the 8 px the cards use.
-                    .when(
-                        matches!(row, Row::Assistant { .. })
-                            && (sent_at.is_some() || copy_message.is_some()),
-                        |this| this.pt(ui_px(8., cx)),
-                    )
+                    .pt(pill_space)
                     .child(content)
-                    .when(sent_at.is_some() || copy_message.is_some(), |this| {
+                    .when(has_pill, |this| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
                         this.child(
@@ -3666,7 +3668,8 @@ impl ChatView {
                         // In the row's left gutter, which is part of the row's
                         // hover area, so the button stays while the pointer moves to it.
                         let settings = crate::settings::Settings::get(cx);
-                        let top = fork_buttons_top(jump.is_some(), settings);
+                        // Level with the first text line, which the pill's space moves down.
+                        let top = pill_space + fork_buttons_top(jump.is_some(), settings);
                         let left = fork_buttons_left(settings);
                         this.child(
                             v_flex()
