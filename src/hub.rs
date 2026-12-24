@@ -4859,13 +4859,23 @@ impl HubView {
                 .child(div().min_w(px(0.)).child(control))
                 .into_any_element()
         };
-        let group = |title: SharedString| {
-            div().pt(px(24.)).pb(px(4.)).child(
-                Label::new(title)
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder)
-                    .weight(FontWeight::MEDIUM),
-            )
+        // Each section is a card of its own under its title.
+        let section = |title: SharedString, rows: Vec<AnyElement>| {
+            v_flex()
+                .pt(px(28.))
+                .gap(px(8.))
+                .child(Label::new(title).weight(FontWeight::SEMIBOLD))
+                .child(
+                    div()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.panel_background)
+                        .overflow_hidden()
+                        // The line under the last row falls on the frame.
+                        .child(v_flex().px(px(16.)).mb(px(-1.)).children(rows)),
+                )
+                .into_any_element()
         };
 
         // A segmented control, as in Zed's settings.
@@ -5073,7 +5083,7 @@ impl HubView {
                 }))
         });
         let custom_control = h_flex()
-            .flex_wrap()
+            .when(custom_chips.is_some(), |this| this.flex_wrap())
             .justify_end()
             .gap(px(6.))
             .children(custom_chips)
@@ -5275,15 +5285,16 @@ impl HubView {
         // Each plugin with settings gets its own group after the app's own.
         let mut plugin_rows: Vec<AnyElement> = Vec::new();
         for (name, settings) in self.plugins.read(cx).settings_sections() {
-            plugin_rows.push(group(name).into_any_element());
+            let mut rows = Vec::new();
             for setting in settings {
                 let control = self.render_plugin_setting(page, &setting, &current, cx);
-                plugin_rows.push(row(
+                rows.push(row(
                     setting.title.clone(),
                     setting.description.clone().unwrap_or_default(),
                     control,
                 ));
             }
+            plugin_rows.push(section(name, rows));
         }
 
         let path_label = sessions::display_path(&path);
@@ -5336,6 +5347,102 @@ impl HubView {
                 )
         });
 
+        let mut sections: Vec<AnyElement> = Vec::new();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.extend(self.render_setups(cx));
+        sections.push(section(t!("setups-title").into(), rows));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.extend(self.render_remote_setups(cx));
+        sections.push(section(t!("remote-title").into(), rows));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.extend(self.render_providers_setup(cx));
+        rows.extend(self.render_providers(cx));
+        sections.push(section(t!("settings-model-providers").into(), rows));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.push(row(
+            t!("settings-language").into(),
+            t!("settings-language-about").into(),
+            language_control,
+        ));
+        rows.push(row(
+            t!("settings-your-languages").into(),
+            t!("settings-your-languages-about", folder = languages_label).into(),
+            own_languages_control,
+        ));
+        rows.extend(language_banner.map(IntoElement::into_any_element));
+        sections.push(section(t!("settings-language").into(), rows));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.push(row(
+            t!("settings-theme-palette").into(),
+            t!("settings-theme-palette-about").into(),
+            palette_control,
+        ));
+        rows.push(row(
+            t!("settings-theme-mode").into(),
+            t!("settings-theme-mode-about").into(),
+            mode_control,
+        ));
+        rows.push(row(
+            t!("settings-your-themes").into(),
+            t!("settings-your-themes-about", folder = themes_label).into(),
+            custom_control,
+        ));
+        rows.extend(theme_banner.map(IntoElement::into_any_element));
+        rows.push(row(
+            t!("settings-chat-width").into(),
+            match current.content_max_width {
+                Some(width) => t!("settings-chat-width-about", width = width),
+                None => t!("settings-chat-width-full-about"),
+            }
+            .into(),
+            width_control,
+        ));
+        rows.push(row(
+            t!("settings-scrollbar").into(),
+            t!("settings-scrollbar-about").into(),
+            scrollbar_control,
+        ));
+        rows.push(row(
+            t!("settings-file-tabs").into(),
+            t!("settings-file-tabs-about").into(),
+            file_tabs_control,
+        ));
+        sections.push(section(t!("settings-appearance").into(), rows));
+        let rows = vec![
+            row(
+                t!("settings-interface-font").into(),
+                t!("settings-interface-font-about").into(),
+                field("ui_font_family", &page.ui_font, cx),
+            ),
+            row(
+                t!("settings-interface-size").into(),
+                t!("settings-interface-size-about").into(),
+                scale_stepper(current.ui_font_scale, cx),
+            ),
+            row(
+                t!("settings-message-size").into(),
+                t!("settings-message-size-about").into(),
+                size_stepper("agent_font_size", current.agent_font_size, cx),
+            ),
+            row(
+                t!("settings-code-font").into(),
+                t!("settings-code-font-about").into(),
+                field("buffer_font_family", &page.code_font, cx),
+            ),
+            row(
+                t!("settings-code-size").into(),
+                t!("settings-code-size-about").into(),
+                size_stepper("buffer_font_size", current.buffer_font_size, cx),
+            ),
+        ];
+        sections.push(section(t!("settings-fonts").into(), rows));
+        let rows = vec![row(
+            t!("settings-auto-update").into(),
+            t!("settings-auto-update-about").into(),
+            auto_update_control,
+        )];
+        sections.push(section(t!("settings-updates").into(), rows));
+
         // The column itself scrolls: it has the page height, so its rows are
         // laid out at full size and the scroll range covers all of them. A
         // full-width parent that scrolls would measure the column ahead of
@@ -5364,98 +5471,12 @@ impl HubView {
                     .track_scroll(&page.scroll)
                     .overflow_y_scroll()
                     .w_full()
-                    .max_w(px(720.))
+                    .max_w(px(760.))
                     .px(px(32.))
                     .py(px(28.))
                     .child(header)
                     .children(error_banner)
-                    .child(group(t!("setups-title").into()))
-                    .children(self.render_setups(cx))
-                    .child(group(t!("remote-title").into()))
-                    .children(self.render_remote_setups(cx))
-                    .child(group(t!("settings-model-providers").into()))
-                    .children(self.render_providers_setup(cx))
-                    .children(self.render_providers(cx))
-                    .child(group(t!("settings-language").into()))
-                    .child(row(
-                        t!("settings-language").into(),
-                        t!("settings-language-about").into(),
-                        language_control,
-                    ))
-                    .child(row(
-                        t!("settings-your-languages").into(),
-                        t!("settings-your-languages-about", folder = languages_label).into(),
-                        own_languages_control,
-                    ))
-                    .children(language_banner)
-                    .child(group(t!("settings-appearance").into()))
-                    .child(row(
-                        t!("settings-theme-palette").into(),
-                        t!("settings-theme-palette-about").into(),
-                        palette_control,
-                    ))
-                    .child(row(
-                        t!("settings-theme-mode").into(),
-                        t!("settings-theme-mode-about").into(),
-                        mode_control,
-                    ))
-                    .child(row(
-                        t!("settings-your-themes").into(),
-                        t!("settings-your-themes-about", folder = themes_label).into(),
-                        custom_control,
-                    ))
-                    .children(theme_banner)
-                    .child(row(
-                        t!("settings-chat-width").into(),
-                        match current.content_max_width {
-                            Some(width) => t!("settings-chat-width-about", width = width),
-                            None => t!("settings-chat-width-full-about"),
-                        }
-                        .into(),
-                        width_control,
-                    ))
-                    .child(row(
-                        t!("settings-scrollbar").into(),
-                        t!("settings-scrollbar-about").into(),
-                        scrollbar_control,
-                    ))
-                    .child(row(
-                        t!("settings-file-tabs").into(),
-                        t!("settings-file-tabs-about").into(),
-                        file_tabs_control,
-                    ))
-                    .child(group(t!("settings-fonts").into()))
-                    .child(row(
-                        t!("settings-interface-font").into(),
-                        t!("settings-interface-font-about").into(),
-                        field("ui_font_family", &page.ui_font, cx),
-                    ))
-                    .child(row(
-                        t!("settings-interface-size").into(),
-                        t!("settings-interface-size-about").into(),
-                        scale_stepper(current.ui_font_scale, cx),
-                    ))
-                    .child(row(
-                        t!("settings-message-size").into(),
-                        t!("settings-message-size-about").into(),
-                        size_stepper("agent_font_size", current.agent_font_size, cx),
-                    ))
-                    .child(row(
-                        t!("settings-code-font").into(),
-                        t!("settings-code-font-about").into(),
-                        field("buffer_font_family", &page.code_font, cx),
-                    ))
-                    .child(row(
-                        t!("settings-code-size").into(),
-                        t!("settings-code-size-about").into(),
-                        size_stepper("buffer_font_size", current.buffer_font_size, cx),
-                    ))
-                    .child(group(t!("settings-updates").into()))
-                    .child(row(
-                        t!("settings-auto-update").into(),
-                        t!("settings-auto-update-about").into(),
-                        auto_update_control,
-                    ))
+                    .children(sections)
                     .children(plugin_rows),
             )
             .child(Scrollbar::new("settings-scrollbar", page.scroll.clone()))
