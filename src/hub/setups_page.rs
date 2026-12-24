@@ -337,7 +337,7 @@ impl HubView {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             div()
-                .pb(px(10.))
+                .py(px(12.))
                 .child(
                     Label::new(t!("setups-about"))
                         .size(LabelSize::Small)
@@ -470,7 +470,7 @@ impl HubView {
         }
         rows.push(
             h_flex()
-                .pt(px(12.))
+                .py(px(12.))
                 .child(
                     Button::new("new-setup", t!("setups-new"))
                         .icon(IconName::Plus)
@@ -515,7 +515,7 @@ impl HubView {
         keys.extend(setups.iter().map(|setup| Some(setup.name.clone())));
         Some(
             h_flex()
-                .pb(px(10.))
+                .pt(px(12.))
                 .gap(px(10.))
                 .child(
                     Label::new(t!("setups-providers-of"))
