@@ -72,12 +72,29 @@ pub(super) struct PlanLimit {
     pub used_percent: f32,
     /// Unix milliseconds.
     pub resets_at: Option<u64>,
+    /// Optional provider-supplied label (e.g. "Premium", "Quota").
+    pub label: Option<String>,
+}
+
+impl PlanLimit {
+    pub fn display_name(&self) -> String {
+        self.label
+            .clone()
+            .unwrap_or_else(|| limit_name(self.window_minutes))
+    }
+
+    pub fn short_label(&self) -> String {
+        self.label
+            .clone()
+            .unwrap_or_else(|| short_limit_name(self.window_minutes))
+    }
 }
 
 /// What the bridge extension reports.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Extra {
     pub subscription: bool,
+    pub local: bool,
     pub last_turn: Option<Turn>,
     /// Prompt cache lifetime the model declares.
     pub cache_seconds: Option<u64>,
@@ -92,6 +109,7 @@ impl Extra {
         let turn = &value["lastTurn"];
         Some(Self {
             subscription: value["subscription"].as_bool().unwrap_or(false),
+            local: value["local"].as_bool().unwrap_or(false),
             last_turn: turn.is_object().then(|| Turn {
                 input: turn["input"].as_u64().unwrap_or_default(),
                 cache_read: turn["cacheRead"].as_u64().unwrap_or_default(),
@@ -108,6 +126,11 @@ impl Extra {
                         window_minutes: limit["windowMinutes"].as_u64()?,
                         used_percent: limit["usedPercent"].as_f64()? as f32,
                         resets_at: limit["resetsAt"].as_u64(),
+                        label: limit["label"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
                     })
                 })
                 .collect(),
@@ -196,13 +219,85 @@ pub(super) fn format_countdown(duration: Duration) -> String {
     }
 }
 
-/// "5-hour limit", "weekly limit".
+/// Whether a provider's name clearly identifies a local inference runtime.
+pub(super) fn is_local_provider_name(provider: &str) -> bool {
+    let lower = provider.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "local"
+            | "ollama"
+            | "lmstudio"
+            | "lm-studio"
+            | "llamacpp"
+            | "llama-cpp"
+            | "llama.cpp"
+            | "vllm"
+            | "sglang"
+            | "mlx"
+    ) || lower.ends_with("-local")
+        || lower.ends_with("_local")
+        || lower.starts_with("local-")
+        || lower.starts_with("local_")
+}
+
+/// Whether `url` points at a loopback or private LAN inference server.
+pub(super) fn is_local_endpoint(url: &str) -> bool {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    }
+    .to_ascii_lowercase();
+
+    if matches!(host.as_str(), "localhost" | "0.0.0.0" | "::1")
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.ends_with(".lan")
+    {
+        return true;
+    }
+    if let Some(rest) = host.strip_prefix("172.")
+        && let Some(octet) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok())
+        && (16..=31).contains(&octet)
+    {
+        return true;
+    }
+    false
+}
+
+/// "5-hour limit", "weekly limit", "monthly limit".
 pub(super) fn limit_name(window_minutes: u64) -> String {
     match window_minutes {
+        40_320..=44_640 => t!("limit-monthly"),
         10_080 => t!("limit-weekly"),
         1_440 => t!("limit-daily"),
+        0 => t!("limit-quota"),
         minutes if minutes % 60 == 0 => t!("limit-hours", hours = minutes / 60),
         minutes => t!("limit-minutes", minutes = minutes),
+    }
+}
+
+/// Compact window label for the bottom status bar ("5h", "Weekly", "Monthly").
+pub(super) fn short_limit_name(window_minutes: u64) -> String {
+    match window_minutes {
+        40_320..=44_640 => t!("status-limit-monthly"),
+        10_080 => t!("status-limit-weekly"),
+        1_440 => t!("status-limit-daily"),
+        0 => t!("status-limit-quota"),
+        minutes if minutes % 60 == 0 => format!("{}h", minutes / 60),
+        minutes => format!("{minutes}m"),
     }
 }
 
@@ -255,6 +350,12 @@ mod tests {
         );
         assert_eq!(limit_name(300), "5-hour limit");
         assert_eq!(limit_name(10_080), "weekly limit");
+        assert_eq!(limit_name(43_200), "monthly limit");
+        assert_eq!(limit_name(0), "quota limit");
+        assert_eq!(short_limit_name(300), "5h");
+        assert_eq!(short_limit_name(10_080), "Weekly");
+        assert_eq!(short_limit_name(43_200), "Monthly");
+        assert_eq!(short_limit_name(0), "Quota");
     }
 
     #[test]
@@ -285,5 +386,25 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn detects_local_endpoints_and_providers() {
+        assert!(is_local_endpoint("http://127.0.0.1:8004/v1"));
+        assert!(is_local_endpoint("http://localhost:11434/v1"));
+        assert!(is_local_endpoint("http://[::1]:8080/v1"));
+        assert!(is_local_endpoint("http://192.168.1.42:8000/v1"));
+        assert!(is_local_endpoint("http://10.0.0.5:8080/v1"));
+        assert!(is_local_endpoint("http://172.16.0.9:8000/v1"));
+        assert!(is_local_endpoint("http://spark04.local:8004/v1"));
+        assert!(!is_local_endpoint("https://api.anthropic.com/v1"));
+        assert!(!is_local_endpoint("https://api.openai.com/v1"));
+        assert!(!is_local_endpoint("http://172.32.0.1:8000/v1"));
+
+        assert!(is_local_provider_name("qwen4-local"));
+        assert!(is_local_provider_name("ollama"));
+        assert!(is_local_provider_name("lm-studio"));
+        assert!(!is_local_provider_name("anthropic"));
+        assert!(!is_local_provider_name("openai"));
     }
 }

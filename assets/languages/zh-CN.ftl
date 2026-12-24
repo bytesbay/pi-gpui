@@ -818,3 +818,15 @@ setups-projects = { $count } 个项目
 setups-extras = 变量：{ $variables }，参数：{ $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = 账号所属配置
+status-usage-unlimited = 无限制
+status-usage-local = 本地
+status-usage-unlimited-local = 无限制（本地）
+status-usage-context = 上下文 { $percent }%
+status-usage-tokens = { $tokens } tok
+status-usage-tooltip = 点击切换详细用量面板
+limit-monthly = 每月限额
+limit-quota = 配额限额
+status-limit-monthly = 月度
+status-limit-weekly = 每周
+status-limit-daily = 每日
+status-limit-quota = 配额

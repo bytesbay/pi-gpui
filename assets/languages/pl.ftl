@@ -898,3 +898,15 @@ setups-projects = { $count ->
 setups-extras = Zmienne: { $variables }, argumenty: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Konta konfiguracji
+status-usage-unlimited = Bez limitu
+status-usage-local = Lokalny
+status-usage-unlimited-local = Bez limitu (lokalny)
+status-usage-context = Kontekst { $percent }%
+status-usage-tokens = { $tokens } tok
+status-usage-tooltip = Kliknij, aby przełączyć szczegóły użycia
+limit-monthly = limit miesięczny
+limit-quota = limit przydziału
+status-limit-monthly = Miesiąc
+status-limit-weekly = Tydzień
+status-limit-daily = Dzień
+status-limit-quota = Limit

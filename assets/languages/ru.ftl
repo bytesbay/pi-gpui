@@ -899,3 +899,15 @@ setups-projects = { $count ->
 setups-extras = Переменных: { $variables }, аргументов: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Аккаунты сетапа
+status-usage-unlimited = Без лимита
+status-usage-local = Локальная
+status-usage-unlimited-local = Без лимита (локально)
+status-usage-context = Контекст { $percent }%
+status-usage-tokens = { $tokens } ток
+status-usage-tooltip = Нажмите для подробной статистики использования
+limit-monthly = месячный лимит
+limit-quota = лимит квоты
+status-limit-monthly = Месяц
+status-limit-weekly = Неделя
+status-limit-daily = День
+status-limit-quota = Квота

@@ -864,3 +864,15 @@ setups-projects = { $count ->
 setups-extras = 変数: { $variables }、引数: { $arguments }
 # モデルプロバイダーの一覧の上: 誰のアカウントか。
 setups-providers-of = アカウントの持ち主:
+status-usage-unlimited = 無制限
+status-usage-local = ローカル
+status-usage-unlimited-local = 無制限（ローカル）
+status-usage-context = コンテキスト { $percent }%
+status-usage-tokens = { $tokens } tok
+status-usage-tooltip = クリックして使用量の詳細を表示
+limit-monthly = 月間制限
+limit-quota = クォータ制限
+status-limit-monthly = 月間
+status-limit-weekly = 週間
+status-limit-daily = 日間
+status-limit-quota = 枠
