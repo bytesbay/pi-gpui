@@ -2,16 +2,19 @@
 //! sidebar with the state of its connection, the choice of a folder there,
 //! and their section on the Settings page. See `crate::setups`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt as _;
-use gpui::{AnyElement, Context, ElementId, SharedString, div, px};
+use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, px};
 
-use super::{HubView, InstallationState, Reload, SETTINGS_FIELD_CONTEXT, WorkspaceEntry};
+use super::{
+    HubView, InstallationState, Reload, SETTINGS_FIELD_CONTEXT, SessionRow, WorkspaceEntry,
+};
 use crate::machine::{self, Link};
 use crate::pi::CheckError;
 use crate::remote_path;
+use crate::sessions;
 use crate::settings::{self, Settings};
 use crate::setups::{self, PiSetup, SetupKey};
 use crate::text_input::TextInput;
@@ -53,6 +56,7 @@ impl HubView {
 
     /// The connection changed, or what a pi there does.
     fn link_changed(&mut self, host: &str, cx: &mut Context<Self>) {
+        self.list_settled_sessions(host, cx);
         let link = machine::get(host).link();
         let before = self.links.insert(host.to_string(), link.clone());
         if link == Link::Connected && before.as_ref() != Some(&link) {
@@ -114,16 +118,141 @@ impl HubView {
         cx.notify();
     }
 
-    /// Something about a machine spins: its connection, or a session there
-    /// that works without a tab here.
+    /// A pi without a tab here is done: its session has a new age now, and
+    /// one that was closed right after its first message has a file.
+    fn list_settled_sessions(&mut self, host: &str, cx: &mut Context<Self>) {
+        let working: HashSet<PathBuf> = machine::get(host)
+            .activities()
+            .into_iter()
+            .filter(|(_, activity)| activity.running)
+            .map(|(session, _)| remote_path::join(host, session))
+            .collect();
+        let before = self
+            .working_elsewhere
+            .insert(host.to_string(), working.clone())
+            .unwrap_or_default();
+        let settled: Vec<&PathBuf> = before.difference(&working).collect();
+        let changed: Vec<PathBuf> = self
+            .workspaces
+            .iter()
+            .filter(|entry| {
+                settled.iter().any(|session| {
+                    entry.sessions.iter().any(|listed| listed.path == **session)
+                        || self
+                            .left_sessions
+                            .iter()
+                            .any(|left| left.workspace == entry.path && left.file == **session)
+                })
+            })
+            .map(|entry| entry.path.clone())
+            .collect();
+        for project in changed {
+            self.load_sessions(&project, cx);
+        }
+    }
+
+    /// What pi does in the sessions of a project that have no tab here.
+    pub(super) fn activity_without_tab(
+        &self,
+        entry: &WorkspaceEntry,
+        cx: &gpui::App,
+    ) -> machine::Activity {
+        let mut all = machine::Activity::default();
+        let Some(host) = remote_path::host(&entry.path) else {
+            return all;
+        };
+        for (session, activity) in machine::get(host).activities() {
+            let session = remote_path::join(host, session);
+            let here = entry.sessions.iter().any(|listed| listed.path == session)
+                || self
+                    .left_sessions
+                    .iter()
+                    .any(|left| left.workspace == entry.path && left.file == session);
+            let open = entry
+                .chats
+                .iter()
+                .any(|chat| chat.view.read(cx).session_file() == Some(session.as_path()));
+            if here && !open {
+                all.running |= activity.running;
+                all.asks |= activity.asks;
+            }
+        }
+        all
+    }
+
+    /// Ends the pi of a session on another machine, asking first while it
+    /// works. Its tab, if it has one, closes.
+    pub(super) fn confirm_stop(
+        &mut self,
+        row: SessionRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((host, session)) = row
+            .file
+            .as_deref()
+            .and_then(remote_path::split)
+            .map(|(host, session)| (host.to_string(), session))
+        else {
+            return;
+        };
+        let working = match &row.open_chat {
+            Some(view) => view.read(cx).is_running(),
+            None => machine::get(&host)
+                .activity(&session)
+                .is_some_and(|activity| activity.running || activity.asks),
+        };
+        let answer = working.then(|| {
+            window.prompt(
+                gpui::PromptLevel::Warning,
+                &t!(
+                    "hub-stop-question",
+                    title = sessions::one_line(&row.title, 60)
+                ),
+                Some(&t!("hub-restart-about")),
+                &[t!("hub-stop").as_str(), t!("hub-cancel").as_str()],
+                cx,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(answer) = answer
+                && answer.await.ok() != Some(0)
+            {
+                return;
+            }
+            let closed = this.update(cx, |this, cx| {
+                if let Some(view) = &row.open_chat {
+                    this.close_chat(view, false, cx);
+                }
+            });
+            if closed.is_err() {
+                return;
+            }
+            let stopped = cx
+                .background_spawn(async move { machine::get(&host).stop_session(&session) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = stopped {
+                    this.notice = Some((error.to_string(), Color::Error));
+                }
+                this.load_sessions(&row.workspace, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Something about a machine spins: its connection or a list of folders.
     pub(super) fn machines_are_busy(&self) -> bool {
         self.folder_picker
             .as_ref()
             .is_some_and(|picker| picker.is_loading())
             || self.machine_watches.keys().any(|host| {
-                let machine = machine::get(host);
-                matches!(machine.link(), Link::Connecting | Link::Installing)
-                    || machine.is_working()
+                matches!(
+                    machine::get(host).link(),
+                    Link::Connecting | Link::Installing
+                )
             })
     }
 
@@ -585,7 +714,8 @@ impl HubView {
 
     fn remove_remote_setup(&mut self, name: &SharedString, cx: &mut Context<Self>) {
         let working = self.workspaces.iter().any(|entry| {
-            self.setup_key(&entry.path, cx).as_ref() == Some(name) && entry.has_running_chat(cx)
+            self.setup_key(&entry.path, cx).as_ref() == Some(name)
+                && (entry.has_running_chat(cx) || self.activity_without_tab(entry, cx).running)
         });
         if working {
             self.notice = Some((t!("hub-remove-while-running"), Color::Warning));

@@ -29,7 +29,8 @@ In `settings.json` it looks like this:
 
 On the first connection the app copies a program of about 2 MB, `pi-gpui-host`, to `~/.pi-gpui` on that machine. It needs no root, opens no port and is reached only through ssh. It starts pi, keeps it running, and answers questions about files, git and sessions. When nothing runs and nobody is connected for 10 minutes it ends.
 
-- Closing a session stops its pi. Closing the app, sleep and a lost network do not.
+- Closing a tab, closing the app, sleep and a lost network do not stop pi. To stop it, use the button on the session in the sidebar, or "Stop pi" in its menu.
+- In the sidebar a session has a spinner while pi works in an open tab, a green dot while it works without one, and an orange dot when it waits for your answer. Grey: the tab is open and pi has nothing to do.
 - A pi that has nothing to do and is not on a screen stops after 30 minutes. One that works or waits for your answer never does.
 - Every message has a number, so after a lost connection nothing is missing and nothing is sent twice.
 - `⌥⌘R` reloads pi in every project, here and on every machine; the button on a machine's row does it for that machine. Work in progress is only stopped after you confirm.
