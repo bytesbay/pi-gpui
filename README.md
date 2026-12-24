@@ -97,7 +97,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘N` | New session |
 | `⌘,` | Settings |
 | `⌘O` | Add project |
-| `⌘1` … `⌘9` | Switch to the n-th open session tab (hold `⌘` to see numbers) |
+| `⌘1` … `⌘9` | Switch to the n-th tab: a session, a file or Settings (hold `⌘` to see numbers). Drag tabs to reorder them |
 | hold `⌘` | Every project shows its `+` (new session), and a session row deletes in one click; on Windows and Linux hold `Ctrl` |
 | `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). `⌥⌘R` does it for every project, also those on other machines |
 | `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
