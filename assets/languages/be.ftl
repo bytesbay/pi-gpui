@@ -298,6 +298,7 @@ chat-hide-summary = Схаваць зводку
 chat-show-summary = Паказаць зводку
 chat-hide-thought = Схаваць разважанне
 chat-show-thought = Паказаць разважанне
+chat-open-file = Адкрыць файл
 # Under the first lines of a tool's output.
 chat-more-lines = { $count ->
     [one] … яшчэ { $count } радок
@@ -590,6 +591,8 @@ file-source = Крыніца
 file-wrap = Перанос
 file-wrap-hint-on = Доўгія радкі пераносяцца
 file-wrap-hint-off = Доўгія радкі пракручваюцца па гарызанталі
+file-changes-count = ±{ $count }
+file-changes-count-hint = Перайсці да наступнай змены з часоў HEAD
 file-find-placeholder = Пошук у гэтым файле…
 file-find-count = { $current } з { $total }
 file-find-count-more = { $current } з { $total }+

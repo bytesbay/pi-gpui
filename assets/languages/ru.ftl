@@ -298,6 +298,7 @@ chat-hide-summary = Скрыть сводку
 chat-show-summary = Показать сводку
 chat-hide-thought = Скрыть размышление
 chat-show-thought = Показать размышление
+chat-open-file = Открыть файл
 # Under the first lines of a tool's output.
 chat-more-lines = { $count ->
     [one] … ещё { $count } строка
@@ -590,6 +591,8 @@ file-source = Исходник
 file-wrap = Перенос
 file-wrap-hint-on = Длинные строки переносятся
 file-wrap-hint-off = Длинные строки прокручиваются по горизонтали
+file-changes-count = ±{ $count }
+file-changes-count-hint = Перейти к следующему изменению относительно HEAD
 file-find-placeholder = Найти в этом файле…
 file-find-count = { $current } из { $total }
 file-find-count-more = { $current } из { $total }+

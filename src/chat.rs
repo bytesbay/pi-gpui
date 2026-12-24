@@ -1,6 +1,7 @@
 //! One pi session: transcript, composer and its own `pi --mode rpc` process.
 
 mod dialog;
+mod file_target;
 mod find;
 mod log_viewer;
 pub(crate) mod mention;
@@ -30,16 +31,18 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::attachments::{self, Picture};
+use crate::drafts;
 use crate::jsonl::{JsonlMessage, JsonlProcess};
 use crate::markdown;
 use crate::pi::{self, Installation};
 use crate::plugins::{self, CommandContext, PluginEvent, PluginRegistry};
-use crate::selectable::{SelectableText, TextSelection};
+use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::sessions;
 use crate::text_input::{self, TextInput};
 use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
+use file_target::{FileTarget, FoundTarget};
 
 actions!(
     chat,
@@ -317,6 +320,10 @@ pub enum ChatEvent {
     OpenSession { workspace: PathBuf, file: PathBuf },
     /// `/login [provider]` or `/logout`: the app's provider settings.
     Login { provider: Option<String> },
+    /// An `@file` mention or the path of a file tool was clicked.
+    OpenFile { path: PathBuf, line: Option<u32> },
+    /// The clicked file is not on disk.
+    FileMissing(PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -405,6 +412,8 @@ enum Row {
     Tool {
         name: String,
         detail: String,
+        /// The file of a `read`, `write` or `edit`, opened by a click on it.
+        file: Option<FileTarget>,
         status: ToolStatus,
         output: String,
         /// Images the tool returned (e.g. `read` on a picture).
@@ -526,6 +535,8 @@ pub struct ChatView {
     plugin_calls: HashMap<String, remote::PluginCall>,
     workspace: PathBuf,
     session_file: Option<PathBuf>,
+    /// What the text in the composer is kept for (see `drafts`).
+    draft_owner: drafts::Owner,
     session_name: Option<String>,
     installation: Installation,
     connection: Connection,
@@ -617,7 +628,7 @@ pub struct ChatView {
     /// Parsed answer per assistant row, keyed by a hash of its text.
     markdown_cache: HashMap<usize, (u64, markdown::Document)>,
     selection: Entity<TextSelection>,
-    _selection_subscription: Subscription,
+    _selection_subscriptions: [Subscription; 2],
     _attach_task: Task<()>,
     animation: AnimationTicker,
     /// The extension dialog pi is waiting on.
@@ -650,10 +661,19 @@ impl ChatView {
         plugins: Entity<PluginRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let handle = remote::next_handle();
+        let draft_owner = match &session_file {
+            Some(file) => drafts::Owner::Session(file.clone()),
+            None => drafts::Owner::new_session(&workspace, &handle, cx),
+        };
         let composer = cx.new(|cx| {
-            TextInput::new(composer_placeholder(), cx)
+            let mut input = TextInput::new(composer_placeholder(), cx)
                 .with_attachments()
-                .with_mentions()
+                .with_mentions();
+            if let Some(draft) = drafts::get(&draft_owner, cx) {
+                input.set_draft(draft, cx);
+            }
+            input
         });
         // The send button's state depends on the composer text.
         let composer_subscription = cx.observe(&composer, |this, composer, cx| {
@@ -668,6 +688,7 @@ impl ChatView {
                 this.history_index = None;
                 this.history_recalled = None;
             }
+            this.save_draft(cx);
             this.sync_composer_vertical_passthrough(cx);
             cx.notify();
         });
@@ -730,11 +751,20 @@ impl ChatView {
         let link_base = workspace.clone();
         let selection =
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
-        let selection_subscription = cx.observe(&selection, |_, _, cx| cx.notify());
+        let selection_subscriptions = [
+            cx.observe(&selection, |_, _, cx| cx.notify()),
+            cx.subscribe(&selection, |this, _, event: &SelectionEvent, cx| {
+                let SelectionEvent::OpenMention(mention) = event;
+                if let Some(target) = FileTarget::from_mention(mention) {
+                    this.open_file_target(target, cx);
+                }
+            }),
+        ];
         let mut this = Self {
-            handle: remote::next_handle(),
+            handle,
             plugin_calls: HashMap::new(),
             workspace,
+            draft_owner,
             session_file,
             session_name: None,
             installation,
@@ -798,7 +828,7 @@ impl ChatView {
             _appearance_subscriptions: appearance_subscriptions,
             markdown_cache: HashMap::new(),
             selection,
-            _selection_subscription: selection_subscription,
+            _selection_subscriptions: selection_subscriptions,
             _attach_task: Task::ready(()),
             animation: AnimationTicker::default(),
             dialog: None,
@@ -855,6 +885,28 @@ impl ChatView {
 
     pub fn workspace(&self) -> &Path {
         &self.workspace
+    }
+
+    /// Opens a file named in the chat in a file tab, or shows a folder in the
+    /// system's file manager. The disk is read off the UI thread.
+    fn open_file_target(&self, target: FileTarget, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let find = cx.background_spawn(async move {
+            let found = target.find(&workspace);
+            if let FoundTarget::Folder(path) = &found {
+                crate::platform::reveal_in_file_manager(path);
+            }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let event = match find.await {
+                FoundTarget::File { path, line } => ChatEvent::OpenFile { path, line },
+                FoundTarget::Missing(path) => ChatEvent::FileMissing(path),
+                FoundTarget::Folder(_) => return,
+            };
+            this.update(cx, |_, cx| cx.emit(event)).ok();
+        })
+        .detach();
     }
 
     /// Scrolls to the newest message containing `line` (from session
@@ -1101,6 +1153,12 @@ impl ChatView {
         self._events_task = Task::ready(());
         self.connection = Connection::Failed(String::new());
         self.installation = installation;
+        if self.is_unsent_session() {
+            // The project may run on another setup now.
+            drafts::remove(&self.draft_owner, cx);
+            self.draft_owner = drafts::Owner::new_session(&self.workspace, &self.handle, cx);
+            self.save_draft(cx);
+        }
         self.fail_plugin_calls(cx);
         // Restores the composer if a question was using it; the rows go anyway.
         self.close_dialog(dialog::DialogState::Closed, &mut Vec::new(), cx);
@@ -1406,6 +1464,7 @@ impl ChatView {
                 let name = record["toolName"].as_str().unwrap_or("tool").to_string();
                 let detail = tool_detail(&record["args"]);
                 self.rows.push(Row::Tool {
+                    file: FileTarget::from_tool(&name, &record["args"]),
                     name,
                     detail,
                     status: ToolStatus::Running,
@@ -1452,6 +1511,7 @@ impl ChatView {
                 if let Some(index) = index
                     && let Some(Row::Tool {
                         name,
+                        file,
                         status,
                         output,
                         images,
@@ -1466,6 +1526,9 @@ impl ChatView {
                         if !links.contains(&link) {
                             links.push(link);
                         }
+                    }
+                    if let Some(file) = file {
+                        file.set_changed_line(&result["details"]);
                     }
                     let text = tool_result_text(name, result);
                     // Live output shows its newest lines; a finished bash
@@ -1620,6 +1683,9 @@ impl ChatView {
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
                     self.session_file = Some(PathBuf::from(file));
+                    if let drafts::Owner::Session(session) = &mut self.draft_owner {
+                        *session = PathBuf::from(file);
+                    }
                 }
             }
             "get_messages" if self.loading_history => {
@@ -1636,6 +1702,8 @@ impl ChatView {
                 self.needs_list_reset = true;
                 self.history_loaded = true;
                 self.sync_composer_vertical_passthrough(cx);
+                // A fork that has messages keeps its text like any session.
+                self.save_draft(cx);
                 self.request_stats();
             }
             "get_available_models" => {
@@ -2019,6 +2087,45 @@ impl ChatView {
         self.mention_highlight = 0;
         self.mention_scroll.scroll_to_item(0);
         cx.notify();
+    }
+
+    /// Keeps the unsent text for the next time this session is opened.
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        // An answer to a question and an old message brought back with Up are
+        // not drafts.
+        if self.composer_answers_dialog() || self.history_index.is_some() {
+            return;
+        }
+        // pi writes the file of a new session with its first message.
+        if self.is_unsent_session()
+            && self.has_prompt_history()
+            && let Some(file) = self.session_file.clone()
+        {
+            drafts::remove(&self.draft_owner, cx);
+            self.draft_owner = drafts::Owner::Session(file);
+        }
+        drafts::set(&self.draft_owner, self.composer.read(cx).draft(), cx);
+    }
+
+    fn is_unsent_session(&self) -> bool {
+        matches!(self.draft_owner, drafts::Owner::NewSession { .. })
+    }
+
+    /// A new session continues the text of one that was open, but had no
+    /// message yet, when the app quit.
+    pub fn take_over_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = drafts::take_over(&self.draft_owner, cx) {
+            self.composer
+                .update(cx, |composer, cx| composer.set_draft(draft, cx));
+        }
+    }
+
+    /// The user closes this session: without a message in it there is no way
+    /// back to it, so its text goes too.
+    pub fn discard_unsent_session(&self, cx: &mut Context<Self>) {
+        if self.is_unsent_session() {
+            drafts::remove(&self.draft_owner, cx);
+        }
     }
 
     fn has_prompt_history(&self) -> bool {
@@ -2707,6 +2814,8 @@ impl ChatView {
             self.push_notice(Tone::Warning, t!("chat-fork-cancelled"));
             return;
         }
+        // What was typed before stays with the session it was typed in.
+        self.draft_owner = drafts::Owner::new_session(&self.workspace, &self.handle, cx);
         let text = sessions::typed_text(data["text"].as_str().unwrap_or_default());
         self.composer.update(cx, |composer, cx| {
             if edit && !text.is_empty() {
@@ -3212,11 +3321,13 @@ impl ChatView {
                                 let spans = mention::find_mentions(&display)
                                     .into_iter()
                                     .map(|range| {
+                                        let token = display[range.clone()].to_string();
                                         (
                                             range,
                                             crate::selectable::SpanStyle {
                                                 color: Some(mention_color),
                                                 background: Some(mention_color.opacity(0.12)),
+                                                mention: Some(token.into()),
                                                 ..Default::default()
                                             },
                                         )
@@ -3295,6 +3406,7 @@ impl ChatView {
             Row::Tool {
                 name,
                 detail,
+                file,
                 status,
                 output,
                 images,
@@ -3369,15 +3481,34 @@ impl ChatView {
                                     .size(LabelSize::Small)
                                     .weight(FontWeight::MEDIUM),
                             )
-                            .child(
-                                div().flex_1().min_w(px(0.)).child(
-                                    Label::new(attachments::display_text(detail))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .monospace()
-                                        .truncate(),
-                                ),
-                            )
+                            .child({
+                                let label = Label::new(attachments::display_text(detail))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .monospace()
+                                    .truncate();
+                                // Only the path is clickable, not the room
+                                // right of it.
+                                h_flex().flex_1().min_w(px(0.)).child(match file.clone() {
+                                    Some(file) => div()
+                                        .id(("tool-path", index))
+                                        .min_w(px(0.))
+                                        // The hover background reaches past
+                                        // the text without moving it.
+                                        .mx(px(-3.))
+                                        .px(px(3.))
+                                        .rounded(px(3.))
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(colors.ghost_element_hover))
+                                        .tooltip(Tooltip::text(t!("chat-open-file")))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_file_target(file.clone(), cx)
+                                        }))
+                                        .child(label)
+                                        .into_any_element(),
+                                    None => label.into_any_element(),
+                                })
+                            })
                             .when_some(timing, |this, timing| {
                                 this.child(
                                     Label::new(timing)
@@ -3629,6 +3760,14 @@ impl ChatView {
                         .color(Color::Muted),
                 )
         });
+        // Assistant rows have no card padding to clear the pill's overhang,
+        // so reserve the 8 px the cards use.
+        let has_pill = sent_at.is_some() || copy_message.is_some();
+        let pill_space = if has_pill && matches!(row, Row::Assistant { .. }) {
+            ui_px(8., cx)
+        } else {
+            px(0.)
+        };
         div()
             .id(("row", index))
             .group(ROW_GROUP)
@@ -3645,8 +3784,9 @@ impl ChatView {
                         crate::settings::Settings::get(cx).content_max_width,
                         |this, width| this.max_w(px(width)),
                     )
+                    .pt(pill_space)
                     .child(content)
-                    .when(sent_at.is_some() || copy_message.is_some(), |this| {
+                    .when(has_pill, |this| {
                         // A small pill on the row's top edge, like a chat app's
                         // hover toolbar; the full date is in its tooltip.
                         this.child(
@@ -3700,7 +3840,8 @@ impl ChatView {
                         // In the row's left gutter, which is part of the row's
                         // hover area, so the button stays while the pointer moves to it.
                         let settings = crate::settings::Settings::get(cx);
-                        let top = fork_buttons_top(jump.is_some(), settings);
+                        // Level with the first text line, which the pill's space moves down.
+                        let top = pill_space + fork_buttons_top(jump.is_some(), settings);
                         let left = fork_buttons_left(settings);
                         this.child(
                             v_flex()
@@ -4562,6 +4703,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                             &block["arguments"],
                             &Value::Null,
                         ),
+                        file: FileTarget::from_tool(&name, &block["arguments"]),
                         name,
                         detail: tool_detail(&block["arguments"]),
                         status: ToolStatus::Running,
@@ -4583,6 +4725,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                 if let Some(index) = index
                     && let Some(Row::Tool {
                         name,
+                        file,
                         status,
                         output,
                         images,
@@ -4597,6 +4740,9 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         if !links.contains(&link) {
                             links.push(link);
                         }
+                    }
+                    if let Some(file) = file {
+                        file.set_changed_line(&message["details"]);
                     }
                     let text = tool_result_text(name, message);
                     *output = if is_shell(name) {
@@ -4621,6 +4767,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                 rows.push(Row::Tool {
                     name: "bash (manual)".to_string(),
                     detail: tool_detail(&json!({ "command": message["command"] })),
+                    file: None,
                     status: if message["exitCode"].as_i64() == Some(0) {
                         ToolStatus::Done
                     } else {
