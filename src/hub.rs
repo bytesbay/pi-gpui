@@ -290,6 +290,7 @@ enum ShownTab {
 enum Tab {
     Chat(gpui::EntityId),
     File(PathBuf),
+    Search,
     Settings,
 }
 
@@ -298,6 +299,7 @@ impl Tab {
         match self {
             Tab::Chat(id) => format!("{part}:chat:{id}"),
             Tab::File(path) => format!("{part}:file:{}", path.display()),
+            Tab::Search => format!("{part}:search"),
             Tab::Settings => format!("{part}:settings"),
         }
         .into()
@@ -533,9 +535,11 @@ pub struct HubView {
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
     pending_login: Option<Option<String>>,
-    /// Session search (⌘⇧F); kept when hidden, so it comes back as it was.
+    /// Session search (⌘⇧F); kept when closed, so it comes back as it was.
     search: Option<search::SearchPage>,
-    /// The search page replaces the main area.
+    /// The search has a tab.
+    search_tab: bool,
+    /// The search tab is the one on screen, unless Settings is.
     search_open: bool,
     /// Files opened from the Files panel; each keeps its tab until closed.
     file_tabs: Vec<OpenFile>,
@@ -783,6 +787,7 @@ impl HubView {
             providers: None,
             pending_login: None,
             search: None,
+            search_tab: false,
             search_open: false,
             file_tabs: Vec::new(),
             file_tabs_placement: Settings::get(cx).file_tabs,
@@ -2834,7 +2839,7 @@ impl HubView {
     }
 
     /// Every open tab, in order: as dragged, else sessions as in the
-    /// sidebar, then files, then Settings.
+    /// sidebar, then files, search and Settings.
     fn all_tabs(&self) -> Vec<Tab> {
         let chats = self
             .workspaces
@@ -2847,6 +2852,7 @@ impl HubView {
             .map(|file| Tab::File(file.path.clone()));
         let mut tabs: Vec<Tab> = chats
             .chain(files)
+            .chain(self.search_tab.then_some(Tab::Search))
             .chain(self.settings_page.is_some().then_some(Tab::Settings))
             .collect();
         // Stable: tabs never dragged keep their order, at the end.
@@ -2909,6 +2915,7 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.activate_file(path.clone(), cx),
+            Tab::Search => self.open_session_search(&SearchSessions, window, cx),
             Tab::Settings => self.open_settings(&OpenSettings, window, cx),
         }
     }
@@ -2921,6 +2928,7 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.close_file_tab(path, cx),
+            Tab::Search => self.close_session_search(cx),
             Tab::Settings => self.close_settings(cx),
         }
     }
@@ -2966,6 +2974,17 @@ impl HubView {
                     close: t!("hub-close-file"),
                 }
             }
+            Tab::Search => TabFace {
+                title: self
+                    .search
+                    .as_ref()
+                    .and_then(|page| page.tab_title())
+                    .unwrap_or_else(|| t!("search-title")),
+                tooltip: Some(t!("search-title")),
+                marker: icon(IconName::Search),
+                is_active: matches!(self.shown_tab(), ShownTab::Search),
+                close: t!("search-close-search"),
+            },
             Tab::Settings => TabFace {
                 title: t!("hub-settings"),
                 tooltip: None,
@@ -4127,8 +4146,8 @@ impl HubView {
         cx.notify();
     }
 
-    /// ⌘W: closes the tab on screen, a session or Settings; in the file pane
-    /// the file tab that has the keyboard.
+    /// ⌘W: closes the tab on screen; in the file pane the file tab that has
+    /// the keyboard.
     fn close_active_chat(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
         let pane_focused = self.file_tabs_placement == FileTabsPlacement::Pane
             && self
@@ -4149,6 +4168,7 @@ impl HubView {
         }
         match self.shown_tab() {
             ShownTab::Settings => self.close_settings(cx),
+            ShownTab::Search => self.close_session_search(cx),
             ShownTab::File(path) => self.close_file_tab(&path, cx),
             _ => {
                 if let Some(view) = self.active_chat.clone() {
