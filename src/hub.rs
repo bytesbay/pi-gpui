@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use futures::channel::oneshot;
 use gpui::{
@@ -545,6 +546,9 @@ pub struct HubView {
     /// fresh one.
     reloading: HashSet<PathBuf>,
     _save_task: Task<()>,
+    /// Counts the saves of `state.json`, and the last one that was written.
+    saves: u64,
+    newest_save: Arc<Mutex<u64>>,
     animation: AnimationTicker,
 }
 
@@ -770,6 +774,8 @@ impl HubView {
             _open_task: Task::ready(()),
             reloading: HashSet::new(),
             _save_task: Task::ready(()),
+            saves: 0,
+            newest_save: Arc::default(),
             animation: AnimationTicker::default(),
         };
 
@@ -2408,7 +2414,18 @@ impl HubView {
                 .map(|entry| &entry.path)
                 .collect::<Vec<_>>(),
         });
-        let write = cx.background_spawn(async move { write_atomically(&state_path, &state) });
+        self.saves += 1;
+        let (number, newest) = (self.saves, self.newest_save.clone());
+        let write = cx.background_spawn(async move {
+            // Saves right after each other run at the same time: they take
+            // turns with the temporary file, and the newest one stays.
+            let mut newest = newest.lock().unwrap_or_else(|error| error.into_inner());
+            if number < *newest {
+                return Ok(());
+            }
+            *newest = number;
+            write_atomically(&state_path, &state)
+        });
         self._save_task = cx.spawn(async move |this, cx| {
             if let Err(error) = write.await {
                 eprintln!("pi-gpui: saving workspaces failed: {error}");
