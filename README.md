@@ -99,7 +99,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘O` | Add project |
 | `⌘1` … `⌘9` | Switch to the n-th open session tab (hold `⌘` to see numbers) |
 | hold `⌘` | Every project shows its `+` (new session), and a session row deletes in one click; on Windows and Linux hold `Ctrl` |
-| `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). File → Reload All Sessions reloads every project |
+| `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). `⌥⌘R` does it for every project, also those on other machines |
 | `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
 | `⌘B` / `⌘R` | Show or hide the left / right panel |
 | `⌘⇧T` | Session tree |
@@ -163,7 +163,7 @@ Every open session still runs its own pi. Setups are listed under **Settings →
 
 The agent folder is passed to pi as `PI_CODING_AGENT_DIR`, so `pi --agent-dir ~/.pi/work` in a terminal sees the same accounts and sessions. A project keeps its old sessions in the list when it moves to another setup; new sessions are saved in the agent folder of its current setup.
 
-Reloading is per project: `⌘⇧R` and the button on the project row restart the open sessions of that project with a freshly checked pi of its setup. File → Reload All Sessions does it for every project.
+Reloading is per project: `⌘⇧R` and the button on the project row restart the open sessions of that project with a freshly checked pi of its setup. `⌥⌘R` (File → Reload All Sessions) does it for every project, here and on other machines.
 
 Two Claude subscriptions, for example: make a setup for each with its own agent folder, then log each one in, either in a terminal
 

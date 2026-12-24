@@ -833,6 +833,7 @@ remote-connected = 已连接到 { $host }
 remote-connecting = 正在连接 { $host }…
 remote-installing = 正在设置 { $host }…
 remote-retry = 重新连接
+remote-reload = 重新加载这台机器上的 pi 和已打开的会话
 remote-add-project = 添加项目
 remote-no-projects = 还没有项目
 remote-folder-placeholder = 那台机器上的文件夹

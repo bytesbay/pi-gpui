@@ -190,6 +190,11 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new(
+            &crate::keys::binding("alt-cmd-r"),
+            ReloadAllSessions,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
             &crate::keys::binding("cmd-shift-f"),
             SearchSessions,
             Some(KEY_CONTEXT),
@@ -303,6 +308,15 @@ struct SessionRow {
     /// "3h" for listed sessions.
     age: Option<String>,
     hidden: bool,
+}
+
+/// Which open sessions get a fresh pi.
+#[derive(Clone)]
+enum Reload {
+    Project(PathBuf),
+    /// Those of a setup, here one on another machine.
+    Setup(SetupKey),
+    Everything,
 }
 
 struct SessionMenu {
@@ -873,18 +887,18 @@ impl HubView {
     /// reopening each one. Other projects keep working.
     fn reload_sessions(&mut self, _: &ReloadSessions, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(project) = self.viewed_project(cx) {
-            self.reload_project_sessions(Some(project), window, cx);
+            self.reload(Reload::Project(project), window, cx);
         }
     }
 
-    /// The same for every project (File → Reload All Sessions).
+    /// ⌥⌘R: the same for every project, here and on every machine.
     fn reload_all_sessions(
         &mut self,
         _: &ReloadAllSessions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reload_project_sessions(None, window, cx);
+        self.reload(Reload::Everything, window, cx);
     }
 
     /// ⌘+ / ⌘− make the messages and the code in them a point bigger or
@@ -920,27 +934,34 @@ impl HubView {
             .collect()
     }
 
+    fn is_reloaded_by(&self, reload: &Reload, project: &Path, cx: &App) -> bool {
+        match reload {
+            Reload::Project(reloaded) => reloaded == project,
+            Reload::Setup(key) => self.setup_key(project, cx) == *key,
+            Reload::Everything => true,
+        }
+    }
+
     /// Asks first when pi is working in a session that would be restarted.
-    fn reload_project_sessions(
-        &mut self,
-        project: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let chats = self.chats_of(project.as_deref());
-        let busy = match &project {
-            Some(project) => self.reloading.contains(project),
-            None => !self.reloading.is_empty(),
-        };
-        if chats.is_empty() || busy {
+    fn reload(&mut self, reload: Reload, window: &mut Window, cx: &mut Context<Self>) {
+        let entries: Vec<&WorkspaceEntry> = self
+            .workspaces
+            .iter()
+            .filter(|entry| self.is_reloaded_by(&reload, &entry.path, cx))
+            .collect();
+        if entries
+            .iter()
+            .any(|entry| self.reloading.contains(&entry.path))
+        {
             return;
         }
-        let running = chats
+        let running = entries
             .iter()
-            .filter(|chat| chat.read(cx).is_running())
+            .flat_map(|entry| &entry.chats)
+            .filter(|chat| chat.view.read(cx).is_running())
             .count();
         if running == 0 {
-            self.restart_sessions(project, cx);
+            self.reload_now(reload, cx);
             return;
         }
         let question = t!("hub-reload-question", count = running);
@@ -953,27 +974,43 @@ impl HubView {
         );
         cx.spawn(async move |this, cx| {
             if answer.await.ok() == Some(0) {
-                this.update(cx, |this, cx| this.restart_sessions(project, cx))
-                    .ok();
+                this.update(cx, |this, cx| this.reload_now(reload, cx)).ok();
             }
         })
         .detach();
     }
 
     /// Checks pi again (it may have been updated), then restarts the open
-    /// sessions of `project`, or of every project, with it. Each setup is
-    /// checked once.
-    fn restart_sessions(&mut self, project: Option<PathBuf>, cx: &mut Context<Self>) {
-        let projects = self
+    /// sessions with it. Each setup is checked once, also a machine without
+    /// an open session: its pi may be another one by now.
+    fn reload_now(&mut self, reload: Reload, cx: &mut Context<Self>) {
+        let projects: Vec<PathBuf> = self
             .workspaces
             .iter()
-            .filter(|entry| {
-                project
-                    .as_ref()
-                    .is_none_or(|project| *project == entry.path)
-            })
+            .filter(|entry| self.is_reloaded_by(&reload, &entry.path, cx))
             .map(|entry| entry.path.clone())
             .collect();
+        self.stop_idle_elsewhere(&projects, cx);
+        let restarted: Vec<SetupKey> = self
+            .workspaces
+            .iter()
+            .filter(|entry| !entry.chats.is_empty() && projects.contains(&entry.path))
+            .map(|entry| self.setup_key(&entry.path, cx))
+            .collect();
+        let without_sessions: Vec<SetupKey> = match &reload {
+            Reload::Project(_) => Vec::new(),
+            Reload::Setup(key) => vec![key.clone()],
+            Reload::Everything => Settings::get(cx)
+                .remote_setups
+                .iter()
+                .map(|setup| Some(setup.name.clone()))
+                .collect(),
+        };
+        for key in without_sessions {
+            if !restarted.contains(&key) {
+                self.check_setup(key, cx);
+            }
+        }
         self.restart_projects(projects, true, cx);
     }
 
@@ -3484,7 +3521,7 @@ impl HubView {
                         .on_click(cx.listener({
                             let path = path.clone();
                             move |this, _, window, cx| {
-                                this.reload_project_sessions(Some(path.clone()), window, cx)
+                                this.reload(Reload::Project(path.clone()), window, cx)
                             }
                         })),
                 )
@@ -5766,6 +5803,14 @@ impl HubView {
                 }
                 if result.is_err() {
                     idle.clear();
+                } else {
+                    let shared: Vec<PathBuf> = this
+                        .workspaces
+                        .iter()
+                        .map(|entry| entry.path.clone())
+                        .filter(|project| sharing.contains(&this.setup_key(project, cx)))
+                        .collect();
+                    this.stop_idle_elsewhere(&shared, cx);
                 }
                 if let Some(updates) = this
                     .setups
@@ -6253,6 +6298,7 @@ impl HubView {
                     .gap(px(6.))
                     .min_w(px(0.))
                     .tooltip(Tooltip::text(sessions::display_path(workspace)))
+                    .children(self.render_machine_crumb(workspace, cx))
                     .child(
                         Icon::new(IconName::Folder)
                             .size(IconSize::XSmall)

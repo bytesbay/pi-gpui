@@ -899,6 +899,7 @@ remote-connected = Verbunden mit { $host }
 remote-connecting = Verbinde mit { $host }…
 remote-installing = Richte { $host } ein…
 remote-retry = Erneut verbinden
+remote-reload = pi und die offenen Sitzungen auf diesem Rechner neu laden
 remote-add-project = Projekt hinzufügen
 remote-no-projects = Noch keine Projekte
 remote-folder-placeholder = Ordner auf diesem Rechner

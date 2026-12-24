@@ -899,6 +899,7 @@ remote-connected = Conectado a { $host }
 remote-connecting = Conectando con { $host }…
 remote-installing = Preparando { $host }…
 remote-retry = Conectar de nuevo
+remote-reload = Recargar pi y las sesiones abiertas en este equipo
 remote-add-project = Añadir proyecto
 remote-no-projects = Aún no hay proyectos
 remote-folder-placeholder = Carpeta en ese equipo

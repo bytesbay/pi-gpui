@@ -2,15 +2,15 @@
 //! sidebar with the state of its connection, the choice of a folder there,
 //! and their section on the Settings page. See `crate::setups`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt as _;
 use gpui::{AnyElement, Context, ElementId, SharedString, div, px};
 
-use super::{HubView, InstallationState, SETTINGS_FIELD_CONTEXT, WorkspaceEntry};
+use super::{HubView, InstallationState, Reload, SETTINGS_FIELD_CONTEXT, WorkspaceEntry};
 use crate::machine::{self, Link};
 use crate::pi::CheckError;
-use crate::pi_updates::CheckReason;
 use crate::remote_path;
 use crate::settings::{self, Settings};
 use crate::setups::{self, PiSetup, SetupKey};
@@ -265,21 +265,31 @@ impl HubView {
         let lost = matches!(link, Link::Lost(_));
         let name = setup.name.clone();
         let key = Some(name.clone());
-        let ready = matches!(self.installation_of(&key), InstallationState::Ready(_));
+        let reloading = matches!(self.installation_of(&key), InstallationState::Checking)
+            || self.update_work(&key).is_some()
+            || setup
+                .projects
+                .iter()
+                .any(|project| self.reloading.contains(project));
         let actions = h_flex()
             .gap(px(2.))
-            .when(!lost && ready && self.update_work(&key).is_none(), |this| {
+            // As on a project: a fresh pi for the open sessions, and a new
+            // look at its version and updates.
+            .when(!lost, |this| {
                 this.child(
                     IconButton::new(
-                        ElementId::Name(format!("remote-check:{name}").into()),
+                        ElementId::Name(format!("remote-reload:{name}").into()),
                         IconName::Refresh,
                     )
                     .size(ButtonSize::Compact)
                     .icon_size(IconSize::XSmall)
-                    .tooltip(Tooltip::text(t!("piup-check")))
+                    .loading(reloading)
+                    .tooltip(Tooltip::text(t!("remote-reload")))
                     .on_click(cx.listener({
                         let key = key.clone();
-                        move |this, _, _, cx| this.check_pi_updates(&key, CheckReason::User, cx)
+                        move |this, _, window, cx| {
+                            this.reload(Reload::Setup(key.clone()), window, cx)
+                        }
                     })),
                 )
             })
@@ -379,6 +389,50 @@ impl HubView {
             .gap(px(4.))
             .children(content)
             .into_any_element()
+    }
+
+    /// Ends the pi processes on other machines that wait for nobody. Their
+    /// sessions would come back with the old pi, extensions and settings.
+    pub(super) fn stop_idle_elsewhere(&self, projects: &[PathBuf], cx: &mut Context<Self>) {
+        let mut machines: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for project in projects {
+            if let Some((host, path)) = remote_path::split(project) {
+                machines.entry(host.to_string()).or_default().push(path);
+            }
+        }
+        for (host, folders) in machines {
+            cx.background_spawn(async move { machine::get(&host).stop_idle(&folders) })
+                .detach();
+        }
+    }
+
+    /// Before the project in the title bar: the machine it is on.
+    pub(super) fn render_machine_crumb(
+        &self,
+        project: &Path,
+        cx: &gpui::App,
+    ) -> Option<AnyElement> {
+        let host = remote_path::host(project)?;
+        let name = self
+            .setup_key(project, cx)
+            .unwrap_or_else(|| host.to_string().into());
+        Some(
+            h_flex()
+                .flex_none()
+                .gap(px(6.))
+                .child(
+                    Icon::new(IconName::Server)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                )
+                .child(Label::new(name).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(IconSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(super) fn add_remote_project(
@@ -549,7 +603,7 @@ impl HubView {
         let setups = Settings::get(cx).remote_setups.clone();
         let mut rows: Vec<AnyElement> = vec![
             div()
-                .pb(px(10.))
+                .py(px(12.))
                 .child(
                     Label::new(t!("remote-about"))
                         .size(LabelSize::Small)
@@ -649,7 +703,7 @@ impl HubView {
         }
         rows.push(
             h_flex()
-                .pt(px(12.))
+                .py(px(12.))
                 .gap(px(8.))
                 .child(
                     div()
