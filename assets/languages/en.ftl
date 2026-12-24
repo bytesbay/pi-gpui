@@ -910,6 +910,7 @@ remote-connected = Connected to { $host }
 remote-connecting = Connecting to { $host }…
 remote-installing = Setting up { $host }…
 remote-retry = Connect again
+remote-reload = Reload pi and the open sessions on this machine
 remote-add-project = Add project
 remote-no-projects = No projects yet
 remote-folder-placeholder = Folder on that machine

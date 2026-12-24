@@ -32,6 +32,7 @@ On the first connection the app copies a program of about 2 MB, `pi-gpui-host`, 
 - Closing a session stops its pi. Closing the app, sleep and a lost network do not.
 - A pi that has nothing to do and is not on a screen stops after 30 minutes. One that works or waits for your answer never does.
 - Every message has a number, so after a lost connection nothing is missing and nothing is sent twice.
+- `⌥⌘R` reloads pi in every project, here and on every machine; the button on a machine's row does it for that machine. Work in progress is only stopped after you confirm.
 - When the server itself restarts, pi's work stops. The session is saved; reload it (`⌘⇧R`) and tell pi to go on.
 - A session is open in one window at a time. Opening it on a second computer takes it over. A pi you start in a terminal there does not know about this, so do not use one session in both at once.
 - Files you attach are copied to `~/.pi-gpui/uploads` and deleted after 30 days.

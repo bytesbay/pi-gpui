@@ -913,6 +913,7 @@ remote-connected = Połączono z { $host }
 remote-connecting = Łączenie z { $host }…
 remote-installing = Przygotowywanie { $host }…
 remote-retry = Połącz ponownie
+remote-reload = Wczytaj ponownie pi i otwarte sesje na tym komputerze
 remote-add-project = Dodaj projekt
 remote-no-projects = Nie ma jeszcze projektów
 remote-folder-placeholder = Folder na tamtym komputerze

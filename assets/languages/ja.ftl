@@ -879,6 +879,7 @@ remote-connected = { $host } に接続済み
 remote-connecting = { $host } に接続中…
 remote-installing = { $host } を準備中…
 remote-retry = 再接続
+remote-reload = このマシンの pi と開いているセッションを再読み込み
 remote-add-project = プロジェクトを追加
 remote-no-projects = プロジェクトはまだありません
 remote-folder-placeholder = そのマシンのフォルダー

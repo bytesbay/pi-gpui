@@ -244,6 +244,26 @@ impl Machine {
         state.ready && state.overview.values().any(|activity| activity.running)
     }
 
+    /// Ends the pi processes in `folders` that do nothing and are on nobody's
+    /// screen. Blocking.
+    pub fn stop_idle(&self, folders: &[PathBuf]) {
+        let Ok(answer) = self.request("pi.list", json!({})) else {
+            return;
+        };
+        for pi in answer["pis"].as_array().into_iter().flatten() {
+            let ours = pi["cwd"]
+                .as_str()
+                .is_some_and(|cwd| folders.iter().any(|folder| folder.as_os_str() == cwd));
+            let idle = pi["ended"].is_null()
+                && pi["running"] == false
+                && pi["attached"] == false
+                && pi["questions"] == 0;
+            if ours && idle {
+                let _ = self.request("pi.stop", json!({ "pi": pi["pi"] }));
+            }
+        }
+    }
+
     /// Gets a word whenever `link` or an `activity` changes.
     pub fn watch(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded();
