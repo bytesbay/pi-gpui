@@ -424,16 +424,12 @@ impl ChatView {
 
 /// The file, or its last `MAX_FILE_BYTES` and how many bytes came before.
 fn read_tail(path: &Path) -> Result<(String, u64), String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-
-    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    let size = crate::place::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len;
     let skip = size.saturating_sub(MAX_FILE_BYTES);
-    file.seek(SeekFrom::Start(skip))
-        .map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
+    let bytes =
+        crate::place::read_from(path, skip, MAX_FILE_BYTES).map_err(|error| error.to_string())?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     // Start at a whole line when the head was skipped.
     if skip > 0
@@ -446,7 +442,7 @@ fn read_tail(path: &Path) -> Result<(String, u64), String> {
 
 /// The log file itself, or the text in a temporary file.
 fn open_log_in_editor(file: Option<&Path>, text: &str) {
-    if let Some(file) = file {
+    if let Some(file) = file.filter(|file| !crate::remote_path::is_remote(file)) {
         crate::platform::open_in_editor(file);
         return;
     }

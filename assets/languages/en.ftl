@@ -895,3 +895,56 @@ setups-projects = { $count ->
 setups-extras = Variables: { $variables }, arguments: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Accounts of
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Other machines
+remote-about = pi runs on another machine and the app connects to it with ssh. pi goes on working there when you close the app or lose the connection. Signing in with ssh must work without a password. On the first connection the app puts a small helper program into ~/.pi-gpui on that machine; deleting the folder removes it.
+remote-new = Add machine
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Address for ssh
+remote-field-pi-placeholder = pi, as found on that machine
+remote-connected = Connected to { $host }
+remote-connecting = Connecting to { $host }…
+remote-installing = Setting up { $host }…
+remote-retry = Connect again
+remote-add-project = Add project
+remote-no-projects = No projects yet
+remote-folder-placeholder = Folder on that machine
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Add a project on { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = no pi
+remote-not-a-folder = That is not a folder.
+remote-offline-title = No connection to { $host }
+remote-chip-offline = { $host }: no connection
+remote-try-in-a-terminal = Try it in a terminal
+remote-setups-not-a-list = "remote_setups" must be a list of setups.
+remote-setups-no-host = Setup { $number } in "remote_setups" has no "host" that ssh can use, so it is left out.
+remote-upload-failed = { $file } could not be copied to { $host }: { $error }
+remote-upload-folder = { $file } is a folder. Only files can be attached to a session on another machine.
+remote-upload-too-big = { $file } is too big to attach. Files up to 100 MB can be copied to another machine.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = No connection. pi goes on working on { $host }; connecting again…
+remote-chat-sending = Sending
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = No connection to { $host }: { $reason }
+machine-no-answer = { $host } does not answer.
+machine-lost = The connection to { $host } was lost.
+machine-no-login = { $host } refused to sign in. ssh must work with a key, without a password.
+machine-unknown-host-key = ssh does not know the key of { $host } yet. Connect once with ssh in a terminal and confirm it.
+machine-no-ssh = ssh could not be started: { $error }
+machine-other-version = { $host } has a helper of another version of the app that is still working. Update the app on both computers.
+machine-unknown-system = { $host } runs { $system }. pi can run there for the app only on macOS and Linux (x86_64 and arm64).
+machine-program-missing = The helper for { $target } is missing from this build of the app.
+machine-install-failed = The helper could not be started on { $host }.
+machine-pi-gone = pi stopped while there was no connection, for example because the machine was restarted. The session is saved; reload it to go on.
+
+# After "pi stopped": why.
+machine-pi-taken = This session was opened in another window or on another computer.
+machine-wrong-project = This project is on a machine that no setup names any more.
+pi-not-found-there = pi was not found on { $host }. Install it there, or set its path in Settings.

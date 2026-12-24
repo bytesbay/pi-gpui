@@ -30,6 +30,7 @@ use crate::plugins::{
     CommandContext, PluginEvent, PluginRegistry, PluginReply, PluginRequest, PluginSetting,
     RunPluginCommand, SettingKind,
 };
+use crate::remote_path;
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
     self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Settings, ThemeChoice, ThemeMode,
@@ -70,7 +71,9 @@ actions!(
     ]
 );
 
+mod folder_picker;
 mod login;
+mod remote_setups;
 mod search;
 mod setups_page;
 
@@ -129,6 +132,7 @@ pub fn traffic_light_position(settings: &Settings) -> Point<Pixels> {
 const TRAFFIC_LIGHT_PADDING: f32 = 84.;
 
 pub fn bind_keys(cx: &mut App) {
+    folder_picker::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new(
             &crate::keys::binding("cmd-o"),
@@ -319,11 +323,13 @@ impl Renaming {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What the open popover offers to update; pi and extensions are those of a
+/// setup, here or on another machine.
+#[derive(Clone, PartialEq, Eq)]
 enum UpdatePopover {
     App,
-    Pi,
-    Extensions,
+    Pi(SetupKey),
+    Extensions(SetupKey),
 }
 
 /// Text fields of the open Settings page (the other controls need no state).
@@ -334,6 +340,9 @@ struct SettingsPage {
     plugin_fields: std::collections::HashMap<String, Entity<TextInput>>,
     /// The fields of each setup, by setup name and field.
     setup_fields: HashMap<String, Entity<TextInput>>,
+    remote_fields: HashMap<String, Entity<TextInput>>,
+    /// The machine of the setup to add.
+    new_host: Entity<TextInput>,
     scroll: ScrollHandle,
 }
 
@@ -514,12 +523,19 @@ pub struct HubView {
 
     update_popover: Option<UpdatePopover>,
     update_popover_closed_at: Option<std::time::Instant>,
-    /// What `pi update` is doing right now.
-    pi_updating: Option<String>,
+    /// The setup `pi update` runs for right now, and what it does.
+    pi_updating: Option<(SetupKey, String)>,
     /// The setup whose providers Settings shows and logs in to.
     providers_setup: SetupKey,
     /// `pi_setups` as the app last acted on it, to see what an edit changed.
     known_setups: Vec<PiSetup>,
+    /// Hears about the connection to each machine of `remote_setups`.
+    machine_watches: HashMap<String, Task<()>>,
+    /// The last known state of each connection.
+    links: HashMap<String, crate::machine::Link>,
+    /// Remote projects that were unfolded when the app was used last.
+    expanded_elsewhere: HashSet<PathBuf>,
+    folder_picker: Option<folder_picker::FolderPicker>,
     focus_handle: FocusHandle,
     plugins: Entity<PluginRegistry>,
     _plugin_subscriptions: Vec<Subscription>,
@@ -574,10 +590,14 @@ impl HubView {
                 this.file_tabs_placement = placement;
                 this.apply_file_tabs_placement(cx);
             }
-            if Settings::get(cx).pi_setups != this.known_setups {
+            let changed = !Settings::get(cx).all_setups().eq(&this.known_setups);
+            if changed {
+                this.watch_machines(cx);
                 this.setups_changed(cx);
+                this.sync_remote_projects(cx);
             }
             this.ensure_setup_fields(cx);
+            this.ensure_remote_fields(cx);
             cx.notify();
         })
         .detach();
@@ -589,7 +609,15 @@ impl HubView {
             let failed: Vec<SetupKey> = this
                 .setups
                 .iter()
-                .filter(|(_, setup)| matches!(setup.installation, InstallationState::Failed(_)))
+                .filter(|(_, setup)| match &setup.installation {
+                    // Checked when the connection is back.
+                    InstallationState::Failed(pi::CheckError::Unreachable { host, .. }) => {
+                        crate::machine::get(host).retry_unless_refused();
+                        false
+                    }
+                    InstallationState::Failed(_) => true,
+                    _ => false,
+                })
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in failed {
@@ -730,7 +758,11 @@ impl HubView {
             update_popover_closed_at: None,
             pi_updating: None,
             providers_setup: None,
-            known_setups: Settings::get(cx).pi_setups.clone(),
+            known_setups: Settings::get(cx).all_setups().cloned().collect(),
+            machine_watches: HashMap::new(),
+            links: HashMap::new(),
+            expanded_elsewhere: HashSet::new(),
+            folder_picker: None,
             focus_handle: cx.focus_handle(),
             plugins,
             _plugin_subscriptions: plugin_subscriptions,
@@ -757,6 +789,13 @@ impl HubView {
             .as_deref()
             .map(load_hidden_sessions)
             .unwrap_or_default();
+        this.expanded_elsewhere = this
+            .state_path
+            .as_deref()
+            .map(load_expanded_elsewhere)
+            .unwrap_or_default();
+        this.watch_machines(cx);
+        this.sync_remote_projects(cx);
         if let Some(path) = initial_workspace {
             this.add_workspace(path.clone(), cx);
             this.pending_open = Some((path, None));
@@ -1010,7 +1049,8 @@ impl HubView {
     /// the setups that changed and moves the affected projects over: open
     /// sessions restart, unless pi is working in one of them.
     fn setups_changed(&mut self, cx: &mut Context<Self>) {
-        let old = std::mem::replace(&mut self.known_setups, Settings::get(cx).pi_setups.clone());
+        let new: Vec<PiSetup> = Settings::get(cx).all_setups().cloned().collect();
+        let old = std::mem::replace(&mut self.known_setups, new);
         let new = self.known_setups.clone();
         let launch_in = |setups: &[PiSetup], key: &SetupKey| {
             setups::named(setups, key).map(|setup| setup.launch.clone())
@@ -1113,12 +1153,20 @@ impl HubView {
         self.installation_of(&self.viewed_setup(cx))
     }
 
-    /// The updates found for the setup in view.
-    fn pi_updates(&self, cx: &App) -> pi_updates::Updates {
+    /// The updates found for a setup.
+    fn updates_of(&self, key: &SetupKey) -> pi_updates::Updates {
         self.setups
-            .get(&self.viewed_setup(cx))
+            .get(key)
             .map(|setup| setup.updates.clone())
             .unwrap_or_default()
+    }
+
+    /// The setup the footer is about: a pi of this computer, whatever is in
+    /// view. The others have their version next to their machine.
+    fn footer_setup(&self, cx: &App) -> SetupKey {
+        self.viewed_project(cx)
+            .filter(|project| !remote_path::is_remote(project))
+            .and_then(|project| self.setup_key(&project, cx))
     }
 
     fn set_installation(&mut self, key: &SetupKey, state: InstallationState, cx: &mut App) {
@@ -1218,8 +1266,7 @@ impl HubView {
         let mut keys: Vec<SetupKey> = vec![None];
         keys.extend(
             Settings::get(cx)
-                .pi_setups
-                .iter()
+                .all_setups()
                 .map(|setup| Some(setup.name.clone())),
         );
         self.setups.retain(|key, _| keys.contains(key));
@@ -1328,7 +1375,12 @@ impl HubView {
     }
 
     fn add_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = platform::canonical(&path).unwrap_or(path);
+        // Not on a remote path: this runs on the UI thread.
+        let path = if remote_path::is_remote(&path) {
+            path
+        } else {
+            platform::canonical(&path).unwrap_or(path)
+        };
         if let Some(entry) = self.entry_mut(&path) {
             entry.expanded = true;
         } else {
@@ -1382,12 +1434,19 @@ impl HubView {
     }
 
     fn remove_workspace(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+        if self.close_workspace(workspace, cx) && remote_path::is_remote(workspace) {
+            self.remove_remote_project(workspace, cx);
+        }
+    }
+
+    /// Takes a project out of the sidebar; false while pi works in it.
+    fn close_workspace(&mut self, workspace: &Path, cx: &mut Context<Self>) -> bool {
         let Some(index) = self
             .workspaces
             .iter()
             .position(|entry| entry.path == workspace)
         else {
-            return;
+            return true;
         };
         if self.workspaces[index].has_running_chat(cx) {
             self.notice = Some((
@@ -1398,7 +1457,7 @@ impl HubView {
                 Color::Warning,
             ));
             cx.notify();
-            return;
+            return false;
         }
         // Dropping the chats closes their pi processes. Session files stay untouched.
         let removed = self.workspaces.remove(index);
@@ -1416,6 +1475,7 @@ impl HubView {
         }
         self.save(cx);
         cx.notify();
+        true
     }
 
     /// Moves a project to `target`'s place in the sidebar, like Zed does for
@@ -1429,11 +1489,13 @@ impl HubView {
             return;
         };
         let target = target.min(self.workspaces.len() - 1);
-        if from == target {
+        // A project stays on its machine.
+        if from == target || !self.same_group(workspace, &self.workspaces[target].path, cx) {
             return;
         }
         let entry = self.workspaces.remove(from);
         self.workspaces.insert(target, entry);
+        self.save_remote_order(cx);
         self.save(cx);
         cx.notify();
     }
@@ -1461,7 +1523,10 @@ impl HubView {
             let summaries = listing.await;
             this.update(cx, |this, cx| {
                 if let Some(entry) = this.entry_mut(&path) {
-                    entry.sessions = summaries;
+                    // Without a connection the last known list stays.
+                    if let Ok(summaries) = summaries {
+                        entry.sessions = summaries;
+                    }
                     entry.sessions_state = SessionsState::Loaded;
                     entry.refreshing = false;
                     cx.notify();
@@ -1551,6 +1616,13 @@ impl HubView {
         let key = self.setup_key(workspace, cx);
         let installation = match self.installation_of(&key) {
             InstallationState::Ready(installation) => installation.clone(),
+            // Connecting to a machine takes a moment; what was asked for opens
+            // when it is there.
+            InstallationState::Checking if activate && remote_path::is_remote(workspace) => {
+                self.pending_open = Some((workspace.to_path_buf(), session));
+                cx.notify();
+                return None;
+            }
             InstallationState::Checking => {
                 self.notice = Some((t!("hub-pi-being-checked"), Color::Warning));
                 cx.notify();
@@ -1951,7 +2023,7 @@ impl HubView {
             projects
                 .into_iter()
                 .map(|path| {
-                    let sessions = sessions::list_sessions(&path, limit);
+                    let sessions = sessions::list_sessions(&path, limit).unwrap_or_default();
                     (path, sessions)
                 })
                 .collect::<Vec<_>>()
@@ -2319,10 +2391,22 @@ impl HubView {
             "docks": self.docks.to_json(),
             "filePaneWidth": self.file_pane_width,
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
-            "workspaces": self.workspaces.iter().map(|entry| json!({
-                "path": entry.path,
-                "expanded": entry.expanded,
-            })).collect::<Vec<_>>(),
+            "workspaces": self
+                .workspaces
+                .iter()
+                .filter(|entry| !remote_path::is_remote(&entry.path))
+                .map(|entry| json!({
+                    "path": entry.path,
+                    "expanded": entry.expanded,
+                }))
+                .collect::<Vec<_>>(),
+            // The projects themselves are in `remote_setups`.
+            "expandedElsewhere": self
+                .workspaces
+                .iter()
+                .filter(|entry| entry.expanded && remote_path::is_remote(&entry.path))
+                .map(|entry| &entry.path)
+                .collect::<Vec<_>>(),
         });
         let write = cx.background_spawn(async move { write_atomically(&state_path, &state) });
         self._save_task = cx.spawn(async move |this, cx| {
@@ -2344,7 +2428,12 @@ impl HubView {
         self.setups
             .values()
             .any(|setup| matches!(setup.installation, InstallationState::Checking))
-            || self.footer_work(cx).is_some()
+            || self.pi_updating.is_some()
+            || self.machines_are_busy()
+            || self
+                .setups
+                .values()
+                .any(|setup| setup.update_check.is_shown())
             || !self.reloading.is_empty()
             || self.opening_session.is_some()
             || self.plugins.read(cx).has_busy_status()
@@ -2361,8 +2450,11 @@ impl HubView {
     fn render_sessions_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut workspaces = Vec::with_capacity(self.workspaces.len());
         for (index, entry) in self.workspaces.iter().enumerate() {
-            workspaces.push(self.render_workspace(index, entry, cx));
+            if !remote_path::is_remote(&entry.path) {
+                workspaces.push(self.render_workspace(index, entry, cx));
+            }
         }
+        workspaces.extend(self.render_remote_groups(cx));
         let projects = div()
             .relative()
             .flex_1()
@@ -3414,7 +3506,10 @@ impl HubView {
                     .weight(FontWeight::MEDIUM)
                     .truncate(),
             )
-            .children(self.render_setup_tag(&path, cx))
+            // The group above names the setup of a remote project.
+            .when(!remote_path::is_remote(&path), |this| {
+                this.children(self.render_setup_tag(&path, cx))
+            })
             .when_some(status, |this, status| this.end_slot(status))
             // While ⌘ is held the row keeps only its new-session button, in
             // the same place: hovering must not swap it for "remove" under
@@ -3422,7 +3517,11 @@ impl HubView {
             .when(!self.command_held, |this| this.end_hover_slot(row_actions))
             // The path would cover the project's menu.
             .when(!menu_open, |this| {
-                this.tooltip(Tooltip::text(path.display().to_string()))
+                this.tooltip(Tooltip::text(if remote_path::is_remote(&path) {
+                    sessions::display_path(&path)
+                } else {
+                    path.display().to_string()
+                }))
             })
             .on_click(cx.listener({
                 let path = path.clone();
@@ -3612,11 +3711,22 @@ impl HubView {
             .open_chat
             .as_ref()
             .is_some_and(|view| view.read(cx).is_running());
+        // A pi on another machine may work without a tab here.
+        let elsewhere = row
+            .file
+            .as_deref()
+            .filter(|_| row.open_chat.is_none())
+            .and_then(remote_path::split)
+            .and_then(|(host, file)| crate::machine::get(host).activity(&file));
+        let asks = elsewhere.is_some_and(|activity| activity.asks);
+        let is_running = is_running || elsewhere.is_some_and(|activity| activity.running);
         let is_busy = row.file.as_ref().is_some_and(|file| {
             self.opening_session.as_ref() == Some(file) || self.renaming_sessions.contains(file)
         });
 
-        let marker = if is_running || is_busy {
+        let marker = if asks {
+            Indicator::dot(Color::Warning).into_any_element()
+        } else if is_running || is_busy {
             Spinner::new()
                 .size(IconSize::XSmall)
                 .color(if is_running {
@@ -4170,6 +4280,34 @@ impl HubView {
             }
             view.update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
+        if let Some((host, there)) = remote_path::split(&file) {
+            let (host, workspace) = (host.to_string(), row.workspace.clone());
+            let trash = cx.background_spawn(async move {
+                crate::machine::get(&host).request("fs.trash", json!({ "path": there }))
+            });
+            cx.spawn(async move |this, cx| {
+                let trashed = trash.await;
+                this.update(cx, |this, cx| {
+                    match trashed {
+                        Ok(_) => {
+                            this.hidden_sessions.remove(&file);
+                            drafts::remove(&drafts::Owner::Session(file), cx);
+                            this.save(cx);
+                        }
+                        Err(error) => {
+                            this.notice =
+                                Some((t!("hub-could-not-delete", error = error), Color::Warning));
+                        }
+                    }
+                    this.load_sessions(&workspace, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
         match platform::move_to_trash(&file) {
             Ok(()) => {
                 self.hidden_sessions.remove(&file);
@@ -4186,6 +4324,7 @@ impl HubView {
 
     fn render_installation_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        let key = self.footer_setup(cx);
         let footer = v_flex()
             .flex_none()
             .gap(px(6.))
@@ -4196,11 +4335,11 @@ impl HubView {
         // Which setup's pi this is, unless it is the default one. A line of
         // its own: next to the version and the update buttons it gets cut.
         let footer = footer.children(
-            self.viewed_setup(cx)
+            key.clone()
                 .map(|name| h_flex().child(setups_page::setup_tag(name, cx))),
         );
         let footer = footer.children(self.render_app_update(cx));
-        match self.installation(cx) {
+        match self.installation_of(&key) {
             InstallationState::Checking => footer.child(
                 h_flex()
                     .gap(px(6.))
@@ -4209,9 +4348,9 @@ impl HubView {
             ),
             InstallationState::Ready(installation) => {
                 let untested = installation.is_untested();
-                let buttons = self.render_update_buttons(cx);
+                let buttons = self.render_update_buttons(&key, cx);
                 let check = self
-                    .footer_work(cx)
+                    .update_work(&key)
                     .is_none()
                     .then(|| self.render_check_updates_button(cx));
                 footer.child(
@@ -4234,7 +4373,12 @@ impl HubView {
             }
             InstallationState::Failed(error) => {
                 let (color, label) = match error {
-                    pi::CheckError::NotFound => (Color::Error, t!("setup-chip-not-installed")),
+                    pi::CheckError::NotFound | pi::CheckError::NotFoundThere { .. } => {
+                        (Color::Error, t!("setup-chip-not-installed"))
+                    }
+                    pi::CheckError::Unreachable { host, .. } => {
+                        (Color::Warning, t!("remote-chip-offline", host = host))
+                    }
                     pi::CheckError::VersionUnreadable { .. } => {
                         (Color::Error, t!("setup-chip-did-not-start"))
                     }
@@ -4295,6 +4439,18 @@ impl HubView {
                     major = pi::MIN_PI.major,
                     installed = installation.version.major
                 ),
+            ),
+            pi::CheckError::NotFoundThere { host } => (
+                IconName::Terminal,
+                Color::Muted,
+                t!("setup-install-title"),
+                t!("pi-not-found-there", host = host),
+            ),
+            pi::CheckError::Unreachable { host, reason } => (
+                IconName::Server,
+                Color::Warning,
+                t!("remote-offline-title", host = host),
+                reason.clone(),
             ),
             pi::CheckError::VersionUnreadable { .. } => (
                 IconName::Warning,
@@ -4372,7 +4528,24 @@ impl HubView {
         let mut actions = h_flex().gap(px(12.)).mt(px(8.));
         let details: Option<String>;
         match error {
-            pi::CheckError::NotFound => {
+            pi::CheckError::Unreachable { host, .. } => {
+                body.push(command(
+                    "copy-ssh",
+                    t!("remote-try-in-a-terminal"),
+                    format!("ssh {host}"),
+                ));
+                actions = actions.child(
+                    Button::new("remote-offline-retry", t!("remote-retry"))
+                        .icon(IconName::Refresh)
+                        .style(ButtonStyle::Tinted(TintColor::Accent))
+                        .on_click({
+                            let host = host.clone();
+                            move |_, _, _| crate::machine::get(&host).retry()
+                        }),
+                );
+                details = None;
+            }
+            pi::CheckError::NotFound | pi::CheckError::NotFoundThere { .. } => {
                 body.push(command(
                     "copy-installer",
                     t!("setup-installer"),
@@ -4515,10 +4688,13 @@ impl HubView {
                 code_font: text_field(settings.buffer_font_family.clone(), "JetBrains Mono NL", cx),
                 plugin_fields: Default::default(),
                 setup_fields: Default::default(),
+                remote_fields: Default::default(),
+                new_host: cx.new(|cx| TextInput::single_line("me@example.com".to_string(), cx)),
                 scroll: ScrollHandle::new(),
             });
             self.ensure_plugin_fields(cx);
             self.ensure_setup_fields(cx);
+            self.ensure_remote_fields(cx);
         }
         self.ensure_providers(cx);
         window.focus(&self.focus_handle);
@@ -5178,6 +5354,8 @@ impl HubView {
                     .children(error_banner)
                     .child(group(t!("setups-title").into()))
                     .children(self.render_setups(cx))
+                    .child(group(t!("remote-title").into()))
+                    .children(self.render_remote_setups(cx))
                     .child(group(t!("settings-model-providers").into()))
                     .children(self.render_providers_setup(cx))
                     .children(self.render_providers(cx))
@@ -5417,7 +5595,6 @@ impl HubView {
         check: pi_updates::Check,
         cx: &mut Context<Self>,
     ) {
-        let in_view = self.viewed_setup(cx) == *key;
         let Some(setup) = self.setups.get_mut(key) else {
             return;
         };
@@ -5441,11 +5618,10 @@ impl HubView {
                         self.notice =
                             Some((t!("piup-check-failed", error = error), Color::Warning));
                     }
-                    None if in_view => {
+                    None => {
                         // Updates show as buttons next to the pi version.
                         self.notice = up_to_date.then(|| (t!("piup-up-to-date"), Color::Default));
                     }
-                    None => {}
                 }
             }
         }
@@ -5460,19 +5636,23 @@ impl HubView {
         cx.notify();
     }
 
-    /// What the footer is busy with: `pi update`, or a check for updates the
-    /// user asked for.
-    fn footer_work(&self, cx: &App) -> Option<String> {
-        self.pi_updating.clone().or_else(|| {
+    /// What goes on with the pi of a setup: `pi update`, or a check for updates
+    /// the user asked for.
+    fn update_work(&self, key: &SetupKey) -> Option<String> {
+        let updating = self
+            .pi_updating
+            .as_ref()
+            .filter(|(updated, _)| updated == key);
+        updating.map(|(_, label)| label.clone()).or_else(|| {
             self.setups
-                .get(&self.viewed_setup(cx))
+                .get(key)
                 .is_some_and(|setup| setup.update_check.is_shown())
                 .then(|| t!("piup-checking"))
         })
     }
 
     fn toggle_update_popover(&mut self, popover: UpdatePopover, cx: &mut Context<Self>) {
-        if self.update_popover == Some(popover) {
+        if self.update_popover.as_ref() == Some(&popover) {
             self.update_popover = None;
         } else if self
             .update_popover_closed_at
@@ -5493,8 +5673,13 @@ impl HubView {
     /// Runs `pi update <args>` for the setup in view and reports back. The
     /// idle open sessions of its projects restart on the update; those where
     /// pi is working keep what they started with until they are reloaded.
-    fn run_pi_update(&mut self, label: String, args: Vec<String>, cx: &mut Context<Self>) {
-        let key = self.viewed_setup(cx);
+    fn run_pi_update(
+        &mut self,
+        key: SetupKey,
+        label: String,
+        args: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let InstallationState::Ready(installation) = self.installation_of(&key) else {
             return;
         };
@@ -5503,8 +5688,21 @@ impl HubView {
             return;
         }
         self.update_popover = None;
-        self.pi_updating = Some(label.clone());
+        self.pi_updating = Some((key.clone(), label.clone()));
         let updates_pi = args.is_empty();
+        // Setups can share one pi and differ in accounts and extensions.
+        let sharing: Vec<SetupKey> = self
+            .setups
+            .iter()
+            .filter(|(other, setup)| {
+                **other == key
+                    || (updates_pi
+                        && matches!(&setup.installation, InstallationState::Ready(other)
+                            if other.executable == installation.executable
+                                && other.launch.host == installation.launch.host))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
         let target = args.clone();
         let job = cx.background_spawn(async move {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -5514,11 +5712,12 @@ impl HubView {
             let result = job.await;
             this.update(cx, |this, cx| {
                 this.pi_updating = None;
-                // Only the sessions of this setup run the pi that was updated.
+                // Only the sessions of these setups run what was updated.
                 // Idle ones restart on it; where pi is working it is left be.
                 let (mut idle, mut busy) = (Vec::new(), false);
                 for entry in &this.workspaces {
-                    if entry.chats.is_empty() || this.setup_key(&entry.path, cx) != key {
+                    if entry.chats.is_empty() || !sharing.contains(&this.setup_key(&entry.path, cx))
+                    {
                         continue;
                     }
                     if entry.has_running_chat(cx) {
@@ -5557,13 +5756,20 @@ impl HubView {
                         Color::Warning,
                     ),
                 });
+                let restarted: Vec<SetupKey> = idle
+                    .iter()
+                    .map(|project| this.setup_key(project, cx))
+                    .collect();
                 if !idle.is_empty() {
                     // Checks this pi again and then looks for updates.
                     this.restart_projects(idle, false, cx);
-                } else if updates_pi {
+                }
+                if updates_pi {
                     // The version gate runs again and then looks for updates.
-                    this.check_setup(key, cx);
-                } else {
+                    for key in sharing.iter().filter(|key| !restarted.contains(key)) {
+                        this.check_setup(key.clone(), cx);
+                    }
+                } else if restarted.is_empty() {
                     this.check_pi_updates(&key, CheckReason::PiChanged, cx);
                 }
                 cx.notify();
@@ -5617,7 +5823,7 @@ impl HubView {
                     .icon_size(IconSize::XSmall)
                     .tooltip(Tooltip::text(t!("piup-check")))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let key = this.viewed_setup(cx);
+                        let key = this.footer_setup(cx);
                         this.check_pi_updates(&key, CheckReason::User, cx);
                     })),
             )
@@ -5625,58 +5831,79 @@ impl HubView {
     }
 
     /// Buttons next to the pi version: a pi update and package updates.
-    fn render_update_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut buttons = Vec::new();
-        if let Some(label) = self.footer_work(cx) {
-            buttons.push(
+    fn render_update_buttons(&self, key: &SetupKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if let Some(label) = self.update_work(key) {
+            return vec![
                 h_flex()
                     .gap(px(4.))
                     .child(Spinner::new().size(IconSize::XSmall))
                     .child(LoadingLabel::new(label).size(LabelSize::XSmall))
                     .into_any_element(),
-            );
-            return buttons;
+            ];
         }
-        if let Some(version) = self.pi_updates(cx).pi {
+        self.render_update_chips(key, cx)
+    }
+
+    /// A chip per kind of update of a setup. In the row of a machine there is
+    /// little room, so the extensions are only counted.
+    fn render_update_chips(&self, key: &SetupKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let name = key.clone().unwrap_or_default();
+        let updates = self.updates_of(key);
+        let mut chips = Vec::new();
+        if let Some(version) = updates.pi {
             let accent =
                 pi_updates::compatibility(version) != pi_updates::PiCompatibility::NeedsAppUpdate;
-            let element = self.update_chip(
-                "pi-update",
+            let popover = UpdatePopover::Pi(key.clone());
+            let chip = self.update_chip(
+                format!("pi-update:{name}"),
                 format!("pi {version}"),
                 accent,
-                UpdatePopover::Pi,
+                popover.clone(),
                 cx,
             );
-            buttons.push(self.with_update_popover(element, UpdatePopover::Pi, cx));
+            chips.push(self.with_update_popover(chip, popover, cx));
         }
-        let count = self.pi_updates(cx).packages.len();
+        let count = updates.packages.len();
         if count > 0 {
-            let text = t!("piup-extensions", count = count);
-            let element = self.update_chip(
-                "extension-updates",
-                text,
-                true,
-                UpdatePopover::Extensions,
-                cx,
-            );
-            buttons.push(self.with_update_popover(element, UpdatePopover::Extensions, cx));
+            let elsewhere = self.is_elsewhere(key, cx);
+            let popover = UpdatePopover::Extensions(key.clone());
+            let chip = self
+                .update_chip(
+                    format!("extension-updates:{name}"),
+                    if elsewhere {
+                        count.to_string()
+                    } else {
+                        t!("piup-extensions", count = count)
+                    },
+                    true,
+                    popover.clone(),
+                    cx,
+                )
+                .when(elsewhere, |this| {
+                    this.tooltip(Tooltip::text(t!("piup-extension-updates")))
+                });
+            chips.push(self.with_update_popover(chip, popover, cx));
         }
-        buttons
+        chips
+    }
+
+    fn is_elsewhere(&self, key: &SetupKey, cx: &App) -> bool {
+        Settings::get(cx).launch(key).host.is_some()
     }
 
     /// A button that opens the popover of an update.
     fn update_chip(
         &self,
-        id: &'static str,
+        id: String,
         text: String,
         accent: bool,
         popover: UpdatePopover,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let colors = cx.theme().colors.clone();
-        let open = self.update_popover == Some(popover);
+        let open = self.update_popover.as_ref() == Some(&popover);
         h_flex()
-            .id(id)
+            .id(ElementId::Name(id.into()))
             .h(ui_px(20., cx))
             .px(px(6.))
             .gap(px(3.))
@@ -5691,7 +5918,10 @@ impl HubView {
             .hover(|style| style.bg(colors.ghost_element_hover))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_update_popover(popover, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_update_popover(popover.clone(), cx)
+            }))
             .child(
                 Icon::new(IconName::ArrowUp)
                     .size(IconSize::XSmall)
@@ -5712,7 +5942,7 @@ impl HubView {
             return None;
         };
         let chip = self.update_chip(
-            "app-update",
+            "app-update".to_string(),
             t!("appup-available", version = version),
             true,
             UpdatePopover::App,
@@ -5768,26 +5998,39 @@ impl HubView {
         popover: UpdatePopover,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content = (self.update_popover == Some(popover)).then(|| match popover {
+        let content = (self.update_popover.as_ref() == Some(&popover)).then(|| match &popover {
             UpdatePopover::App => self.render_app_update_popover(cx),
-            UpdatePopover::Pi => self.render_pi_update_popover(cx),
-            UpdatePopover::Extensions => self.render_extension_popover(cx),
+            UpdatePopover::Pi(key) => self.render_pi_update_popover(key, cx),
+            UpdatePopover::Extensions(key) => self.render_extension_popover(key, cx),
         });
+        // The footer is at the bottom of the window, a machine near the top.
+        let below = match &popover {
+            UpdatePopover::App => false,
+            UpdatePopover::Pi(key) | UpdatePopover::Extensions(key) => self.is_elsewhere(key, cx),
+        };
         div()
             .relative()
             .flex_none()
             .child(button)
             .when_some(content, |this, content| {
                 this.child(
-                    div().absolute().top_0().left_0().child(
-                        deferred(
-                            anchored()
-                                .anchor(gpui::Corner::BottomLeft)
-                                .snap_to_window_with_margin(px(8.))
-                                .child(div().pb(px(6.)).child(content)),
-                        )
-                        .with_priority(1),
-                    ),
+                    div()
+                        .absolute()
+                        .left_0()
+                        .map(|this| if below { this.bottom_0() } else { this.top_0() })
+                        .child(
+                            deferred(
+                                anchored()
+                                    .anchor(if below {
+                                        gpui::Corner::TopLeft
+                                    } else {
+                                        gpui::Corner::BottomLeft
+                                    })
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(div().py(px(6.)).child(content)),
+                            )
+                            .with_priority(1),
+                        ),
                 )
             })
             .into_any_element()
@@ -5809,11 +6052,20 @@ impl HubView {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_update_popover(cx)))
     }
 
-    fn render_pi_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(latest) = self.pi_updates(cx).pi else {
+    /// Whose pi a popover is about, when it is not this computer's.
+    fn update_title(&self, title: String, key: &SetupKey, cx: &App) -> String {
+        match Settings::get(cx).launch(key).host {
+            Some(host) => format!("{title} · {host}"),
+            None => title,
+        }
+    }
+
+    fn render_pi_update_popover(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
+        let Some(latest) = self.updates_of(key).pi else {
             return div().into_any_element();
         };
-        let current = match self.installation(cx) {
+        let key = key.clone();
+        let current = match self.installation_of(&key) {
             InstallationState::Ready(installation) => installation.version.to_string(),
             _ => "?".to_string(),
         };
@@ -5840,7 +6092,7 @@ impl HubView {
         };
         self.update_popover_frame(cx)
             .child(
-                Label::new(t!("piup-title"))
+                Label::new(self.update_title(t!("piup-title"), &key, cx))
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),
             )
@@ -5855,6 +6107,7 @@ impl HubView {
                             .disabled(!allowed)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_pi_update(
+                                    key.clone(),
                                     t!("piup-updating-pi-to", latest = latest),
                                     Vec::new(),
                                     cx,
@@ -5874,14 +6127,15 @@ impl HubView {
             .into_any_element()
     }
 
-    fn render_extension_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let packages = self.pi_updates(cx).packages.clone();
+    fn render_extension_popover(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
+        let packages = self.updates_of(key).packages;
         let rows: Vec<AnyElement> = packages
             .iter()
             .enumerate()
             .map(|(index, package)| {
                 let source = package.source.clone();
                 let label = t!("piup-updating-package", package = package.name);
+                let key = key.clone();
                 h_flex()
                     .gap(px(8.))
                     .child(
@@ -5901,16 +6155,18 @@ impl HubView {
                             t!("piup-update"),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run_pi_update(label.clone(), vec![source.clone()], cx)
+                            this.run_pi_update(key.clone(), label.clone(), vec![source.clone()], cx)
                         })),
                     )
                     .into_any_element()
             })
             .collect();
         let count = packages.len();
+        let title = self.update_title(t!("piup-extension-updates"), key, cx);
+        let key = key.clone();
         self.update_popover_frame(cx)
             .child(
-                Label::new(t!("piup-extension-updates"))
+                Label::new(title)
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),
             )
@@ -5925,6 +6181,7 @@ impl HubView {
                         .style(ButtonStyle::Tinted(TintColor::Accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.run_pi_update(
+                                key.clone(),
                                 t!("piup-updating-extensions", count = count),
                                 vec!["--extensions".to_string()],
                                 cx,
@@ -6569,7 +6826,8 @@ impl Render for HubView {
                 .children(
                     self.app_menu
                         .map(|position| self.render_app_menu(position, cx)),
-                );
+                )
+                .children(self.render_folder_picker(cx));
         crate::window_frame::decorate(content, window, cx)
     }
 }
@@ -6759,12 +7017,21 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
         .collect()
 }
 
+/// The remote projects that were unfolded.
+fn load_expanded_elsewhere(path: &Path) -> HashSet<PathBuf> {
+    load_paths(path, "expandedElsewhere")
+}
+
 fn load_hidden_sessions(path: &Path) -> HashSet<PathBuf> {
+    load_paths(path, "hiddenSessions")
+}
+
+fn load_paths(path: &Path, key: &str) -> HashSet<PathBuf> {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|state| {
-            state["hiddenSessions"].as_array().map(|paths| {
+            state[key].as_array().map(|paths| {
                 paths
                     .iter()
                     .filter_map(|path| path.as_str().map(PathBuf::from))

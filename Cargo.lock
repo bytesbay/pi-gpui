@@ -3643,6 +3643,7 @@ dependencies = [
  "libc",
  "minisign-verify",
  "objc",
+ "pi-gpui-host",
  "pulldown-cmark",
  "pulldown-cmark-to-cmark",
  "raw-window-handle",
@@ -3657,6 +3658,15 @@ dependencies = [
  "usvg",
  "windows 0.61.3",
  "winresource",
+]
+
+[[package]]
+name = "pi-gpui-host"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]
