@@ -80,10 +80,10 @@ mod setups_page;
 
 pub(crate) use search::thousands;
 
-/// ⌘1…⌘9: the n-th open session tab (1-based).
+/// ⌘1…⌘9: the n-th tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = hub, no_json)]
-pub struct SelectSession {
+pub struct SelectTab {
     pub index: usize,
 }
 
@@ -226,7 +226,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys((1..=9).map(|index| {
         KeyBinding::new(
             &crate::keys::binding(&format!("cmd-{index}")),
-            SelectSession { index },
+            SelectTab { index },
             Some(KEY_CONTEXT),
         )
     }));
@@ -283,6 +283,34 @@ enum ShownTab {
     File(PathBuf),
     Chat(Entity<ChatView>),
     None,
+}
+
+/// One tab, whatever it shows. Tabs of every kind look and move the same.
+#[derive(Clone, PartialEq, Eq)]
+enum Tab {
+    Chat(gpui::EntityId),
+    File(PathBuf),
+    Settings,
+}
+
+impl Tab {
+    fn element_id(&self, part: &str) -> SharedString {
+        match self {
+            Tab::Chat(id) => format!("{part}:chat:{id}"),
+            Tab::File(path) => format!("{part}:file:{}", path.display()),
+            Tab::Settings => format!("{part}:settings"),
+        }
+        .into()
+    }
+}
+
+/// What a tab says about itself.
+struct TabFace {
+    title: String,
+    tooltip: Option<String>,
+    marker: AnyElement,
+    is_active: bool,
+    close: String,
 }
 
 struct OpenFile {
@@ -399,12 +427,11 @@ impl Render for DraggedWorkspace {
     }
 }
 
-/// A session tab being dragged to reorder it; also its drag preview.
+/// A tab being dragged to reorder it; also its drag preview.
 #[derive(Clone)]
 struct DraggedTab {
-    id: gpui::EntityId,
+    tab: Tab,
     title: SharedString,
-    index: usize,
 }
 
 impl Render for DraggedTab {
@@ -533,8 +560,8 @@ pub struct HubView {
     resizing: Option<Resize>,
     /// The chat the panels last followed; they catch up in the next render.
     panels_follow: Option<gpui::EntityId>,
-    /// Tab order set by dragging; open sessions missing here go last.
-    tab_order: Vec<gpui::EntityId>,
+    /// Tab order set by dragging; tabs missing here go last.
+    tab_order: Vec<Tab>,
 
     update_popover: Option<UpdatePopover>,
     update_popover_closed_at: Option<std::time::Instant>,
@@ -2323,14 +2350,30 @@ impl HubView {
         let Some(index) = self.file_tabs.iter().position(|tab| tab.path == path) else {
             return;
         };
+        // The neighbour as the tabs stand, which is not the order they opened.
+        let files: Vec<PathBuf> = self
+            .all_tabs()
+            .into_iter()
+            .filter_map(|tab| match tab {
+                Tab::File(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        let neighbour = files
+            .iter()
+            .position(|file| file == path)
+            .and_then(|place| {
+                files
+                    .get(place + 1)
+                    .or_else(|| files.get(place.checked_sub(1)?))
+                    .cloned()
+            });
         self.file_tabs.remove(index);
+        self.tab_order
+            .retain(|tab| !matches!(tab, Tab::File(closed) if closed == path));
         if self.active_file.as_deref() == Some(path) {
             // The neighbour tab takes its place, then the session behind it.
-            self.active_file = self
-                .file_tabs
-                .get(index)
-                .or_else(|| self.file_tabs.last())
-                .map(|tab| tab.path.clone());
+            self.active_file = neighbour;
             match self.file_tabs_placement {
                 FileTabsPlacement::Tabs => {
                     if !self.showing_settings() && !self.search_open {
@@ -2612,29 +2655,16 @@ impl HubView {
         )
     }
 
-    /// Tabs for the open sessions only, in sidebar order. Hidden while no
-    /// session is open.
+    /// Everything that is open, in one strip. Hidden while nothing is.
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
-        let mut tabs: Vec<AnyElement> = self
-            .tab_chats()
+        let tabs: Vec<AnyElement> = self
+            .tabs()
             .into_iter()
             .enumerate()
-            .map(|(index, (name, view))| self.render_tab(index + 1, &name, view, cx))
+            .filter_map(|(index, tab)| self.render_tab(tab, Some(index + 1), cx))
             .collect();
-        let sessions = tabs.len();
-        if self.file_tabs_placement == FileTabsPlacement::Tabs {
-            let open_paths: Vec<PathBuf> =
-                self.file_tabs.iter().map(|tab| tab.path.clone()).collect();
-            for tab in &self.file_tabs {
-                let title = file_tab_title(&tab.path, &open_paths);
-                tabs.push(self.render_file_tab(&tab.path, title, cx));
-            }
-        }
-        // Settings is a tab of its own, after the sessions.
-        if self.settings_page.is_some() {
-            tabs.push(self.render_settings_tab(cx));
-        }
+        let sessions = self.open_chats().len();
         if tabs.is_empty() {
             return None;
         }
@@ -2670,106 +2700,37 @@ impl HubView {
                 .children(tabs)
                 // Fills the rest of the strip and carries its bottom border.
                 // Dropping a tab here moves it to the end.
-                .child(
-                    div()
-                        .id("session-tabs-end")
-                        .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
-                            this.move_tab(dragged.id, usize::MAX, cx);
-                        }))
-                        .flex_1()
-                        .min_w(px(0.))
-                        .h_full()
-                        .border_b_1()
-                        .border_color(colors.border_variant),
-                )
+                .child(self.render_tab_bar_end(false, cx))
                 .into_any_element(),
         )
     }
 
-    /// A file opened from the Files panel: click to show it, middle click or
-    /// its button closes it.
-    fn render_file_tab(&self, path: &Path, title: String, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let is_active = self.file_tab_active(path);
-        let group: SharedString = format!("file-tab:[]{}", path.display()).into();
-        h_flex()
-            .id(ElementId::Name(
-                format!("file-tab:[]{}", path.display()).into(),
-            ))
-            .group(group.clone())
-            .flex_none()
-            .max_w(px(220.))
-            .h_full()
-            .pl(px(10.))
-            .pr(px(4.))
-            .gap(px(6.))
-            .border_r_1()
-            .border_color(colors.border_variant)
-            .cursor_pointer()
-            .map(|this| {
-                if is_active {
-                    this.bg(colors.editor_background)
-                } else {
-                    this.border_b_1()
-                        .hover(|style| style.bg(colors.ghost_element_hover))
-                }
+    /// The free room after the tabs: a tab dropped there goes last.
+    fn render_tab_bar_end(&self, in_pane: bool, cx: &mut Context<Self>) -> AnyElement {
+        let strip = if in_pane {
+            self.pane_tabs()
+        } else {
+            self.tabs()
+        };
+        div()
+            .id(if in_pane {
+                "file-pane-tabs-end"
+            } else {
+                "session-tabs-end"
             })
-            .tooltip(Tooltip::text(sessions::display_path(path)))
-            .on_click(cx.listener({
-                let path = path.to_path_buf();
-                move |this, _, _, cx| this.activate_file(path.clone(), cx)
+            .can_drop(move |dragged, _, _| {
+                dragged
+                    .downcast_ref::<DraggedTab>()
+                    .is_some_and(|dragged| strip.contains(&dragged.tab))
+            })
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
+                this.move_tab(&dragged.tab, None, cx);
             }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener({
-                    let path = path.to_path_buf();
-                    move |this, _, _, cx| this.close_file_tab(&path, cx)
-                }),
-            )
-            .child(
-                Icon::new(IconName::File)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            )
-            .child(
-                div().min_w(px(0.)).child(
-                    Label::new(title)
-                        .size(LabelSize::Small)
-                        .color(if is_active {
-                            Color::Default
-                        } else {
-                            Color::Muted
-                        })
-                        .truncate(),
-                ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .when(!is_active, |this| {
-                        this.opacity(0.)
-                            .group_hover(group, |style| style.opacity(1.))
-                    })
-                    .child(
-                        IconButton::new(
-                            ElementId::Name(format!("file-tab-close:[]{}", path.display()).into()),
-                            IconName::Close,
-                        )
-                        .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::with_optional_keys(
-                            t!("hub-close-file"),
-                            is_active.then(|| "⌘W".into()),
-                        ))
-                        .on_click(cx.listener({
-                            let path = path.to_path_buf();
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.close_file_tab(&path, cx);
-                            }
-                        })),
-                    ),
-            )
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .border_b_1()
+            .border_color(cx.theme().colors.border_variant)
             .into_any_element()
     }
 
@@ -2803,14 +2764,10 @@ impl HubView {
             return None;
         }
         let colors = cx.theme().colors.clone();
-        let open_paths: Vec<PathBuf> = self.file_tabs.iter().map(|tab| tab.path.clone()).collect();
         let tabs: Vec<AnyElement> = self
-            .file_tabs
-            .iter()
-            .map(|tab| {
-                let title = file_tab_title(&tab.path, &open_paths);
-                self.render_file_tab(&tab.path, title, cx)
-            })
+            .pane_tabs()
+            .into_iter()
+            .filter_map(|tab| self.render_tab(tab, None, cx))
             .collect();
         let body = self
             .active_file
@@ -2867,14 +2824,7 @@ impl HubView {
                                 .bg(colors.panel_background)
                                 .overflow_x_scroll()
                                 .children(tabs)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .h_full()
-                                        .border_b_1()
-                                        .border_color(colors.border_variant),
-                                ),
+                                .child(self.render_tab_bar_end(true, cx)),
                         )
                         .child(body),
                 )
@@ -2883,235 +2833,271 @@ impl HubView {
         )
     }
 
-    /// The Settings tab: like a session's, without a number or dragging.
-    fn render_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let is_active = self.showing_settings();
-        let group = SharedString::new_static("settings-tab");
-        h_flex()
-            .id("settings-tab")
-            .group(group.clone())
-            .flex_none()
-            .h_full()
-            .pl(px(10.))
-            .pr(px(4.))
-            .gap(px(6.))
-            .border_r_1()
-            .border_color(colors.border_variant)
-            .cursor_pointer()
-            .map(|this| {
-                if is_active {
-                    this.bg(colors.editor_background)
-                } else {
-                    this.border_b_1()
-                        .hover(|style| style.bg(colors.ghost_element_hover))
-                }
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_settings(&OpenSettings, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, _, _, cx| this.close_settings(cx)),
-            )
-            .child(
-                Icon::new(IconName::Settings)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            )
-            .child(
-                Label::new(t!("hub-settings"))
-                    .size(LabelSize::Small)
-                    .color(if is_active {
-                        Color::Default
-                    } else {
-                        Color::Muted
-                    }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .when(!is_active, |this| {
-                        this.opacity(0.)
-                            .group_hover(group, |style| style.opacity(1.))
-                    })
-                    .child(
-                        IconButton::new("settings-tab-close", IconName::Close)
-                            .size(ButtonSize::Compact)
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::with_optional_keys(
-                                t!("hub-close-settings"),
-                                is_active.then(|| "⌘W".into()),
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.close_settings(cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// Open sessions in tab order, with their project names.
-    fn tab_chats(&self) -> Vec<(SharedString, Entity<ChatView>)> {
-        let mut chats: Vec<_> = self
+    /// Every open tab, in order: as dragged, else sessions as in the
+    /// sidebar, then files, then Settings.
+    fn all_tabs(&self) -> Vec<Tab> {
+        let chats = self
             .workspaces
             .iter()
-            .flat_map(|entry| {
-                entry
-                    .chats
-                    .iter()
-                    .map(|chat| (entry.name.clone(), chat.view.clone()))
-            })
+            .flat_map(|entry| &entry.chats)
+            .map(|chat| Tab::Chat(chat.view.entity_id()));
+        let files = self
+            .file_tabs
+            .iter()
+            .map(|file| Tab::File(file.path.clone()));
+        let mut tabs: Vec<Tab> = chats
+            .chain(files)
+            .chain(self.settings_page.is_some().then_some(Tab::Settings))
             .collect();
-        // Stable: sessions never dragged keep sidebar order at the end.
-        chats.sort_by_key(|(_, view)| {
+        // Stable: tabs never dragged keep their order, at the end.
+        tabs.sort_by_key(|tab| {
             self.tab_order
                 .iter()
-                .position(|id| *id == view.entity_id())
+                .position(|ordered| ordered == tab)
                 .unwrap_or(usize::MAX)
         });
-        chats
+        tabs
     }
 
-    /// Moves a tab to `target`'s place (`usize::MAX`: the end).
-    fn move_tab(&mut self, id: gpui::EntityId, target: usize, cx: &mut Context<Self>) {
-        let mut order: Vec<_> = self
-            .tab_chats()
-            .iter()
-            .map(|(_, view)| view.entity_id())
-            .collect();
-        let Some(from) = order.iter().position(|tab| *tab == id) else {
-            return;
+    /// The tabs of the main tab bar.
+    fn tabs(&self) -> Vec<Tab> {
+        let files_here = self.file_tabs_placement == FileTabsPlacement::Tabs;
+        let mut tabs = self.all_tabs();
+        tabs.retain(|tab| files_here || !matches!(tab, Tab::File(_)));
+        tabs
+    }
+
+    /// The tabs of the file pane.
+    fn pane_tabs(&self) -> Vec<Tab> {
+        let files_there = self.file_tabs_placement == FileTabsPlacement::Pane;
+        let mut tabs = self.all_tabs();
+        tabs.retain(|tab| files_there && matches!(tab, Tab::File(_)));
+        tabs
+    }
+
+    /// Moves a tab to `target`'s place, or to the end of its tab bar.
+    fn move_tab(&mut self, tab: &Tab, target: Option<&Tab>, cx: &mut Context<Self>) {
+        let (main, pane) = (self.tabs(), self.pane_tabs());
+        let (mut strip, other) = if main.contains(tab) {
+            (main, pane)
+        } else {
+            (pane, main)
         };
-        let target = target.min(order.len() - 1);
-        if from == target {
-            return;
+        if move_to(&mut strip, tab, target) {
+            // The two bars have no tab in common, so their order does not mix.
+            strip.extend(other);
+            self.tab_order = strip;
+            cx.notify();
         }
-        let tab = order.remove(from);
-        order.insert(target, tab);
-        self.tab_order = order;
-        cx.notify();
     }
 
-    fn render_tab(
-        &self,
-        number: usize,
-        workspace_name: &SharedString,
-        view: Entity<ChatView>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let is_active = matches!(self.shown_tab(), ShownTab::Chat(chat) if chat == view);
-        let chat = view.read(cx);
-        let title = chat.title();
-        let marker = match chat.status() {
-            ChatStatus::Busy => Spinner::new()
-                .size(IconSize::XSmall)
-                .color(Color::Accent)
-                .into_any_element(),
-            ChatStatus::Stopped => Indicator::dot(Color::Error).into_any_element(),
-            ChatStatus::Ready => Icon::new(IconName::Message)
+    fn chat_of_tab(&self, id: gpui::EntityId) -> Option<(SharedString, Entity<ChatView>)> {
+        self.workspaces.iter().find_map(|entry| {
+            let chat = entry
+                .chats
+                .iter()
+                .find(|chat| chat.view.entity_id() == id)?;
+            Some((entry.name.clone(), chat.view.clone()))
+        })
+    }
+
+    fn activate_tab(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) {
+        match tab {
+            Tab::Chat(id) => {
+                if let Some((_, view)) = self.chat_of_tab(*id) {
+                    self.activate(view, cx);
+                }
+            }
+            Tab::File(path) => self.activate_file(path.clone(), cx),
+            Tab::Settings => self.open_settings(&OpenSettings, window, cx),
+        }
+    }
+
+    fn close_tab(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) {
+        match tab {
+            Tab::Chat(id) => {
+                if let Some((_, view)) = self.chat_of_tab(*id) {
+                    self.confirm_close(view, window, cx);
+                }
+            }
+            Tab::File(path) => self.close_file_tab(path, cx),
+            Tab::Settings => self.close_settings(cx),
+        }
+    }
+
+    fn tab_face(&self, tab: &Tab, cx: &App) -> Option<TabFace> {
+        let icon = |name: IconName| {
+            Icon::new(name)
                 .size(IconSize::XSmall)
                 .color(Color::Muted)
-                .into_any_element(),
+                .into_any_element()
         };
-        let id = view.entity_id();
-        let group: SharedString = format!("session-tab:{id}").into();
-        let tooltip = format!("{workspace_name} › {title}");
-        let index = number - 1;
+        Some(match tab {
+            Tab::Chat(id) => {
+                let (project, view) = self.chat_of_tab(*id)?;
+                let chat = view.read(cx);
+                let title = chat.title();
+                TabFace {
+                    tooltip: Some(format!("{project} › {title}")),
+                    title,
+                    marker: match chat.status() {
+                        ChatStatus::Busy => Spinner::new()
+                            .size(IconSize::XSmall)
+                            .color(Color::Accent)
+                            .into_any_element(),
+                        ChatStatus::Stopped => Indicator::dot(Color::Error).into_any_element(),
+                        ChatStatus::Ready => icon(IconName::Message),
+                    },
+                    is_active: matches!(self.shown_tab(), ShownTab::Chat(chat) if chat == view),
+                    close: t!("hub-close-session"),
+                }
+            }
+            Tab::File(path) => {
+                let open: Vec<PathBuf> = self
+                    .file_tabs
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect();
+                TabFace {
+                    title: file_tab_title(path, &open),
+                    tooltip: Some(sessions::display_path(path)),
+                    marker: icon(IconName::File),
+                    is_active: self.file_tab_active(path),
+                    close: t!("hub-close-file"),
+                }
+            }
+            Tab::Settings => TabFace {
+                title: t!("hub-settings"),
+                tooltip: None,
+                marker: icon(IconName::Settings),
+                is_active: self.showing_settings(),
+                close: t!("hub-close-settings"),
+            },
+        })
+    }
+
+    /// Click shows the tab, dragging moves it, a middle click or its button
+    /// closes it. `number` is its place in the main tab bar, for ⌘1…⌘9.
+    fn render_tab(
+        &self,
+        tab: Tab,
+        number: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let colors = cx.theme().colors.clone();
+        let TabFace {
+            title,
+            tooltip,
+            marker,
+            is_active,
+            close,
+        } = self.tab_face(&tab, cx)?;
+        let group = tab.element_id("tab");
         let dragged = DraggedTab {
-            id,
+            tab: tab.clone(),
             title: title.clone().into(),
-            index,
         };
         let drop_target = colors.text_accent.opacity(0.12);
-        // While ⌘ is held, the shortcut takes the close button's place.
-        let end = if self.command_held && number <= 9 {
-            KeyHint::new(format!("⌘{number}")).into_any_element()
+        let strip = if number.is_some() {
+            self.tabs()
         } else {
-            div()
+            self.pane_tabs()
+        };
+        // While ⌘ is held, the shortcut takes the close button's place.
+        let end = match number.filter(|number| self.command_held && *number <= 9) {
+            Some(number) => KeyHint::new(format!("⌘{number}")).into_any_element(),
+            None => div()
                 .flex_none()
                 .when(!is_active, |this| {
                     this.opacity(0.)
                         .group_hover(group.clone(), |style| style.opacity(1.))
                 })
                 .child(
-                    IconButton::new(ElementId::from(("session-tab-close", id)), IconName::Close)
-                        .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::with_optional_keys(
-                            t!("hub-close-session"),
-                            is_active.then(|| "⌘W".into()),
-                        ))
-                        .on_click(cx.listener({
-                            let view = view.clone();
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.confirm_close(view.clone(), window, cx);
-                            }
-                        })),
+                    IconButton::new(
+                        ElementId::Name(tab.element_id("tab-close")),
+                        IconName::Close,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::with_optional_keys(
+                        close,
+                        is_active.then(|| "⌘W".into()),
+                    ))
+                    .on_click(cx.listener({
+                        let tab = tab.clone();
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(&tab, window, cx);
+                        }
+                    })),
                 )
-                .into_any_element()
+                .into_any_element(),
         };
-        h_flex()
-            .id(ElementId::from(("session-tab", id)))
-            .group(group.clone())
-            .flex_none()
-            .max_w(px(220.))
-            .h_full()
-            .pl(px(10.))
-            .pr(px(4.))
-            .gap(px(6.))
-            .border_r_1()
-            .border_color(colors.border_variant)
-            .cursor_pointer()
-            .map(|this| {
-                if is_active {
-                    this.bg(colors.editor_background)
-                } else {
-                    this.border_b_1()
-                        .hover(|style| style.bg(colors.ghost_element_hover))
-                }
-            })
-            .tooltip(Tooltip::text(tooltip))
-            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .drag_over::<DraggedTab>(move |style, dragged, _, _| {
-                if dragged.index == index {
-                    style
-                } else {
-                    style.bg(drop_target)
-                }
-            })
-            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                this.move_tab(dragged.id, index, cx);
-            }))
-            .on_click(cx.listener({
-                let view = view.clone();
-                move |this, _, _, cx| this.activate(view.clone(), cx)
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener({
-                    let view = view.clone();
-                    move |this, _, window, cx| this.confirm_close(view.clone(), window, cx)
-                }),
-            )
-            .child(div().flex_none().child(marker))
-            .child(
-                div().min_w(px(0.)).child(
-                    Label::new(title)
-                        .size(LabelSize::Small)
-                        .color(if is_active {
-                            Color::Default
-                        } else {
-                            Color::Muted
+        Some(
+            h_flex()
+                .id(ElementId::Name(group.clone()))
+                .group(group)
+                .flex_none()
+                .max_w(px(220.))
+                .h_full()
+                .pl(px(10.))
+                .pr(px(4.))
+                .gap(px(6.))
+                .border_r_1()
+                .border_color(colors.border_variant)
+                .cursor_pointer()
+                .map(|this| {
+                    if is_active {
+                        this.bg(colors.editor_background)
+                    } else {
+                        this.border_b_1()
+                            .hover(|style| style.bg(colors.ghost_element_hover))
+                    }
+                })
+                .when_some(tooltip, |this, tooltip| {
+                    this.tooltip(Tooltip::text(tooltip))
+                })
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                // Tabs move within their bar; onto itself is no move.
+                .can_drop({
+                    let tab = tab.clone();
+                    move |dragged, _, _| {
+                        dragged.downcast_ref::<DraggedTab>().is_some_and(|dragged| {
+                            dragged.tab != tab && strip.contains(&dragged.tab)
                         })
-                        .truncate(),
-                ),
-            )
-            .child(end)
-            .into_any_element()
+                    }
+                })
+                .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
+                .on_drop(cx.listener({
+                    let tab = tab.clone();
+                    move |this, dragged: &DraggedTab, _, cx| {
+                        this.move_tab(&dragged.tab, Some(&tab), cx);
+                    }
+                }))
+                .on_click(cx.listener({
+                    let tab = tab.clone();
+                    move |this, _, window, cx| this.activate_tab(&tab, window, cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| this.close_tab(&tab, window, cx)),
+                )
+                .child(div().flex_none().child(marker))
+                .child(
+                    div().min_w(px(0.)).child(
+                        Label::new(title)
+                            .size(LabelSize::Small)
+                            .color(if is_active {
+                                Color::Default
+                            } else {
+                                Color::Muted
+                            })
+                            .truncate(),
+                    ),
+                )
+                .child(end)
+                .into_any_element(),
+        )
     }
 
     /// A dock with one panel shows its title; with several, a tab per panel.
@@ -3745,14 +3731,10 @@ impl HubView {
         rows
     }
 
-    /// ⌘1…⌘9: switches to the n-th open session tab.
-    fn select_session(&mut self, action: &SelectSession, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, view)) = self
-            .tab_chats()
-            .into_iter()
-            .nth(action.index.saturating_sub(1))
-        {
-            self.activate(view, cx);
+    /// ⌘1…⌘9: switches to the n-th tab.
+    fn select_tab(&mut self, action: &SelectTab, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs().get(action.index.saturating_sub(1)).cloned() {
+            self.activate_tab(&tab, window, cx);
         }
     }
 
@@ -4834,6 +4816,7 @@ impl HubView {
     /// Closes the Settings tab; the session behind it is on screen again.
     fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_page.take().is_some() {
+            self.tab_order.retain(|tab| *tab != Tab::Settings);
             let was_on_screen = std::mem::take(&mut self.settings_active);
             // Closed from its tab while a session is on screen: typing there
             // goes on undisturbed.
@@ -6782,7 +6765,7 @@ impl Render for HubView {
                 .on_action(cx.listener(Self::close_active_chat))
                 .on_action(cx.listener(Self::run_plugin_command))
                 .on_action(cx.listener(Self::toggle_details))
-                .on_action(cx.listener(Self::select_session))
+                .on_action(cx.listener(Self::select_tab))
                 .on_action(cx.listener(Self::open_settings))
                 .on_action(cx.listener(Self::open_session_search))
                 .on_action(cx.listener(Self::toggle_left_dock))
@@ -7153,6 +7136,27 @@ fn write_atomically(path: &Path, value: &Value) -> Result<(), String> {
     fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 
+/// Moves `item` to `target`'s place, or to the end. False when nothing moved.
+fn move_to<T: Clone + PartialEq>(items: &mut Vec<T>, item: &T, target: Option<&T>) -> bool {
+    let place = |wanted: &T, items: &[T]| items.iter().position(|other| other == wanted);
+    let Some(from) = place(item, items) else {
+        return false;
+    };
+    let to = match target {
+        Some(target) => match place(target, items) {
+            Some(to) => to,
+            None => return false,
+        },
+        None => items.len() - 1,
+    };
+    if from == to {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
+}
+
 /// The file name alone, or with the shortest parent that tells same-named
 /// open files apart (`src/index.html`, `docs/index.html`).
 fn file_tab_title(path: &Path, open: &[PathBuf]) -> String {
@@ -7266,6 +7270,20 @@ mod tests {
         assert_eq!(width(None, 400., 272., 360.), 260.);
         // A very wide window caps the pane at its maximum.
         assert_eq!(width(None, 4000., 0., 0.), 1200.);
+    }
+
+    #[test]
+    fn tabs_of_every_kind_move() {
+        let file = |name: &str| Tab::File(name.into());
+        let mut tabs = vec![file("a"), file("b"), Tab::Settings];
+        assert!(move_to(&mut tabs, &Tab::Settings, Some(&file("a"))));
+        assert!(tabs == [Tab::Settings, file("a"), file("b")]);
+        assert!(move_to(&mut tabs, &Tab::Settings, Some(&file("a"))));
+        assert!(tabs == [file("a"), Tab::Settings, file("b")]);
+        assert!(move_to(&mut tabs, &file("a"), None));
+        assert!(tabs == [Tab::Settings, file("b"), file("a")]);
+        assert!(!move_to(&mut tabs, &file("a"), None));
+        assert!(!move_to(&mut tabs, &file("gone"), None));
     }
 
     #[test]
