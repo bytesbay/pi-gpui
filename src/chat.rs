@@ -341,6 +341,108 @@ enum SummaryState {
     Aborted,
 }
 
+/// What the agent asked a tool to do, as far as the one line in the header
+/// does not say it: a long command, the content of a new file, options.
+#[derive(Clone, Default)]
+struct ToolCall {
+    /// Everything; empty when the header says it all.
+    text: Arc<str>,
+    /// The first part of it, for the transcript.
+    preview: SharedString,
+    /// Of the text, for its colors.
+    language: Option<String>,
+}
+
+impl ToolCall {
+    /// A command that is one line up to this long needs no second look.
+    const SHORT: usize = 60;
+    const PREVIEW_LINES: usize = 30;
+    const PREVIEW_CHARS: usize = 4_000;
+
+    fn new(tool: &str, args: &Value) -> Self {
+        let (text, language) = Self::text(tool, args);
+        if text.is_empty() {
+            return Self::default();
+        }
+        Self {
+            preview: first_lines(&text, Self::PREVIEW_LINES, Self::PREVIEW_CHARS).into(),
+            text: text.into(),
+            language,
+        }
+    }
+
+    fn text(tool: &str, args: &Value) -> (String, Option<String>) {
+        let Some(fields) = args.as_object() else {
+            return (String::new(), None);
+        };
+        // What the header shows in full is not repeated.
+        let in_header = PREFERRED_KEYS
+            .into_iter()
+            .find(|key| args[*key].is_string())
+            .filter(|key| {
+                let value = args[*key].as_str().unwrap_or_default().trim_end();
+                !value.contains('\n') && value.chars().count() <= Self::SHORT
+            });
+        let rest = || {
+            fields
+                .iter()
+                .filter(move |(key, _)| Some(key.as_str()) != in_header)
+        };
+        // A command or a file reads best as it is.
+        let body = match tool {
+            _ if is_shell(tool) => Some(("command", "bash".to_string())),
+            "write" => Some(("content", String::new())),
+            _ => None,
+        };
+        if let Some((key, language)) = body
+            && let Some(value) = args[key].as_str()
+        {
+            if in_header == Some(key) {
+                return (String::new(), None);
+            }
+            let language = if key == "content" {
+                args["path"]
+                    .as_str()
+                    .or(args["file_path"].as_str())
+                    .and_then(tool_output_language)
+                    .map(str::to_string)
+            } else {
+                Some(language)
+            };
+            return (value.trim_end().to_string(), language);
+        }
+        let lines: Vec<String> = rest()
+            .map(|(key, value)| match value.as_str() {
+                Some(text) if text.contains('\n') => format!("{key}:\n{}", text.trim_end()),
+                Some(text) => format!("{key}: {text}"),
+                None if value.is_object() || value.is_array() => format!(
+                    "{key}: {}",
+                    serde_json::to_string_pretty(value).unwrap_or_default()
+                ),
+                None => format!("{key}: {value}"),
+            })
+            .collect();
+        (lines.join("\n"), None)
+    }
+
+    fn is_cut(&self) -> bool {
+        self.preview.len() < self.text.len()
+    }
+}
+
+/// The start of `text`, on whole characters, at most so long.
+fn first_lines(text: &str, lines: usize, chars: usize) -> String {
+    let end = text
+        .match_indices('\n')
+        .nth(lines - 1)
+        .map_or(text.len(), |(end, _)| end);
+    let end = text[..end]
+        .char_indices()
+        .nth(chars)
+        .map_or(end, |(end, _)| end);
+    text[..end].to_string()
+}
+
 /// A tool call's output beyond the row's preview.
 #[derive(Clone, Default)]
 struct ToolLog {
@@ -413,6 +515,8 @@ enum Row {
     Tool {
         name: String,
         detail: String,
+        /// What `detail` leaves out of the call.
+        call: ToolCall,
         /// The file of a `read`, `write` or `edit`, opened by a click on it.
         file: Option<FileTarget>,
         status: ToolStatus,
@@ -1655,6 +1759,7 @@ impl ChatView {
                 let detail = tool_detail(&record["args"]);
                 self.rows.push(Row::Tool {
                     file: FileTarget::from_tool(&name, &record["args"]),
+                    call: ToolCall::new(&name, &record["args"]),
                     name,
                     detail,
                     status: ToolStatus::Running,
@@ -2995,13 +3100,52 @@ impl ChatView {
         }
     }
 
-    fn toggle_tool(&mut self, row: usize, cx: &mut Context<Self>) {
-        let default = details_expanded(cx);
+    /// `open` is what the row shows now: a running command opens by itself.
+    fn toggle_tool(&mut self, row: usize, open: bool, cx: &mut Context<Self>) {
         if let Some(Row::Tool { expanded, .. }) = self.rows.get_mut(row) {
-            *expanded = Some(!expanded.unwrap_or(default));
+            *expanded = Some(!open);
             self.list_state.splice(row..row + 1, 1);
             cx.notify();
         }
+    }
+
+    /// The whole command, or the arguments, above the output.
+    fn render_tool_call(
+        &self,
+        row: usize,
+        call: &ToolCall,
+        colors: &crate::ui::ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let spans =
+            crate::highlight::highlight(&call.preview, call.language.as_deref(), &colors.syntax)
+                .map(|highlights| highlight_spans(&highlights))
+                .unwrap_or_default();
+        div()
+            .px(px(8.))
+            .py(px(6.))
+            .border_t_1()
+            .border_color(colors.border_variant)
+            .child(
+                SelectableText::new(
+                    SharedString::from(format!("{row}:call")),
+                    call.preview.clone(),
+                    &self.selection,
+                )
+                .spans(spans)
+                .size(LabelSize::XSmall)
+                .monospace(),
+            )
+            .when(call.is_cut(), |this| {
+                this.child(h_flex().pt(px(4.)).ml(px(-8.)).child(
+                    Button::new(("tool-call-full", row), t!("chat-show-in-full")).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_log(row, log_viewer::LogPart::Call, window, cx)
+                        }),
+                    ),
+                ))
+            })
+            .into_any_element()
     }
 
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
@@ -3588,6 +3732,7 @@ impl ChatView {
             Row::Tool {
                 name,
                 detail,
+                call,
                 file,
                 status,
                 output,
@@ -3602,7 +3747,11 @@ impl ChatView {
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));
                 let plugin_prompt = self.render_plugin_prompt(index, window, cx);
-                let has_details = !output.is_empty() || !images.is_empty();
+                // The diff of a finished edit says the same, only better.
+                let has_call =
+                    !call.text.is_empty() && (name != "edit" || *status != ToolStatus::Done);
+                let has_output = !output.is_empty() || !images.is_empty();
+                let has_details = has_call || has_output;
                 let running = *status == ToolStatus::Running;
                 // Output streams in open, unless the user closed this row.
                 let open = expanded.unwrap_or(default_open || (running && !output.is_empty()))
@@ -3612,20 +3761,19 @@ impl ChatView {
                     (false, _, Some(ms)) => Some(format_duration(ms)),
                     _ => None,
                 };
-                let log_button =
-                    (!log.text.is_empty() || log.file.is_some()).then(|| {
-                        IconButton::new(("tool-log", index), IconName::Terminal)
-                            .size(ButtonSize::Compact)
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(if running {
-                                t!("chat-live-log")
-                            } else {
-                                t!("chat-full-log")
-                            }))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_log(index, window, cx)
-                            }))
-                    });
+                let log_button = (!log.text.is_empty() || log.file.is_some()).then(|| {
+                    IconButton::new(("tool-log", index), IconName::Terminal)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(if running {
+                            t!("chat-live-log")
+                        } else {
+                            t!("chat-full-log")
+                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_log(index, log_viewer::LogPart::Output, window, cx)
+                        }))
+                });
                 let status_icon = match status {
                     ToolStatus::Running => Spinner::new()
                         .size(IconSize::XSmall)
@@ -3669,27 +3817,40 @@ impl ChatView {
                                     .color(Color::Muted)
                                     .monospace()
                                     .truncate();
-                                // Only the path is clickable, not the room
-                                // right of it.
-                                h_flex().flex_1().min_w(px(0.)).child(match file.clone() {
-                                    Some(file) => div()
-                                        .id(("tool-path", index))
-                                        .min_w(px(0.))
-                                        // The hover background reaches past
-                                        // the text without moving it.
-                                        .mx(px(-3.))
-                                        .px(px(3.))
-                                        .rounded(px(3.))
+                                let header = h_flex().flex_1().min_w(px(0.)).h_full();
+                                match file.clone() {
+                                    // Only the path is clickable, not the
+                                    // room right of it.
+                                    Some(file) => header
+                                        .child(
+                                            div()
+                                                .id(("tool-path", index))
+                                                .min_w(px(0.))
+                                                // The hover background reaches past
+                                                // the text without moving it.
+                                                .mx(px(-3.))
+                                                .px(px(3.))
+                                                .rounded(px(3.))
+                                                .cursor_pointer()
+                                                .hover(|style| style.bg(colors.ghost_element_hover))
+                                                .tooltip(Tooltip::text(t!("chat-open-file")))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.open_file_target(file.clone(), cx)
+                                                }))
+                                                .child(label),
+                                        )
+                                        .into_any_element(),
+                                    // A click on a command shows all of it.
+                                    None if has_details => header
+                                        .id(("tool-header", index))
                                         .cursor_pointer()
-                                        .hover(|style| style.bg(colors.ghost_element_hover))
-                                        .tooltip(Tooltip::text(t!("chat-open-file")))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_file_target(file.clone(), cx)
+                                            this.toggle_tool(index, open, cx)
                                         }))
                                         .child(label)
                                         .into_any_element(),
-                                    None => label.into_any_element(),
-                                })
+                                    None => header.child(label).into_any_element(),
+                                }
                             })
                             .when_some(timing, |this, timing| {
                                 this.child(
@@ -3703,12 +3864,21 @@ impl ChatView {
                                 this.child(disclosure_button(
                                     ("tool-disclosure", index),
                                     open,
-                                    Disclosed::Output,
-                                    cx.listener(move |this, _, _, cx| this.toggle_tool(index, cx)),
+                                    if has_call {
+                                        Disclosed::Details
+                                    } else {
+                                        Disclosed::Output
+                                    },
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_tool(index, open, cx)
+                                    }),
                                 ))
                             }),
                     )
-                    .when(open, |this| {
+                    .when(open && has_call, |this| {
+                        this.child(self.render_tool_call(index, call, &colors, cx))
+                    })
+                    .when(open && has_output, |this| {
                         let spans = tool_output_spans(name, detail, output, &colors);
                         let base_color = if spans.is_empty() {
                             Color::Muted
@@ -4853,6 +5023,7 @@ fn history_rows(
                             workspace,
                         ),
                         file: FileTarget::from_tool(&name, &block["arguments"]),
+                        call: ToolCall::new(&name, &block["arguments"]),
                         name,
                         detail: tool_detail(&block["arguments"]),
                         status: ToolStatus::Running,
@@ -4920,6 +5091,7 @@ fn history_rows(
                 rows.push(Row::Tool {
                     name: "bash (manual)".to_string(),
                     detail: tool_detail(&json!({ "command": message["command"] })),
+                    call: ToolCall::new("bash", &json!({ "command": message["command"] })),
                     file: None,
                     status: if message["exitCode"].as_i64() == Some(0) {
                         ToolStatus::Done
@@ -5106,15 +5278,17 @@ fn thumbnails(row: usize, images: &[Picture], colors: &crate::ui::ThemeColors) -
         .into_any_element()
 }
 
-/// A small chevron button that opens or closes a detail section.
 /// What a disclosure button opens.
 #[derive(Clone, Copy)]
 enum Disclosed {
+    /// The call and its output.
+    Details,
     Output,
     Summary,
     Thought,
 }
 
+/// A small chevron button that opens or closes a detail section.
 fn disclosure_button(
     id: impl Into<ElementId>,
     open: bool,
@@ -5132,6 +5306,8 @@ fn disclosure_button(
     .size(ButtonSize::Compact)
     .icon_size(IconSize::XSmall)
     .tooltip(Tooltip::text(match (what, open) {
+        (Disclosed::Details, true) => t!("chat-hide-details"),
+        (Disclosed::Details, false) => t!("chat-show-details"),
         (Disclosed::Output, true) => t!("chat-hide-output"),
         (Disclosed::Output, false) => t!("chat-show-output"),
         (Disclosed::Summary, true) => t!("chat-hide-summary"),
@@ -5259,6 +5435,23 @@ fn tool_output_language(detail: &str) -> Option<&str> {
 }
 
 /// Syntax or diff highlights for a tool call's output preview.
+fn highlight_spans(
+    highlights: &[(std::ops::Range<usize>, gpui::Hsla)],
+) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
+    highlights
+        .iter()
+        .map(|(range, color)| {
+            (
+                range.clone(),
+                crate::selectable::SpanStyle {
+                    color: Some(*color),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect()
+}
+
 fn tool_output_spans(
     name: &str,
     detail: &str,
@@ -5293,36 +5486,31 @@ fn tool_output_spans(
     if let Some(language) = tool_output_language(detail)
         && let Some(highlights) = crate::highlight::highlight(code, Some(language), &colors.syntax)
     {
-        return highlights
-            .iter()
-            .map(|(range, color)| {
-                (
-                    range.clone(),
-                    crate::selectable::SpanStyle {
-                        color: Some(*color),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect();
+        return highlight_spans(&highlights);
     }
     Vec::new()
 }
 
+/// The argument that says best what a call does.
+const PREFERRED_KEYS: [&str; 7] = [
+    "command",
+    "path",
+    "file_path",
+    "pattern",
+    "query",
+    "url",
+    "task",
+];
+
 fn tool_detail(args: &Value) -> String {
-    const PREFERRED_KEYS: [&str; 7] = [
-        "command",
-        "path",
-        "file_path",
-        "pattern",
-        "query",
-        "url",
-        "task",
-    ];
     let detail = PREFERRED_KEYS
         .iter()
         .find_map(|key| args[*key].as_str())
-        .map(|value| value.lines().next().unwrap_or_default().to_string())
+        .map(|value| match value.trim_end().split_once('\n') {
+            // There is more than this line.
+            Some((first, _)) => format!("{} …", first.trim_end()),
+            None => value.trim_end().to_string(),
+        })
         .unwrap_or_else(|| {
             if args.is_null() {
                 String::new()
@@ -5638,8 +5826,47 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_call_shows_what_the_header_leaves_out() {
+        let text = |tool: &str, args: Value| ToolCall::new(tool, &args).text.to_string();
+        // The header has room for these.
+        assert_eq!(text("bash", json!({ "command": "ls -la" })), "");
+        assert_eq!(text("read", json!({ "path": "src/main.rs" })), "");
+        assert_eq!(text("bash", Value::Null), "");
+        // Not for these.
+        let script = "set -e\ncargo build\n";
+        assert_eq!(
+            text("bash", json!({ "command": script })),
+            "set -e\ncargo build"
+        );
+        let long = "x".repeat(200);
+        assert_eq!(text("bash", json!({ "command": long })), long);
+        assert_eq!(
+            text("read", json!({ "path": "a.rs", "offset": 10 })),
+            "offset: 10"
+        );
+        let write = ToolCall::new(
+            "write",
+            &json!({ "path": "a.rs", "content": "fn a() {}\n" }),
+        );
+        assert_eq!(&*write.text, "fn a() {}");
+        assert_eq!(write.language.as_deref(), Some("rs"));
+        assert!(!write.is_cut());
+
+        let lines = vec!["é"; 100].join("\n");
+        let call = ToolCall::new("bash", &json!({ "command": lines }));
+        assert!(call.is_cut());
+        assert_eq!(call.preview.lines().count(), ToolCall::PREVIEW_LINES);
+        let call = ToolCall::new("bash", &json!({ "command": "é".repeat(9_000) }));
+        assert_eq!(call.preview.chars().count(), ToolCall::PREVIEW_CHARS);
+    }
+
+    #[test]
     fn tool_detail_prefers_command() {
-        assert_eq!(tool_detail(&json!({ "command": "ls -la\npwd" })), "ls -la");
+        assert_eq!(
+            tool_detail(&json!({ "command": "ls -la\npwd" })),
+            "ls -la …"
+        );
+        assert_eq!(tool_detail(&json!({ "command": "ls -la\n" })), "ls -la");
         assert_eq!(
             tool_detail(&json!({ "path": "src/main.rs" })),
             "src/main.rs"
