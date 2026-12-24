@@ -2427,6 +2427,29 @@ impl ChatView {
         }
     }
 
+    /// Whether pi goes on when this tab is closed: it is on another machine
+    /// and there is a session to come back to.
+    pub fn outlives_its_tab(&self) -> bool {
+        remote_path::is_remote(&self.workspace)
+            && self.session_file.is_some()
+            && (!self.is_unsent_session() || self.has_prompt_history())
+            && matches!(self.connection, Connection::Ready(_))
+    }
+
+    /// The tab closes; pi goes on. The view must not be used after this.
+    pub fn leave_running(&mut self) {
+        self._events_task = Task::ready(());
+        let closed = Connection::Exited(String::new());
+        if let Connection::Ready(process) = std::mem::replace(&mut self.connection, closed) {
+            process.go_on();
+        }
+    }
+
+    /// An extension waits for an answer here.
+    pub fn asks(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     fn has_prompt_history(&self) -> bool {
         self.rows.iter().any(|row| match row {
             Row::User { text, .. } => !sessions::typed_text(text).trim().is_empty(),

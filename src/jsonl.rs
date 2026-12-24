@@ -121,6 +121,14 @@ impl JsonlProcess {
         }
     }
 
+    /// Closes the view of a pi on another machine, which goes on. A pi here
+    /// ends.
+    pub fn go_on(self) {
+        if let Process::Elsewhere(process) = self.0 {
+            process.go_on();
+        }
+    }
+
     /// Queues one command. Writing happens on a dedicated thread, so a full
     /// pipe never blocks the UI.
     pub fn send(&self, command: Value) -> Result<(), String> {

@@ -349,6 +349,13 @@ enum Reload {
     Everything,
 }
 
+/// A session whose tab was closed while pi goes on.
+struct LeftSession {
+    workspace: PathBuf,
+    file: PathBuf,
+    title: String,
+}
+
 struct SessionMenu {
     row: SessionRow,
     position: Point<Pixels>,
@@ -577,6 +584,12 @@ pub struct HubView {
     known_setups: Vec<PiSetup>,
     /// Hears about the connection to each machine of `remote_setups`.
     machine_watches: HashMap<String, Task<()>>,
+    /// The sessions on each machine where pi worked when it last told.
+    working_elsewhere: HashMap<String, HashSet<PathBuf>>,
+    /// Closed before pi wrote their file, so no list has them yet.
+    left_sessions: Vec<LeftSession>,
+    /// The person was told once that a closed tab does not stop pi there.
+    knows_pi_goes_on: bool,
     /// The last known state of each connection.
     links: HashMap<String, crate::machine::Link>,
     /// Remote projects that were unfolded when the app was used last.
@@ -810,6 +823,9 @@ impl HubView {
             providers_setup: None,
             known_setups: Settings::get(cx).all_setups().cloned().collect(),
             machine_watches: HashMap::new(),
+            working_elsewhere: HashMap::new(),
+            left_sessions: Vec::new(),
+            knows_pi_goes_on: false,
             links: HashMap::new(),
             expanded_elsewhere: HashSet::new(),
             folder_picker: None,
@@ -841,6 +857,10 @@ impl HubView {
             .as_deref()
             .map(load_hidden_sessions)
             .unwrap_or_default();
+        this.knows_pi_goes_on = this
+            .state_path
+            .as_deref()
+            .is_some_and(load_knows_pi_goes_on);
         this.expanded_elsewhere = this
             .state_path
             .as_deref()
@@ -1509,6 +1529,17 @@ impl HubView {
     }
 
     fn remove_workspace(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+        // One without a tab would go on with nothing left to show it.
+        if let Some(entry) = self.workspaces.iter().find(|entry| entry.path == workspace)
+            && self.activity_without_tab(entry, cx).running
+        {
+            self.notice = Some((
+                t!("hub-project-still-running", project = entry.name),
+                Color::Warning,
+            ));
+            cx.notify();
+            return;
+        }
         if self.close_workspace(workspace, cx) && remote_path::is_remote(workspace) {
             self.remove_remote_project(workspace, cx);
         }
@@ -2491,6 +2522,7 @@ impl HubView {
                     "expanded": entry.expanded,
                 }))
                 .collect::<Vec<_>>(),
+            "knowsPiGoesOn": self.knows_pi_goes_on,
             // The projects themselves are in `remote_setups`.
             "expandedElsewhere": self
                 .workspaces
@@ -2949,6 +2981,7 @@ impl HubView {
                     tooltip: Some(format!("{project} › {title}")),
                     title,
                     marker: match chat.status() {
+                        _ if chat.asks() => Indicator::dot(Color::Warning).into_any_element(),
                         ChatStatus::Busy => Spinner::new()
                             .size(IconSize::XSmall)
                             .color(Color::Accent)
@@ -3477,11 +3510,22 @@ impl HubView {
         // project when it is dragged to another place.
         let workspace_id =
             |kind: &str| ElementId::Name(format!("{kind}:{}", entry.path.display()).into());
-        let running = entry.has_running_chat(cx);
+        let elsewhere = self.activity_without_tab(entry, cx);
+        let running = entry.has_running_chat(cx) || elsewhere.running;
+        let asks = elsewhere.asks || entry.chats.iter().any(|chat| chat.view.read(cx).asks());
         let status: Option<AnyElement> = if entry.refreshing {
             Some(Spinner::new().size(IconSize::XSmall).into_any_element())
-        } else if running {
-            Some(Indicator::dot(Color::Accent).into_any_element())
+        } else if asks {
+            Some(Indicator::dot(Color::Warning).into_any_element())
+        } else if entry.has_running_chat(cx) {
+            Some(
+                Spinner::new()
+                    .size(IconSize::XSmall)
+                    .color(Color::Accent)
+                    .into_any_element(),
+            )
+        } else if elsewhere.running {
+            Some(Indicator::dot(Color::Success).into_any_element())
         } else {
             None
         };
@@ -3726,6 +3770,23 @@ impl HubView {
                 });
             }
         }
+        for left in &self.left_sessions {
+            let shown = left.workspace == entry.path
+                && !entry.sessions.iter().any(|listed| listed.path == left.file)
+                && !rows.iter().any(|row| row.file.as_ref() == Some(&left.file))
+                && activity_elsewhere(&left.file).is_some();
+            if shown {
+                rows.push(SessionRow {
+                    id: ElementId::Path(left.file.as_path().into()),
+                    title: left.title.clone(),
+                    open_chat: None,
+                    workspace: entry.path.clone(),
+                    file: Some(left.file.clone()),
+                    age: None,
+                    hidden: false,
+                });
+            }
+        }
         for summary in &entry.sessions {
             let open = entry
                 .chats
@@ -3762,29 +3823,36 @@ impl HubView {
             .open_chat
             .as_ref()
             .is_some_and(|view| self.active_chat.as_ref() == Some(view));
-        let is_running = row
-            .open_chat
-            .as_ref()
-            .is_some_and(|view| view.read(cx).is_running());
         // A pi on another machine may work without a tab here.
         let elsewhere = row
             .file
             .as_deref()
             .filter(|_| row.open_chat.is_none())
-            .and_then(remote_path::split)
-            .and_then(|(host, file)| crate::machine::get(host).activity(&file));
-        let asks = elsewhere.is_some_and(|activity| activity.asks);
-        let is_running = is_running || elsewhere.is_some_and(|activity| activity.running);
+            .and_then(activity_elsewhere);
+        let asks = elsewhere.is_some_and(|activity| activity.asks)
+            || row
+                .open_chat
+                .as_ref()
+                .is_some_and(|view| view.read(cx).asks());
+        let is_running_here = row
+            .open_chat
+            .as_ref()
+            .is_some_and(|view| view.read(cx).is_running());
+        let is_running = is_running_here || elsewhere.is_some_and(|activity| activity.running);
         let is_busy = row.file.as_ref().is_some_and(|file| {
             self.opening_session.as_ref() == Some(file) || self.renaming_sessions.contains(file)
         });
 
+        // Orange: waits for the person. A spinner: works in an open tab.
+        // Green: works on its machine without one. Grey: open, nothing to do.
         let marker = if asks {
             Indicator::dot(Color::Warning).into_any_element()
+        } else if is_running && !is_running_here && !is_busy {
+            Indicator::dot(Color::Success).into_any_element()
         } else if is_running || is_busy {
             Spinner::new()
                 .size(IconSize::XSmall)
-                .color(if is_running {
+                .color(if is_running_here {
                     Color::Accent
                 } else {
                     Color::Muted
@@ -3895,6 +3963,19 @@ impl HubView {
                 this.confirm_close(view.clone(), window, cx);
             }))
         });
+        let stop_button = (row.open_chat.is_none() && (is_running || asks)).then(|| {
+            let row = row.clone();
+            IconButton::new(
+                ElementId::Name(format!("session-stop:{}", row.id).into()),
+                IconName::Stop,
+            )
+            .size(ButtonSize::Compact)
+            .icon_size(IconSize::XSmall)
+            .tooltip(Tooltip::text(t!("hub-stop-pi")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.confirm_stop(row.clone(), window, cx);
+            }))
+        });
         // ⌘ held: one click moves the session to the Trash, no question asked.
         let quick_delete = (self.command_held && row.file.is_some() && !is_running).then(|| {
             let row = row.clone();
@@ -3916,6 +3997,7 @@ impl HubView {
                 .gap(px(2.))
                 .children(hide_button)
                 .child(menu_button)
+                .children(stop_button)
                 .children(close_button),
         };
 
@@ -3946,10 +4028,12 @@ impl HubView {
     fn render_session_menu(&self, menu: &SessionMenu, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let row = menu.row.clone();
-        let running = row
-            .open_chat
-            .as_ref()
-            .is_some_and(|view| view.read(cx).is_running());
+        let elsewhere = row.file.as_deref().and_then(activity_elsewhere);
+        let running = elsewhere.is_some_and(|activity| activity.running)
+            || row
+                .open_chat
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_running());
         let hidden = row
             .file
             .as_ref()
@@ -4023,6 +4107,23 @@ impl HubView {
                 this.confirm_close(view.clone(), window, cx);
             }))
         });
+        // Closing the tab does not do it there.
+        let stop = elsewhere.map(|_| {
+            item(
+                "menu-stop",
+                IconName::Stop,
+                t!("hub-stop-pi"),
+                Color::Default,
+                true,
+            )
+            .on_click(cx.listener({
+                let row = row.clone();
+                move |this, _, window, cx| {
+                    this.session_menu = None;
+                    this.confirm_stop(row.clone(), window, cx);
+                }
+            }))
+        });
         let delete = item(
             "menu-delete",
             IconName::Trash,
@@ -4057,6 +4158,7 @@ impl HubView {
                     .child(rename)
                     .child(hide)
                     .children(close)
+                    .children(stop)
                     .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
                     .child(delete),
             ),
@@ -4183,11 +4285,11 @@ impl HubView {
         let chats = self.open_chats();
         let running = chats
             .iter()
-            .filter(|chat| chat.read(cx).is_running())
+            .filter(|chat| chat.read(cx).is_running() && !chat.read(cx).outlives_its_tab())
             .count();
         if running == 0 {
             for chat in &chats {
-                self.close_chat(chat, cx);
+                self.close_chat(chat, true, cx);
             }
             return;
         }
@@ -4205,7 +4307,7 @@ impl HubView {
             }
             this.update(cx, |this, cx| {
                 for chat in &chats {
-                    this.close_chat(chat, cx);
+                    this.close_chat(chat, true, cx);
                 }
             })
             .ok();
@@ -4220,8 +4322,9 @@ impl HubView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !view.read(cx).is_running() {
-            self.close_chat(&view, cx);
+        let chat = view.read(cx);
+        if !chat.is_running() || chat.outlives_its_tab() {
+            self.close_chat(&view, true, cx);
             return;
         }
         let answer = window.prompt(
@@ -4238,14 +4341,16 @@ impl HubView {
             if answer.await.ok() != Some(0) {
                 return;
             }
-            this.update(cx, |this, cx| this.close_chat(&view, cx)).ok();
+            this.update(cx, |this, cx| this.close_chat(&view, true, cx))
+                .ok();
         })
         .detach();
     }
 
-    /// Stops the session's pi (dropping the chat closes its stdin) and keeps
-    /// the session file, so it can be opened again from the sidebar.
-    fn close_chat(&mut self, view: &Entity<ChatView>, cx: &mut Context<Self>) {
+    /// Closes the tab and keeps the session file, so it can be opened again
+    /// from the sidebar. A pi here stops (dropping the chat closes its
+    /// stdin); one on another machine goes on, unless `go_on` is false.
+    fn close_chat(&mut self, view: &Entity<ChatView>, go_on: bool, cx: &mut Context<Self>) {
         let Some(index) = self
             .workspaces
             .iter()
@@ -4258,6 +4363,26 @@ impl HubView {
         entry.chats.retain(|chat| &chat.view != view);
         let workspace = entry.path.clone();
         view.update(cx, |chat, cx| chat.discard_unsent_session(cx));
+        let mut notice = None;
+        if go_on && view.read(cx).outlives_its_tab() {
+            let chat = view.read(cx);
+            let (running, title) = (chat.is_running(), chat.title());
+            if let Some(file) = chat.session_file().map(Path::to_path_buf) {
+                self.left_sessions
+                    .retain(|left| left.file != file && activity_elsewhere(&left.file).is_some());
+                self.left_sessions.push(LeftSession {
+                    workspace: workspace.clone(),
+                    file,
+                    title,
+                });
+            }
+            view.update(cx, |chat, _| chat.leave_running());
+            if running && !std::mem::replace(&mut self.knows_pi_goes_on, true) {
+                let host = remote_path::host(&workspace).unwrap_or_default();
+                notice = Some((t!("remote-goes-on", host = host), Color::Default));
+                self.save(cx);
+            }
+        }
         if self.active_chat.as_ref() == Some(view) {
             // The neighbour in the same project takes its place, if any.
             let next = position.and_then(|position| {
@@ -4278,6 +4403,10 @@ impl HubView {
                     self.focus_active_chat = chat_shown;
                 }
             }
+        }
+        // Showing the next tab takes older notices away.
+        if notice.is_some() {
+            self.notice = notice;
         }
         // A session started here may have just been written; list it.
         self.load_sessions(&workspace, cx);
@@ -7030,6 +7159,12 @@ struct PanelMenu {
     position: Point<Pixels>,
 }
 
+/// What the pi of a session on another machine does, tab or not.
+fn activity_elsewhere(session: &Path) -> Option<crate::machine::Activity> {
+    let (host, session) = remote_path::split(session)?;
+    crate::machine::get(host).activity(&session)
+}
+
 fn load_docks(path: &Path) -> Docks {
     fs::read(path)
         .ok()
@@ -7102,6 +7237,13 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
             Some((path, workspace["expanded"].as_bool().unwrap_or(true)))
         })
         .collect()
+}
+
+fn load_knows_pi_goes_on(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|state| state["knowsPiGoesOn"] == true)
 }
 
 /// The remote projects that were unfolded.

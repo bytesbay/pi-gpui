@@ -117,6 +117,8 @@ struct RemotePi {
     lost: bool,
     /// It ran before this app came to it.
     found: bool,
+    /// Its tab is closed: it goes on alone once it has all its input.
+    leaving: bool,
 }
 
 #[derive(Default)]
@@ -238,10 +240,26 @@ impl Machine {
             .flatten()
     }
 
-    /// Whether any pi there works right now.
-    pub fn is_working(&self) -> bool {
+    /// What every pi there does, by session file.
+    pub fn activities(&self) -> HashMap<PathBuf, Activity> {
         let state = self.lock();
-        state.ready && state.overview.values().any(|activity| activity.running)
+        if state.ready {
+            state.overview.clone()
+        } else {
+            HashMap::new()
+        }
+    }
+
+    /// Ends the pi of a session, whoever shows it. Blocking.
+    pub fn stop_session(&self, session: &std::path::Path) -> Result<(), Failure> {
+        let answer = self.request("pi.list", json!({}))?;
+        for pi in answer["pis"].as_array().into_iter().flatten() {
+            let same = pi["session"].as_str().map(std::path::Path::new) == Some(session);
+            if same && pi["ended"].is_null() {
+                self.request("pi.stop", json!({ "pi": pi["pi"] }))?;
+            }
+        }
+        Ok(())
     }
 
     /// Ends the pi processes in `folders` that do nothing and are on nobody's
@@ -420,6 +438,7 @@ impl Machine {
                     last_input: 0,
                     lost: false,
                     found: false,
+                    leaving: false,
                 },
             );
             id
@@ -631,7 +650,10 @@ impl Machine {
                 match waiter {
                     Waiter::Caller(caller) => drop(caller.send(result)),
                     Waiter::Hello => return self.introduced(&mut state, result),
-                    Waiter::Shown(id) => shown(&mut state, id, result),
+                    Waiter::Shown(id) => {
+                        shown(&mut state, id, result);
+                        let_go(&mut state);
+                    }
                     Waiter::Nobody => {}
                 }
             }
@@ -675,6 +697,7 @@ impl Machine {
                 {
                     confirm(process, number);
                 }
+                let_go(&mut state);
             }
             Frame::Ended { pi, details } => {
                 if let Some(id) = known_as(&state, pi)
@@ -759,6 +782,33 @@ fn send_request(state: &mut State, method: &str, params: Value, waiter: Waiter) 
     id
 }
 
+/// Lets go of the pi processes whose tabs are closed, as soon as they have
+/// their input.
+fn let_go(state: &mut State) {
+    // A session that is being opened again may turn out to be one of them;
+    // letting go now would take it away from its new tab.
+    let opening = state
+        .pis
+        .values()
+        .any(|pi| !pi.leaving && pi.there.is_none() && !pi.start.is_null());
+    if opening {
+        return;
+    }
+    let gone: Vec<(u64, u64)> = state
+        .pis
+        .iter()
+        .filter(|(_, pi)| pi.leaving && pi.unconfirmed.is_empty())
+        .filter_map(|(id, pi)| Some((*id, pi.there?)))
+        .collect();
+    for (id, there) in gone {
+        state.pis.remove(&id);
+        // Without a connection the machine knows already.
+        if state.ready {
+            send_request(state, "pi.leave", json!({ "pi": there }), Waiter::Nobody);
+        }
+    }
+}
+
 fn known_as(state: &State, there: u64) -> Option<u64> {
     state
         .pis
@@ -829,6 +879,33 @@ fn shown(state: &mut State, id: u64, answer: Answer) {
     let Some(there) = answer["pi"].as_u64() else {
         return end_pi(state, id, t!("machine-pi-gone"));
     };
+    // Opened again before the closed tab let go of it. One of the two keeps
+    // the pi, with the input of both, numbered once.
+    let twin = state
+        .pis
+        .iter()
+        .find(|(other, pi)| **other != id && pi.there == Some(there))
+        .map(|(other, pi)| (*other, pi.leaving));
+    let mut before = None;
+    match twin {
+        Some((twin, true)) => before = state.pis.remove(&twin),
+        Some((twin, false)) if state.pis.get(&id).is_some_and(|pi| pi.leaving) => {
+            let lines = state.pis.remove(&id).map(|pi| pi.unconfirmed);
+            for (_, line) in lines.into_iter().flatten() {
+                let Some(pi) = state.pis.get_mut(&twin) else {
+                    break;
+                };
+                pi.last_input += 1;
+                let number = pi.last_input;
+                pi.unconfirmed.push_back((number, line.clone()));
+                let line = &line;
+                let pi = there;
+                send(state, &Frame::Input { pi, number, line });
+            }
+            return;
+        }
+        _ => {}
+    }
     let Some(pi) = state.pis.get_mut(&id) else {
         // Closed in the meantime.
         send_request(state, "pi.stop", json!({ "pi": there }), Waiter::Nobody);
@@ -843,10 +920,15 @@ fn shown(state: &mut State, id: u64, answer: Answer) {
         pi.found = answer["existing"] == true;
         // Lines typed before the start continue the numbers of a pi that
         // was already running.
+        let known = before.as_ref().map_or(0, |before| before.last_input);
+        let first = accepted.max(known);
         for (number, _) in &mut pi.unconfirmed {
-            *number += accepted;
+            *number += first;
         }
-        pi.last_input += accepted;
+        pi.last_input += first;
+        for line in before.into_iter().flat_map(|pi| pi.unconfirmed).rev() {
+            pi.unconfirmed.push_front(line);
+        }
     }
     let missed = again && answer["missed"] == true;
     if missed || !again {
@@ -930,6 +1012,16 @@ impl RemoteProcess {
         }
         // Otherwise dropping `self` stops it.
     }
+
+    /// Closes the tab but not the session: this pi goes on without the app,
+    /// also with what was typed a moment ago.
+    pub fn go_on(self) {
+        let mut state = self.machine.lock();
+        if let Some(pi) = state.pis.get_mut(&self.id) {
+            pi.leaving = true;
+        }
+        let_go(&mut state);
+    }
 }
 
 impl Drop for RemoteProcess {
@@ -938,6 +1030,9 @@ impl Drop for RemoteProcess {
             return;
         }
         let mut state = self.machine.lock();
+        if state.pis.get(&self.id).is_some_and(|pi| pi.leaving) {
+            return;
+        }
         let Some(there) = state.pis.remove(&self.id).and_then(|pi| pi.there) else {
             // Not started yet: `shown` stops it when the answer comes.
             drop(state);
@@ -1413,6 +1508,66 @@ done
         let got = std::fs::read_to_string(home.join("got")).unwrap();
         let kinds: Vec<&str> = got.lines().map(|line| &line[9..line.len() - 2]).collect();
         assert_eq!(kinds, ["work", "note5", "note20", "echo"]);
+    }
+
+    #[test]
+    fn a_closed_tab_lets_pi_go_on() {
+        let Some(home) = server("leaving") else {
+            return;
+        };
+        let machine = get("leaving");
+        let pis = || {
+            let pis = machine.request("pi.list", json!({})).unwrap()["pis"].clone();
+            let alive = |pi: &&Value| pi["ended"].is_null();
+            pis.as_array()
+                .unwrap()
+                .iter()
+                .filter(alive)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let session = "/tmp/leaving.jsonl";
+        let open = || {
+            let (program, cwd) = (home.join("pi"), home.clone());
+            machine.start_pi(move |_| {
+                Ok(json!({ "program": &program, "cwd": &cwd, "args": [], "session": session }))
+            })
+        };
+        // Typed and closed at once, before there is even a connection.
+        let (process, _events) = open();
+        process.send(r#"{"type":"work"}"#.into()).unwrap();
+        process.go_on();
+        let got = || std::fs::read_to_string(home.join("got")).unwrap_or_default();
+        while !got().contains("work") {
+            thread::sleep(Duration::from_millis(20));
+        }
+        while pis()[0]["attached"] == true {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(pis().len(), 1);
+        let number = pis()[0]["pi"].clone();
+
+        // Closed and opened again in the same moment: the new tab has it.
+        for _ in 0..5 {
+            let (process, _) = open();
+            process.send(r#"{"type":"note"}"#.into()).unwrap();
+            process.go_on();
+        }
+        let (process, mut events) = open();
+        process.send(r#"{"type":"echo"}"#.into()).unwrap();
+        while !matches!(next(&mut events), JsonlMessage::Record(record) if record["type"] == "echo")
+        {
+        }
+        assert_eq!(got().matches("note").count(), 5);
+        assert_eq!(pis().len(), 1);
+        assert_eq!(pis()[0]["pi"], number);
+        assert_eq!(pis()[0]["attached"], true);
+
+        process.go_on();
+        machine.stop_session(Path::new(session)).unwrap();
+        while !pis().is_empty() {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
