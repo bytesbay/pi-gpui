@@ -884,3 +884,56 @@ setups-projects = { $count ->
 setups-extras = Variables : { $variables }, arguments : { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Comptes de
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Autres machines
+remote-about = pi s’exécute sur une autre machine et l’application s’y connecte par ssh. Si vous fermez l’application ou perdez la connexion, pi continue d’y travailler. La connexion ssh doit fonctionner sans mot de passe. À la première connexion, l’application place un petit programme auxiliaire dans ~/.pi-gpui sur cette machine ; pour le retirer, supprimez ce dossier.
+remote-new = Ajouter une machine
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Adresse pour ssh
+remote-field-pi-placeholder = le pi trouvé sur cette machine
+remote-connected = Connecté à { $host }
+remote-connecting = Connexion à { $host }…
+remote-installing = Préparation de { $host }…
+remote-retry = Se reconnecter
+remote-add-project = Ajouter un projet
+remote-no-projects = Aucun projet pour l’instant
+remote-folder-placeholder = Dossier sur cette machine
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Ajouter un projet sur { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = pas de pi
+remote-not-a-folder = Ce n’est pas un dossier.
+remote-offline-title = Pas de connexion à { $host }
+remote-chip-offline = { $host } : pas de connexion
+remote-try-in-a-terminal = Essayez dans un terminal
+remote-setups-not-a-list = "remote_setups" doit être une liste de configurations.
+remote-setups-no-host = La configuration { $number } de "remote_setups" n’a pas de "host" utilisable par ssh, elle est ignorée.
+remote-upload-failed = Impossible de copier { $file } sur { $host } : { $error }
+remote-upload-folder = { $file } est un dossier. Seuls des fichiers peuvent être joints à une session sur une autre machine.
+remote-upload-too-big = { $file } est trop volumineux. Les fichiers jusqu’à 100 Mo peuvent être copiés sur une autre machine.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = Pas de connexion. pi continue de travailler sur { $host } ; reconnexion…
+remote-chat-sending = Envoi
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = Pas de connexion à { $host } : { $reason }
+machine-no-answer = { $host } ne répond pas.
+machine-lost = La connexion à { $host } est perdue.
+machine-no-login = { $host } a refusé la connexion. ssh doit fonctionner avec une clé, sans mot de passe.
+machine-unknown-host-key = ssh ne connaît pas encore la clé de { $host }. Connectez-vous une fois par ssh dans un terminal et confirmez-la.
+machine-no-ssh = Impossible de lancer ssh : { $error }
+machine-other-version = Sur { $host }, le programme auxiliaire d’une autre version travaille encore. Mettez l’application à jour sur les deux ordinateurs.
+machine-unknown-system = { $host } utilise { $system }. L’application ne peut y exécuter pi que sous macOS et Linux (x86_64 et arm64).
+machine-program-missing = Le programme auxiliaire pour { $target } manque dans cette version de l’application.
+machine-install-failed = Impossible de lancer le programme auxiliaire sur { $host }.
+machine-pi-gone = pi s’est arrêté pendant l’absence de connexion, par exemple à cause d’un redémarrage de la machine. La session est enregistrée ; rechargez-la pour continuer.
+
+# After "pi stopped": why.
+machine-pi-taken = Cette session a été ouverte dans une autre fenêtre ou sur un autre ordinateur.
+machine-wrong-project = Ce projet est sur une machine qu’aucune configuration ne mentionne plus.
+pi-not-found-there = pi est introuvable sur { $host }. Installez-le là-bas ou indiquez son chemin dans les réglages.

@@ -818,3 +818,56 @@ setups-projects = { $count } 个项目
 setups-extras = 变量：{ $variables }，参数：{ $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = 账号所属配置
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = 其他机器
+remote-about = pi 在另一台机器上运行，应用通过 ssh 连接。关闭应用或断开连接后，pi 会在那里继续工作。ssh 登录必须无需密码。首次连接时，应用会在那台机器的 ~/.pi-gpui 中放入一个小型辅助程序；删除该文件夹即可移除。
+remote-new = 添加机器
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = ssh 地址
+remote-field-pi-placeholder = 在那台机器上找到的 pi
+remote-connected = 已连接到 { $host }
+remote-connecting = 正在连接 { $host }…
+remote-installing = 正在设置 { $host }…
+remote-retry = 重新连接
+remote-add-project = 添加项目
+remote-no-projects = 还没有项目
+remote-folder-placeholder = 那台机器上的文件夹
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = 在 { $name } 上添加项目
+# In place of the version in the sidebar; very little room.
+remote-no-pi = 没有 pi
+remote-not-a-folder = 这不是文件夹。
+remote-offline-title = 未连接到 { $host }
+remote-chip-offline = { $host }：未连接
+remote-try-in-a-terminal = 在终端中试试
+remote-setups-not-a-list = "remote_setups" 必须是配置列表。
+remote-setups-no-host = "remote_setups" 中的第 { $number } 个配置没有 ssh 可用的 "host"，已忽略。
+remote-upload-failed = 无法将 { $file } 复制到 { $host }：{ $error }
+remote-upload-folder = { $file } 是文件夹。另一台机器上的会话只能附加文件。
+remote-upload-too-big = { $file } 太大，无法附加。最多可将 100 MB 的文件复制到另一台机器。
+
+# Above the message field while the connection is lost.
+remote-chat-offline = 连接已断开。pi 在 { $host } 上继续工作；正在重新连接…
+remote-chat-sending = 正在发送
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = 未连接到 { $host }：{ $reason }
+machine-no-answer = { $host } 没有响应。
+machine-lost = 与 { $host } 的连接已断开。
+machine-no-login = { $host } 拒绝登录。ssh 必须能用密钥登录，无需密码。
+machine-unknown-host-key = ssh 还不认识 { $host } 的密钥。请先在终端中用 ssh 连接一次并确认。
+machine-no-ssh = 无法启动 ssh：{ $error }
+machine-other-version = { $host } 上另一版本应用的辅助程序仍在工作。请更新两台电脑上的应用。
+machine-unknown-system = { $host } 运行的是 { $system }。应用只能在 macOS 和 Linux（x86_64 和 arm64）上运行那里的 pi。
+machine-program-missing = 此版本的应用缺少适用于 { $target } 的辅助程序。
+machine-install-failed = 无法在 { $host } 上启动辅助程序。
+machine-pi-gone = 连接断开期间 pi 停止了，例如因为机器重启。会话已保存；重新加载即可继续。
+
+# After "pi stopped": why.
+machine-pi-taken = 此会话已在另一个窗口或另一台电脑上打开。
+machine-wrong-project = 此项目所在的机器已不在任何配置中。
+pi-not-found-there = 在 { $host } 上找不到 pi。请在那里安装，或在设置中指定路径。

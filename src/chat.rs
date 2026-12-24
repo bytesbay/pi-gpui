@@ -32,10 +32,11 @@ use serde_json::{Value, json};
 
 use crate::attachments::{self, Picture};
 use crate::drafts;
-use crate::jsonl::{JsonlMessage, JsonlProcess};
+use crate::jsonl::{Ending, JsonlMessage, JsonlProcess, LinkChange};
 use crate::markdown;
 use crate::pi::{self, Installation};
 use crate::plugins::{self, CommandContext, PluginEvent, PluginRegistry};
+use crate::remote_path;
 use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::sessions;
@@ -540,6 +541,16 @@ pub struct ChatView {
     session_name: Option<String>,
     installation: Installation,
     connection: Connection,
+    /// The connection to the machine of this session is gone, and why; pi
+    /// there goes on working.
+    offline: Option<String>,
+    /// pi may be in the middle of its work when this window comes to it:
+    /// what it says waits for the history in `held`.
+    catching_up: bool,
+    held: Vec<Value>,
+    /// Attachments and skills of a message on their way to the machine.
+    preparing: bool,
+    _prepare_task: Task<()>,
     loading_history: bool,
     /// A prompt was sent and pi has not started (or rejected) it yet.
     pending_prompt: bool,
@@ -599,6 +610,7 @@ pub struct ChatView {
     usage_extra: Option<usage::Extra>,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
+    _reserve_task: Task<()>,
     usage_open: bool,
     usage_closed_at: Option<Instant>,
     /// `/session` asked for the stats; show them as a notice too.
@@ -769,6 +781,11 @@ impl ChatView {
             installation,
             connection: Connection::Failed(String::new()),
             loading_history: false,
+            offline: None,
+            catching_up: false,
+            held: Vec::new(),
+            preparing: false,
+            _prepare_task: Task::ready(()),
             forking: None,
             jumping: None,
             forked: false,
@@ -793,6 +810,7 @@ impl ChatView {
             usage_stats: None,
             usage_extra: None,
             compaction_reserve: None,
+            _reserve_task: Task::ready(()),
             usage_open: false,
             usage_closed_at: None,
             stats_notice: false,
@@ -1216,8 +1234,13 @@ impl ChatView {
                     json!({ "type": "get_state" }),
                     json!({ "type": "get_commands" }),
                 ];
+                self.offline = None;
+                self.held.clear();
+                self.preparing = false;
+                self.catching_up = false;
                 if self.rows.is_empty() && self.session_file.is_some() {
                     self.loading_history = true;
+                    self.catching_up = remote_path::is_remote(&self.workspace);
                     commands.push(json!({ "type": "get_messages" }));
                 }
                 for command in commands {
@@ -1238,6 +1261,29 @@ impl ChatView {
         }
         cx.emit(ChatEvent::Changed);
         cx.notify();
+    }
+
+    /// When pi compacts by itself; read from its settings files.
+    fn read_compaction_reserve(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let (provider, id) = (model.provider.clone(), model.id.clone());
+        let workspace = self.workspace.clone();
+        let launch = self.installation.launch.clone();
+        let read = cx.background_spawn(async move {
+            usage::compaction_reserve(&workspace, &launch, &provider, &id)
+        });
+        self._reserve_task = cx.spawn(async move |this, cx| {
+            let reserve = read.await;
+            this.update(cx, |this, cx| {
+                if this.compaction_reserve != reserve {
+                    this.compaction_reserve = reserve;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
     }
 
     /// Sends a command with a fresh request id and returns the id.
@@ -1286,9 +1332,83 @@ impl ChatView {
             }
         }
 
+        if remote_path::is_remote(&self.workspace) {
+            self.prepare_message(cx);
+            return;
+        }
         // Skills named in the message come with their instructions; the
         // row holds the message as pi will keep it.
         let (sent, kept) = slash::with_skills(message, &self.slash_commands);
+        let images = attachments::image_paths_in(message)
+            .into_iter()
+            .map(Picture::File)
+            .collect();
+        self.send_message(sent, kept, images, cx);
+    }
+
+    /// For a pi on another machine: copies the attachments there and reads
+    /// the skills from there, then sends.
+    fn prepare_message(&mut self, cx: &mut Context<Self>) {
+        if self.preparing {
+            return;
+        }
+        let Some(host) = remote_path::host(&self.workspace).map(str::to_string) else {
+            return;
+        };
+        let composer = self.composer.read(cx);
+        let before = composer.submit_text();
+        let files: Vec<PathBuf> = composer
+            .draft()
+            .attachments
+            .iter()
+            .map(|attachment| attachment.path.clone())
+            .collect();
+        let images: Vec<Picture> = files
+            .iter()
+            .filter(|path| attachments::is_image(path))
+            .cloned()
+            .map(Picture::File)
+            .collect();
+        let commands = self.slash_commands.clone();
+        self.preparing = true;
+        let prepare = cx.background_spawn({
+            let mut message = before.trim().to_string();
+            async move {
+                for file in files {
+                    let there = attachments::upload(&host, &file)?;
+                    message = message.replace(&file.display().to_string(), &there);
+                }
+                Ok::<_, String>(slash::with_skills(&message, &commands))
+            }
+        });
+        self._prepare_task = cx.spawn(async move |this, cx| {
+            let prepared = prepare.await;
+            this.update(cx, |this, cx| {
+                this.preparing = false;
+                match prepared {
+                    // Edited meanwhile: the person decides again.
+                    Ok(_) if this.composer.read(cx).submit_text() != before => {}
+                    Ok((sent, kept)) => this.send_message(sent, kept, images, cx),
+                    Err(error) => {
+                        let previous_len = this.rows.len();
+                        this.push_notice(Tone::Error, error);
+                        this.sync_list(previous_len, Vec::new());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    fn send_message(
+        &mut self,
+        sent: String,
+        kept: String,
+        images: Vec<Picture>,
+        cx: &mut Context<Self>,
+    ) {
         let steering = self.running;
         let mut command = json!({ "type": "prompt", "message": sent });
         if steering {
@@ -1302,10 +1422,7 @@ impl ChatView {
                     at: Some(now_ms()),
                     text: SharedString::from(kept),
                     steering,
-                    images: attachments::image_paths_in(message)
-                        .into_iter()
-                        .map(Picture::File)
-                        .collect(),
+                    images,
                 });
                 self.pending_prompt = true;
                 self.history_index = None;
@@ -1376,6 +1493,14 @@ impl ChatView {
                     status,
                     stderr_tail,
                 } => self.on_process_exited(status, stderr_tail, &mut changed, cx),
+                JsonlMessage::Link(LinkChange::Lost(reason)) => self.offline = Some(reason),
+                JsonlMessage::Link(LinkChange::Back) => self.offline = None,
+                JsonlMessage::Link(LinkChange::Missed) => {
+                    self.offline = None;
+                    self.reload_transcript(cx);
+                    self.held.clear();
+                    self.catching_up = true;
+                }
             }
         }
         self.inspect_new_links(cx);
@@ -1419,8 +1544,70 @@ impl ChatView {
         }
     }
 
+    /// What happened while the history of a pi that was already working was
+    /// on its way. Messages that are in the history came with it.
+    fn apply_held(&mut self, history: &[Value], cx: &mut Context<Self>) {
+        if self.running {
+            // The calls of the last answer that have no result yet.
+            let last = history
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "assistant");
+            let calls = last.and_then(|message| message["content"].as_array());
+            let results: Vec<&Value> = history
+                .iter()
+                .rev()
+                .take_while(|message| message["role"] != "assistant")
+                .map(|message| &message["toolCallId"])
+                .collect();
+            for call in calls.into_iter().flatten() {
+                let row = call["id"]
+                    .as_str()
+                    .filter(|_| !results.contains(&&call["id"]))
+                    .and_then(|id| self.tool_rows.get(id));
+                if let Some(Row::Tool { status, .. }) = row.and_then(|row| self.rows.get_mut(*row))
+                {
+                    *status = ToolStatus::Running;
+                }
+            }
+        }
+        let mut held = std::mem::take(&mut self.held);
+        let known = |message: &Value| {
+            let same = |other: &Value| {
+                other["role"] == message["role"] && other["timestamp"] == message["timestamp"]
+            };
+            message["timestamp"].is_i64() && history.iter().rev().take(50).any(same)
+        };
+        let finished = held
+            .iter()
+            .rposition(|record| record["type"] == "message_end" && known(&record["message"]));
+        if let Some(finished) = finished {
+            // Tool calls of the same time update their rows; twice is fine.
+            let mut index = 0;
+            held.retain(|record| {
+                let is_message = record["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("message_"));
+                index += 1;
+                !(is_message && index <= finished + 1)
+            });
+        }
+        let mut changed = Vec::new();
+        for record in held {
+            self.apply_record(&record, &mut changed, cx);
+        }
+        // The answer in progress began before anyone here looked at a clock.
+        self.answer_clock = None;
+    }
+
     fn apply_record(&mut self, record: &Value, changed: &mut Vec<usize>, cx: &mut Context<Self>) {
         let record_type = record["type"].as_str().unwrap_or_default();
+        if self.catching_up
+            && (record_type.starts_with("message_") || record_type.starts_with("tool_execution_"))
+        {
+            self.held.push(record.clone());
+            return;
+        }
         match record_type {
             "response" => self.apply_response(record, cx),
             "agent_start" => {
@@ -1458,6 +1645,11 @@ impl ChatView {
             "message_end" if record["message"]["role"] == "assistant" => {
                 self.apply_assistant_end(&record["message"], changed);
             }
+            // Its row came with the history.
+            "tool_execution_start"
+                if record["toolCallId"]
+                    .as_str()
+                    .is_some_and(|call_id| self.tool_rows.contains_key(call_id)) => {}
             "tool_execution_start" => {
                 let name = record["toolName"].as_str().unwrap_or("tool").to_string();
                 let detail = tool_detail(&record["args"]);
@@ -1479,6 +1671,7 @@ impl ChatView {
                         record["toolName"].as_str().unwrap_or_default(),
                         &record["args"],
                         &Value::Null,
+                        &self.workspace,
                     ),
                 });
                 if let Some(call_id) = record["toolCallId"].as_str() {
@@ -1518,9 +1711,13 @@ impl ChatView {
                         ..
                     }) = self.rows.get_mut(index)
                 {
-                    for link in
-                        session_links::collect(&rules, name, &record["args"], &result["details"])
-                    {
+                    for link in session_links::collect(
+                        &rules,
+                        name,
+                        &record["args"],
+                        &result["details"],
+                        &self.workspace,
+                    ) {
                         if !links.contains(&link) {
                             links.push(link);
                         }
@@ -1538,7 +1735,7 @@ impl ChatView {
                     };
                     log.text = Arc::from(text);
                     if let Some(file) = result["details"]["fullOutputPath"].as_str() {
-                        log.file = Some(PathBuf::from(file));
+                        log.file = Some(remote_path::beside(&self.workspace, file));
                     }
                     if finished {
                         log.duration_ms = record["durationMs"].as_u64().or_else(|| {
@@ -1680,9 +1877,10 @@ impl ChatView {
                 self.running = data["isStreaming"].as_bool().unwrap_or(false);
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
-                    self.session_file = Some(PathBuf::from(file));
+                    let file = remote_path::beside(&self.workspace, file);
+                    self.session_file = Some(file.clone());
                     if let drafts::Owner::Session(session) = &mut self.draft_owner {
-                        *session = PathBuf::from(file);
+                        *session = file;
                     }
                 }
             }
@@ -1694,9 +1892,13 @@ impl ChatView {
                     .unwrap_or_default();
                 // Notices that arrived during startup stay after the history.
                 let rules = self.plugins.read(cx).session_link_rules().to_vec();
-                let mut rows = history_rows(messages, &rules);
+                let (mut rows, tool_rows) = history_rows(messages, &rules, &self.workspace);
                 rows.append(&mut self.rows);
                 self.rows = rows;
+                if std::mem::take(&mut self.catching_up) {
+                    self.tool_rows = tool_rows;
+                    self.apply_held(messages, cx);
+                }
                 self.needs_list_reset = true;
                 self.history_loaded = true;
                 self.sync_composer_vertical_passthrough(cx);
@@ -1751,7 +1953,8 @@ impl ChatView {
             }
             "get_commands" => {
                 self.slash_commands = slash::builtin();
-                self.slash_commands.extend(slash::from_pi(data));
+                self.slash_commands
+                    .extend(slash::from_pi(data, &self.workspace));
             }
             "get_entries" => {
                 if let Some(jump) = self.jumping.take() {
@@ -1777,14 +1980,7 @@ impl ChatView {
             "set_session_name" => self.send_all([json!({ "type": "get_state" })]),
             "get_session_stats" => {
                 self.usage_stats = Some(usage::Stats::from_session_stats(data));
-                if let Some(model) = &self.model {
-                    self.compaction_reserve = usage::compaction_reserve(
-                        &self.workspace,
-                        &self.installation.launch,
-                        &model.provider,
-                        &model.id,
-                    );
-                }
+                self.read_compaction_reserve(cx);
                 if !std::mem::take(&mut self.stats_notice) {
                     return;
                 }
@@ -3053,7 +3249,7 @@ impl ChatView {
 
     fn on_process_exited(
         &mut self,
-        status: Option<std::process::ExitStatus>,
+        status: Option<Ending>,
         stderr_tail: String,
         changed: &mut Vec<usize>,
         cx: &mut Context<Self>,
@@ -3061,16 +3257,27 @@ impl ChatView {
         self.running = false;
         self.pending_prompt = false;
         self.finish_streaming(changed);
+        changed.extend(interrupt_tools(&mut self.rows));
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
         self.queued_dialog_answer = None;
         self.fail_plugin_calls(cx);
-        let status = status.map_or_else(|| t!("chat-unknown-status"), |status| status.to_string());
-        let mut text = t!("chat-pi-exited", status = status);
         let stderr_tail = stderr_tail.trim();
-        if !stderr_tail.is_empty() {
-            text.push('\n');
-            text.push_str(stderr_tail);
-        }
+        let text = match status {
+            // Another machine: nobody saw how pi ended, the reason says it all.
+            None if remote_path::is_remote(&self.workspace) && !stderr_tail.is_empty() => {
+                stderr_tail.to_string()
+            }
+            status => {
+                let status = status.map_or_else(|| t!("chat-unknown-status"), |status| status.text);
+                let mut text = t!("chat-pi-exited", status = status);
+                if !stderr_tail.is_empty() {
+                    text.push('\n');
+                    text.push_str(stderr_tail);
+                }
+                text
+            }
+        };
+        self.offline = None;
         self.connection = Connection::Exited(text.clone());
         self.push_notice(Tone::Error, text);
     }
@@ -3086,6 +3293,13 @@ impl ChatView {
 
     /// What pi is doing right now, shown above the composer.
     fn activity(&self) -> Option<String> {
+        if self.offline.is_some() {
+            let host = remote_path::host(&self.workspace).unwrap_or_default();
+            return Some(t!("remote-chat-offline", host = host));
+        }
+        if self.preparing {
+            return Some(t!("remote-chat-sending"));
+        }
         if self.forking.is_some() {
             return Some(t!("chat-status-forking"));
         }
@@ -3179,7 +3393,16 @@ impl ChatView {
                                 Button::new("restart-pi", t!("chat-restart-pi"))
                                     .icon(IconName::Refresh)
                                     .style(ButtonStyle::Filled)
-                                    .on_click(cx.listener(|this, _, _, cx| this.start_process(cx))),
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if remote_path::is_remote(&this.workspace) {
+                                            // The session went on without this
+                                            // window before pi ended.
+                                            let installation = this.installation.clone();
+                                            this.restart(installation, cx);
+                                        } else {
+                                            this.start_process(cx);
+                                        }
+                                    })),
                             ),
                         ),
                 )
@@ -4579,7 +4802,12 @@ fn format_time(at: i64, full: bool) -> String {
 /// Rebuilds rows from `get_messages`. Tool calls come from the assistant's
 /// `toolCall` blocks and are completed by the matching `toolResult` message,
 /// the same shape the live stream produces from `tool_execution_*` events.
-fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> {
+/// The rows of a session and the row of each tool call.
+fn history_rows(
+    messages: &[Value],
+    link_rules: &[SessionLinkRule],
+    workspace: &Path,
+) -> (Vec<Row>, HashMap<String, usize>) {
     let mut rows = Vec::new();
     let mut tool_rows = HashMap::new();
     for message in messages {
@@ -4622,6 +4850,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                             &name,
                             &block["arguments"],
                             &Value::Null,
+                            workspace,
                         ),
                         file: FileTarget::from_tool(&name, &block["arguments"]),
                         name,
@@ -4654,9 +4883,13 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                         ..
                     }) = rows.get_mut(index)
                 {
-                    for link in
-                        session_links::collect(link_rules, name, &Value::Null, &message["details"])
-                    {
+                    for link in session_links::collect(
+                        link_rules,
+                        name,
+                        &Value::Null,
+                        &message["details"],
+                        workspace,
+                    ) {
                         if !links.contains(&link) {
                             links.push(link);
                         }
@@ -4673,7 +4906,7 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                     log.text = Arc::from(text);
                     log.file = message["details"]["fullOutputPath"]
                         .as_str()
-                        .map(PathBuf::from);
+                        .map(|file| remote_path::beside(workspace, file));
                     *images = Picture::from_content(&message["content"]);
                     *status = if message["isError"].as_bool() == Some(true) {
                         ToolStatus::Failed
@@ -4699,7 +4932,9 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
                     view: None,
                     log: ToolLog {
                         text: Arc::from(text),
-                        file: message["fullOutputPath"].as_str().map(PathBuf::from),
+                        file: message["fullOutputPath"]
+                            .as_str()
+                            .map(|file| remote_path::beside(workspace, file)),
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
@@ -4728,15 +4963,24 @@ fn history_rows(messages: &[Value], link_rules: &[SessionLinkRule]) -> Vec<Row> 
             _ => {}
         }
     }
-    // A call without a result was interrupted; do not show it as still running.
-    for row in &mut rows {
+    // `apply_held` knows better about a pi that is at work.
+    interrupt_tools(&mut rows);
+    (rows, tool_rows)
+}
+
+/// Marks the calls that will never get a result: they must not look as if they
+/// still ran. Returns the rows that changed.
+fn interrupt_tools(rows: &mut [Row]) -> Vec<usize> {
+    let mut changed = Vec::new();
+    for (index, row) in rows.iter_mut().enumerate() {
         if let Row::Tool { status, .. } = row
             && *status == ToolStatus::Running
         {
             *status = ToolStatus::Failed;
+            changed.push(index);
         }
     }
-    rows
+    changed
 }
 
 fn tool_icon(name: &str) -> IconName {
@@ -5202,6 +5446,30 @@ mod tests {
     /// or (-26, -8) when there are two, as they always did. At 2 the button
     /// is 36 px: with the fixed padding it covered 10 px of the message.
     #[test]
+    fn a_tool_without_a_result_does_not_run_for_ever() {
+        let call =
+            |id: &str| json!({ "type": "toolCall", "id": id, "name": "bash", "arguments": {} });
+        let messages = [
+            json!({ "role": "assistant", "content": [call("a"), call("b")] }),
+            json!({ "role": "toolResult", "toolCallId": "a", "content": [] }),
+        ];
+        let (mut rows, tool_rows) = history_rows(&messages, &[], Path::new("/w"));
+        let status = |rows: &[Row], id: &str| match &rows[tool_rows[id]] {
+            Row::Tool { status, .. } => *status,
+            _ => panic!("not a tool"),
+        };
+        assert!(status(&rows, "a") == ToolStatus::Done);
+        assert!(status(&rows, "b") == ToolStatus::Failed);
+        // pi ends while a call runs.
+        if let Row::Tool { status, .. } = &mut rows[tool_rows["b"]] {
+            *status = ToolStatus::Running;
+        }
+        assert_eq!(interrupt_tools(&mut rows), [tool_rows["b"]]);
+        assert!(status(&rows, "b") == ToolStatus::Failed);
+        assert!(interrupt_tools(&mut rows).is_empty());
+    }
+
+    #[test]
     fn the_fork_button_stays_between_the_row_edge_and_the_message() {
         for (scale, gutter, left, one, two) in [
             (0.8, 28., -22.4, 1.8, -4.4),
@@ -5313,7 +5581,7 @@ mod tests {
                     "content": [{ "type": "text", "text": "src" }] }),
             json!({ "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "done" }] }),
         ];
-        let rows = history_rows(&messages, &[]);
+        let (rows, _) = history_rows(&messages, &[], Path::new("/w"));
         assert_eq!(rows.len(), 5);
         assert!(matches!(&rows[0], Row::User { text, .. } if text.as_ref() == "list files"));
         assert!(

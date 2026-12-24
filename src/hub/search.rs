@@ -155,7 +155,7 @@ impl HubView {
         page.cancel.store(true, Ordering::Relaxed);
         page.selected = 0;
         page.scroll_to_selected = true;
-        let regex = match query.compile() {
+        let regex = match session_search::compile(&query) {
             Ok(Some(regex)) => regex,
             Ok(None) => {
                 page.results = None;
@@ -185,7 +185,7 @@ impl HubView {
             let results = cx
                 .background_spawn({
                     let cancel = cancel.clone();
-                    async move { session_search::search(&workspaces, &regex, &cancel) }
+                    async move { session_search::search(&workspaces, &query, &regex, &cancel) }
                 })
                 .await;
             this.update(cx, |this, cx| {

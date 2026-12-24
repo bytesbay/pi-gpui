@@ -899,3 +899,56 @@ setups-projects = { $count ->
 setups-extras = Зменных: { $variables }, аргументаў: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Акаўнты сетапа
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Іншыя машыны
+remote-about = pi працуе на іншай машыне, а праграма падключаецца да яе праз ssh. Калі вы закрыеце праграму або знікне сувязь, pi там працуе далей. Уваход праз ssh павінен працаваць без пароля. Пры першым падключэнні праграма кладзе невялікую дапаможную праграму ў ~/.pi-gpui на той машыне; каб прыбраць яе, выдаліце папку.
+remote-new = Дадаць машыну
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Адрас для ssh
+remote-field-pi-placeholder = pi, знойдзены на той машыне
+remote-connected = Падключана да { $host }
+remote-connecting = Падключэнне да { $host }…
+remote-installing = Наладка { $host }…
+remote-retry = Падключыцца зноў
+remote-add-project = Дадаць праект
+remote-no-projects = Праектаў яшчэ няма
+remote-folder-placeholder = Папка на той машыне
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Дадаць праект на { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = няма pi
+remote-not-a-folder = Гэта не папка.
+remote-offline-title = Няма сувязі з { $host }
+remote-chip-offline = { $host }: няма сувязі
+remote-try-in-a-terminal = Паспрабуйце ў тэрмінале
+remote-setups-not-a-list = "remote_setups" павінен быць спісам сетапаў.
+remote-setups-no-host = У сетапа { $number } у "remote_setups" няма "host", прыдатнага для ssh, ён прапушчаны.
+remote-upload-failed = Не ўдалося скапіяваць { $file } на { $host }: { $error }
+remote-upload-folder = { $file } гэта папка. Да сесіі на іншай машыне можна дадаць толькі файлы.
+remote-upload-too-big = { $file } завялікі. На іншую машыну можна скапіяваць файлы да 100 МБ.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = Няма сувязі. pi працуе далей на { $host }; падключаемся зноў…
+remote-chat-sending = Адпраўка
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = Няма сувязі з { $host }: { $reason }
+machine-no-answer = { $host } не адказвае.
+machine-lost = Сувязь з { $host } страчана.
+machine-no-login = { $host } не дазволіў увайсці. ssh павінен працаваць з ключом, без пароля.
+machine-unknown-host-key = ssh яшчэ не ведае ключа { $host }. Падключыцеся адзін раз праз ssh у тэрмінале і пацвердзіце яго.
+machine-no-ssh = Не ўдалося запусціць ssh: { $error }
+machine-other-version = На { $host } яшчэ працуе дапаможная праграма іншай версіі. Абнавіце праграму на абодвух камп’ютарах.
+machine-unknown-system = На { $host } працуе { $system }. Праграма можа запускаць там pi толькі на macOS і Linux (x86_64 і arm64).
+machine-program-missing = У гэтай зборцы няма дапаможнай праграмы для { $target }.
+machine-install-failed = Не ўдалося запусціць дапаможную праграму на { $host }.
+machine-pi-gone = pi спыніўся, пакуль не было сувязі, напрыклад праз перазагрузку машыны. Сесія захавана; перазагрузіце яе, каб працягнуць.
+
+# After "pi stopped": why.
+machine-pi-taken = Гэтая сесія адкрыта ў іншым акне або на іншым камп’ютары.
+machine-wrong-project = Гэты праект на машыне, якой больш няма ні ў адным сетапе.
+pi-not-found-there = На { $host } не знойдзены pi. Усталюйце яго там або пазначце шлях у наладах.

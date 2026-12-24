@@ -76,6 +76,15 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   //   }
   // ],
 
+  // Setups on other machines: pi runs there, reached with "ssh <host>" (a
+  // name from ~/.ssh/config or user@address; signing in must work without a
+  // password). The folders are on that machine, and pi goes on working when
+  // the app is closed. "agent_dir", "executable", "env" and "args" work as
+  // above, with paths of that machine.
+  // "remote_setups": [
+  //   { "name": "Server", "host": "me@example.com", "projects": ["~/code/site"] }
+  // ],
+
   // Font of the interface. ".SystemUIFont" is the system font.
   "ui_font_family": ".SystemUIFont",
 
@@ -130,7 +139,9 @@ pub struct Settings {
     pub plugin_values: serde_json::Map<String, Value>,
     /// How pi runs for the projects that do not use the default pi.
     pub pi_setups: Vec<PiSetup>,
-    /// What is wrong with entries of `pi_setups`.
+    /// Setups on other machines; their projects are paths there.
+    pub remote_setups: Vec<PiSetup>,
+    /// What is wrong with entries of `pi_setups` and `remote_setups`.
     pub pi_setup_problems: Vec<String>,
 }
 
@@ -150,6 +161,7 @@ impl Default for Settings {
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
+            remote_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
         }
     }
@@ -166,7 +178,10 @@ impl Settings {
     /// in one setting does not reset the others.
     fn from_json(value: &Value) -> Self {
         let defaults = Self::default();
-        let (pi_setups, pi_setup_problems) = crate::setups::parse(&value["pi_setups"]);
+        let (pi_setups, mut pi_setup_problems) = crate::setups::parse(&value["pi_setups"]);
+        let (remote_setups, problems) =
+            crate::setups::parse_remote(&value["remote_setups"], &pi_setups);
+        pi_setup_problems.extend(problems);
         let text = |key: &str, fallback: SharedString| {
             value[key]
                 .as_str()
@@ -226,19 +241,31 @@ impl Settings {
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
             pi_setups,
+            remote_setups,
             pi_setup_problems,
         }
     }
 
     /// The setup `project` runs on: its name, or `None` for the default one.
     pub fn setup_key(&self, project: &Path) -> SetupKey {
-        crate::setups::of_project(&self.pi_setups, project).map(|setup| setup.name.clone())
+        let setups = if crate::remote_path::is_remote(project) {
+            &self.remote_setups
+        } else {
+            &self.pi_setups
+        };
+        crate::setups::of_project(setups, project).map(|setup| setup.name.clone())
+    }
+
+    /// Every setup of `settings.json`, the local ones first.
+    pub fn all_setups(&self) -> impl Iterator<Item = &PiSetup> {
+        self.pi_setups.iter().chain(&self.remote_setups)
     }
 
     /// How the setup `key` runs pi. A setup that is gone from the file runs
     /// as the default one.
     pub fn launch(&self, key: &SetupKey) -> Launch {
         crate::setups::named(&self.pi_setups, key)
+            .or_else(|| crate::setups::named(&self.remote_setups, key))
             .map(|setup| setup.launch.clone())
             .unwrap_or_default()
     }
@@ -454,6 +481,13 @@ pub fn init(cx: &mut App) {
     apply_theme(cx);
 }
 
+/// Reads the file again although it did not change: what it means did (the
+/// home folder of another machine became known).
+pub fn reload(cx: &mut App) {
+    cx.global_mut::<SettingsFile>().modified = None;
+    reload_if_changed(cx);
+}
+
 fn reload_if_changed(cx: &mut App) {
     // A changed theme file shows at once when it is the theme in use.
     if cx.global_mut::<UserThemes>().refresh() {
@@ -506,11 +540,16 @@ fn reload_if_changed(cx: &mut App) {
                 // Sessions are also looked for where each setup keeps them.
                 crate::sessions::set_setup_launches(
                     settings
-                        .pi_setups
-                        .iter()
+                        .all_setups()
                         .map(|setup| setup.launch.clone())
                         .collect(),
                 );
+                let hosts: Vec<String> = settings
+                    .remote_setups
+                    .iter()
+                    .filter_map(|setup| setup.launch.host.clone())
+                    .collect();
+                crate::machine::keep_only(&hosts);
                 cx.set_global(settings);
                 if theme_changed {
                     apply_theme(cx);
@@ -1270,6 +1309,7 @@ mod tests {
         assert_eq!(
             Settings {
                 pi_setups: Vec::new(),
+                remote_setups: Vec::new(),
                 ..parsed
             },
             Settings::default()

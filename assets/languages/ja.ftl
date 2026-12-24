@@ -864,3 +864,56 @@ setups-projects = { $count ->
 setups-extras = 変数: { $variables }、引数: { $arguments }
 # モデルプロバイダーの一覧の上: 誰のアカウントか。
 setups-providers-of = アカウントの持ち主:
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = ほかのマシン
+remote-about = pi は別のマシンで動き、アプリは ssh で接続します。アプリを閉じたり接続が切れたりしても、pi はそこで作業を続けます。ssh はパスワードなしでログインできる必要があります。初回接続時に、アプリはそのマシンの ~/.pi-gpui に小さな補助プログラムを置きます。削除するにはこのフォルダーを消してください。
+remote-new = マシンを追加
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = ssh のアドレス
+remote-field-pi-placeholder = そのマシンで見つかった pi
+remote-connected = { $host } に接続済み
+remote-connecting = { $host } に接続中…
+remote-installing = { $host } を準備中…
+remote-retry = 再接続
+remote-add-project = プロジェクトを追加
+remote-no-projects = プロジェクトはまだありません
+remote-folder-placeholder = そのマシンのフォルダー
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = { $name } にプロジェクトを追加
+# In place of the version in the sidebar; very little room.
+remote-no-pi = pi なし
+remote-not-a-folder = フォルダーではありません。
+remote-offline-title = { $host } に接続していません
+remote-chip-offline = { $host }: 未接続
+remote-try-in-a-terminal = ターミナルで試す
+remote-setups-not-a-list = "remote_setups" はセットアップのリストにしてください。
+remote-setups-no-host = "remote_setups" の { $number } 番目のセットアップには ssh で使える "host" がないため、無視しました。
+remote-upload-failed = { $file } を { $host } にコピーできませんでした: { $error }
+remote-upload-folder = { $file } はフォルダーです。別のマシンのセッションに添付できるのはファイルだけです。
+remote-upload-too-big = { $file } は大きすぎます。別のマシンにコピーできるのは 100 MB までです。
+
+# Above the message field while the connection is lost.
+remote-chat-offline = 接続が切れました。pi は { $host } で作業を続けています。再接続中…
+remote-chat-sending = 送信中
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = { $host } に接続していません: { $reason }
+machine-no-answer = { $host } が応答しません。
+machine-lost = { $host } との接続が切れました。
+machine-no-login = { $host } にログインできませんでした。ssh は鍵を使い、パスワードなしで動く必要があります。
+machine-unknown-host-key = ssh はまだ { $host } の鍵を知りません。ターミナルで一度 ssh 接続して確認してください。
+machine-no-ssh = ssh を起動できませんでした: { $error }
+machine-other-version = { $host } では別バージョンのアプリの補助プログラムがまだ動いています。両方のコンピューターでアプリを更新してください。
+machine-unknown-system = { $host } は { $system } です。アプリが pi を動かせるのは macOS と Linux（x86_64 と arm64）だけです。
+machine-program-missing = このビルドには { $target } 用の補助プログラムが含まれていません。
+machine-install-failed = { $host } で補助プログラムを起動できませんでした。
+machine-pi-gone = 接続がない間に pi が終了しました。マシンの再起動などが考えられます。セッションは保存されています。続けるには再読み込みしてください。
+
+# After "pi stopped": why.
+machine-pi-taken = このセッションは別のウインドウまたは別のコンピューターで開かれました。
+machine-wrong-project = このプロジェクトのマシンは、どのセットアップにもありません。
+pi-not-found-there = { $host } に pi が見つかりません。そこにインストールするか、設定でパスを指定してください。

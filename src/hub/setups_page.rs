@@ -65,6 +65,10 @@ impl HubView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        // It offers the setups of this computer.
+        if crate::remote_path::is_remote(&project) {
+            return;
+        }
         self.project_menu = Some(ProjectMenu { project, position });
         cx.notify();
     }
@@ -503,7 +507,7 @@ impl HubView {
     /// more than the default one.
     pub(super) fn render_providers_setup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
-        let setups = Settings::get(cx).pi_setups.clone();
+        let setups: Vec<PiSetup> = Settings::get(cx).all_setups().cloned().collect();
         if setups.is_empty() {
             return None;
         }
