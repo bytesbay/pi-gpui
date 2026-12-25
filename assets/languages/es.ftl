@@ -943,7 +943,7 @@ machine-panel-hours = { $hours } h { $minutes } min
 machine-panel-minutes = { $minutes } min
 machine-panel-check = Buscar actualizaciones
 machine-panel-reload = Recargar pi
-machine-panel-old-helper = El programa auxiliar de este equipo es de una versión anterior de la aplicación y pi sigue trabajando allí. Los detalles aparecerán cuando termine.
+machine-panel-old-helper = El programa auxiliar de este equipo es de una versión anterior de la aplicación. Se reemplaza cuando pulsas «Recargar pi» y aquí no hay nada trabajando.
 
 remote-not-a-folder = Eso no es una carpeta.
 remote-offline-title = Sin conexión con { $host }

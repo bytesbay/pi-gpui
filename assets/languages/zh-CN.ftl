@@ -877,7 +877,7 @@ machine-panel-hours = { $hours } 小时 { $minutes } 分钟
 machine-panel-minutes = { $minutes } 分钟
 machine-panel-check = 检查更新
 machine-panel-reload = 重新加载 pi
-machine-panel-old-helper = 这台机器上的辅助程序来自旧版应用，而 pi 仍在那里工作。等它完成后会显示详细信息。
+machine-panel-old-helper = 这台机器上的辅助程序来自旧版应用。在没有任何工作进行时点击“重新加载 pi”，即可替换它。
 
 remote-not-a-folder = 这不是文件夹。
 remote-offline-title = 未连接到 { $host }

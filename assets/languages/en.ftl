@@ -954,7 +954,7 @@ machine-panel-hours = { $hours } h { $minutes } min
 machine-panel-minutes = { $minutes } min
 machine-panel-check = Check for updates
 machine-panel-reload = Reload pi
-machine-panel-old-helper = The helper on this machine is from an older version of the app and pi is still working there. Details appear once it is done.
+machine-panel-old-helper = The helper on this machine is from an older version of the app. It is replaced when you press Reload pi while nothing is working here.
 
 remote-not-a-folder = That is not a folder.
 remote-offline-title = No connection to { $host }

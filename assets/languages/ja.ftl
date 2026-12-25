@@ -923,7 +923,7 @@ machine-panel-hours = { $hours } 時間 { $minutes } 分
 machine-panel-minutes = { $minutes } 分
 machine-panel-check = アップデートを確認
 machine-panel-reload = pi を再読み込み
-machine-panel-old-helper = このマシンの補助プログラムは古いバージョンのアプリのもので、pi がまだ作業中です。作業が終わると詳細が表示されます。
+machine-panel-old-helper = このマシンの補助プログラムは古いバージョンのアプリのものです。何も作業していないときに「pi を再読み込み」を押すと置き換えられます。
 
 remote-not-a-folder = フォルダーではありません。
 remote-offline-title = { $host } に接続していません
