@@ -87,6 +87,9 @@ hub-new-session = 新建会话
 hub-close-question = 关闭“{ $title }”？
 hub-close-about = pi 仍在这个会话中工作。关闭会话会停止运行，会话本身会保留。
 hub-close = 关闭
+hub-stop-pi = 停止 pi
+hub-stop-question = 停止“{ $title }”中的 pi？
+hub-stop = 停止
 hub-cancel = 取消
 hub-projects-not-saved = 无法保存项目列表：{ $error }
 hub-close-all-sessions = 关闭所有会话
@@ -268,11 +271,14 @@ chat-change-model = 切换模型
 chat-to-stop = 停止
 chat-steer-the-run = 引导当前运行
 chat-send = 发送
+chat-bash-already-running = 已有一条 Shell 命令正在运行，请先按 Esc 停止。
+chat-bash-cancelled = 命令已取消。
+chat-bash-exit-code = 退出代码 { $code }
+chat-run-shell-command = 运行 Shell 命令
 chat-stop = 停止
 chat-compact-context = 压缩上下文
 chat-attach-files = 附加文件或文件夹
 chat-attach-prompt = 附加
-chat-commands-and-skills = 命令与技能 (/)
 chat-loading-session-history = 正在加载会话历史…
 chat-ready = 就绪
 chat-empty-hint = 在下方描述任务，按 Enter 发送给 pi。
@@ -280,6 +286,9 @@ chat-provider-error = 提供商出错
 chat-response-interrupted = 回答已中断。
 chat-hide-output = 隐藏输出
 chat-show-output = 显示输出
+chat-hide-details = 隐藏详情
+chat-show-details = 显示详情
+chat-show-in-full = 查看完整内容
 chat-hide-summary = 隐藏摘要
 chat-show-summary = 显示摘要
 chat-hide-thought = 隐藏思考
@@ -415,6 +424,9 @@ log-cut-and-gone = pi 截断了这段输出，而完整日志文件已不存在�
 log-no-output-yet = 还没有输出…
 log-no-output = 没有输出。
 log-copy-the-log = 复制日志
+log-call = 调用
+log-output = 输出
+log-copy-the-call = 复制调用内容
 log-open-in-editor = 在编辑器中打开
 log-close = 关闭
 
@@ -821,3 +833,83 @@ setups-projects = { $count } 个项目
 setups-extras = 变量：{ $variables }，参数：{ $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = 账号所属配置
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = 其他机器
+remote-about = pi 在另一台机器上运行，应用通过 ssh 连接。关闭应用或断开连接后，pi 会在那里继续工作。ssh 登录必须无需密码。首次连接时，应用会在那台机器的 ~/.pi-gpui 中放入一个小型辅助程序；删除该文件夹即可移除。
+remote-new = 添加机器
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = ssh 地址
+remote-field-pi-placeholder = 在那台机器上找到的 pi
+remote-connected = 已连接到 { $host }
+remote-connecting = 正在连接 { $host }…
+remote-installing = 正在设置 { $host }…
+remote-retry = 重新连接
+remote-reload = 重新加载这台机器上的 pi 和已打开的会话
+remote-goes-on = pi 会继续在 { $host } 上工作。侧边栏中的绿点表示它在运行，也可以在那里停止它。
+remote-add-project = 添加项目
+remote-no-projects = 还没有项目
+remote-folder-placeholder = 那台机器上的文件夹
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = 在 { $name } 上添加项目
+# In place of the version in the sidebar; very little room.
+remote-no-pi = 没有 pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = 这台机器的状态、会话和更新
+# Under a number: how many pi processes there do this.
+machine-panel-working = 工作中
+machine-panel-asking = 等待你回复
+machine-panel-idle = 空闲
+machine-panel-system = 系统
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = 已运行
+# Busy cores on average over the last minute.
+machine-panel-load = 负载
+machine-panel-load-of = { $load } / { $cores } 核
+machine-panel-memory = 已用内存
+machine-panel-disk-free = 磁盘可用
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } / { $total }
+machine-panel-days = { $days } 天 { $hours } 小时
+machine-panel-hours = { $hours } 小时 { $minutes } 分钟
+machine-panel-minutes = { $minutes } 分钟
+machine-panel-check = 检查更新
+machine-panel-reload = 重新加载 pi
+machine-panel-old-helper = 这台机器上的辅助程序来自旧版应用，而 pi 仍在那里工作。等它完成后会显示详细信息。
+
+remote-not-a-folder = 这不是文件夹。
+remote-offline-title = 未连接到 { $host }
+remote-chip-offline = { $host }：未连接
+remote-try-in-a-terminal = 在终端中试试
+remote-setups-not-a-list = "remote_setups" 必须是配置列表。
+remote-setups-no-host = "remote_setups" 中的第 { $number } 个配置没有 ssh 可用的 "host"，已忽略。
+remote-upload-failed = 无法将 { $file } 复制到 { $host }：{ $error }
+remote-upload-folder = { $file } 是文件夹。另一台机器上的会话只能附加文件。
+remote-upload-too-big = { $file } 太大，无法附加。最多可将 100 MB 的文件复制到另一台机器。
+
+# Above the message field while the connection is lost.
+remote-chat-offline = 连接已断开。pi 在 { $host } 上继续工作；正在重新连接…
+remote-chat-sending = 正在发送
+remote-chat-cut-off = 连接断开期间 pi 在完成之前停止了。告诉它继续即可。
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = 未连接到 { $host }：{ $reason }
+machine-no-answer = { $host } 没有响应。
+machine-lost = 与 { $host } 的连接已断开。
+machine-no-login = { $host } 拒绝登录。ssh 必须能用密钥登录，无需密码。
+machine-unknown-host-key = ssh 还不认识 { $host } 的密钥。请先在终端中用 ssh 连接一次并确认。
+machine-no-ssh = 无法启动 ssh：{ $error }
+machine-other-version = { $host } 上另一版本应用的辅助程序仍在工作。请更新两台电脑上的应用。
+machine-unknown-system = { $host } 运行的是 { $system }。应用只能在 macOS 和 Linux（x86_64 和 arm64）上运行那里的 pi。
+machine-program-missing = 此版本的应用缺少适用于 { $target } 的辅助程序。
+machine-install-failed = 无法在 { $host } 上启动辅助程序。
+machine-pi-gone = 连接断开期间 pi 停止了，例如因为机器重启。会话已保存；重新加载即可继续。
+
+# After "pi stopped": why.
+machine-pi-taken = 此会话已在另一个窗口或另一台电脑上打开。
+machine-wrong-project = 此项目所在的机器已不在任何配置中。
+pi-not-found-there = 在 { $host } 上找不到 pi。请在那里安装，或在设置中指定路径。
