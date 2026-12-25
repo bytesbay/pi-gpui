@@ -90,4 +90,6 @@ strip = true
 # GB2312 and EUC-KR text ibus sends over XIM, and zed-xim panics on it. Zed
 # builds against the fixed decoder in its own xim-rs fork; use the same one.
 [patch.crates-io]
+# Local gpui 0.2.2 copy with Windows DirectWrite RTL (bidiLevel) glyph positioning.
+gpui = { path = "vendor/gpui" }
 xim-ctext = { git = "https://github.com/zed-industries/xim-rs", rev = "16f35a2c881b815a2b6cdfd6687988e84f8447d8" }
