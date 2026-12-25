@@ -15,21 +15,25 @@ mod automation;
 mod chat;
 mod diff;
 mod dock;
+mod drafts;
 mod file_tree;
 mod file_view;
 mod highlight;
 mod hub;
 mod jsonl;
 mod keys;
+mod machine;
 mod markdown;
 mod open_url;
 mod pi;
 mod pi_auth;
 mod pi_updates;
+mod place;
 mod platform;
 mod plugins;
 mod pty;
 mod release_signature;
+mod remote_path;
 mod selectable;
 mod session_links;
 mod session_search;
@@ -127,6 +131,7 @@ fn main() {
     });
     app.run(move |cx: &mut App| {
         settings::init(cx);
+        drafts::init(cx);
         // gpui's built-in prompt overlay clips long text instead of wrapping
         // it; macOS and Windows keep their native prompts.
         #[cfg(target_os = "linux")]
@@ -152,6 +157,12 @@ fn main() {
         cx.on_action(|_: &About, cx| {
             cx.open_url("https://github.com/bytesbay/pi-gpui");
         });
+        // pi on other machines goes on when the app ends.
+        cx.on_app_quit(|_| {
+            machine::quitting();
+            async {}
+        })
+        .detach();
         cx.on_action(|_: &Quit, cx| cx.quit());
         updater::AutoUpdater::init(cx);
         highlight::preload();
