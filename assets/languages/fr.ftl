@@ -930,6 +930,7 @@ remote-upload-too-big = { $file } est trop volumineux. Les fichiers jusqu’à 1
 # Above the message field while the connection is lost.
 remote-chat-offline = Pas de connexion. pi continue de travailler sur { $host } ; reconnexion…
 remote-chat-sending = Envoi
+remote-chat-cut-off = pi s'est arrêté pendant l'absence de connexion, avant d'avoir fini. Dites-lui de continuer.
 
 # $reason is a sentence from below or ssh's own words.
 machine-not-connected = Pas de connexion à { $host } : { $reason }

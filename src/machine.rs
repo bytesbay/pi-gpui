@@ -846,6 +846,13 @@ fn end_pi(state: &mut State, id: u64, reason: String) {
     }
 }
 
+/// It ended while nobody here could hear of it.
+fn gone(state: &mut State, id: u64) {
+    if let Some(pi) = state.pis.remove(&id) {
+        let _ = pi.events.send(JsonlMessage::Link(LinkChange::Gone));
+    }
+}
+
 fn ended(details: &Value) -> JsonlMessage {
     let code = details["status"]["code"].as_i64().map(|code| code as i32);
     let text = if details["reason"] == "taken" {
@@ -868,12 +875,10 @@ fn shown(state: &mut State, id: u64, answer: Answer) {
         Err(failure) => {
             // The server was restarted, or pi was idle for too long.
             let known = state.pis.get(&id).is_some_and(|pi| pi.there.is_some());
-            let reason = if known && failure.code == "gone" {
-                t!("machine-pi-gone")
-            } else {
-                failure.message
-            };
-            return end_pi(state, id, reason);
+            if known && failure.code == "gone" {
+                return gone(state, id);
+            }
+            return end_pi(state, id, failure.message);
         }
     };
     let Some(there) = answer["pi"].as_u64() else {
@@ -913,6 +918,9 @@ fn shown(state: &mut State, id: u64, answer: Answer) {
     };
     let accepted = answer["accepted"].as_u64().unwrap_or(0);
     let again = pi.there == Some(there);
+    if again && !answer["ended"].is_null() {
+        return gone(state, id);
+    }
     if again {
         confirm(pi, accepted);
     } else {
@@ -1608,13 +1616,37 @@ done
         loop {
             match next(&mut events) {
                 JsonlMessage::Link(LinkChange::Lost(_)) => {}
-                JsonlMessage::Exited { stderr_tail, .. } => {
-                    assert_eq!(stderr_tail, t!("machine-pi-gone"));
-                    break;
-                }
+                JsonlMessage::Link(LinkChange::Gone) => break,
                 _ => panic!("something else"),
             }
         }
+        assert!(process.send("{}".into()).is_err());
+    }
+
+    /// The laptop slept and the host stopped the idle pi meanwhile.
+    #[test]
+    fn a_pi_that_ended_while_away_is_gone() {
+        let Some(home) = server("sleeping") else {
+            return;
+        };
+        let machine = get("sleeping");
+        let (process, mut events) = start(&machine, &home);
+        process.send(r#"{"type":"echo"}"#.into()).unwrap();
+        assert!(matches!(next(&mut events), JsonlMessage::Record(_)));
+        std::fs::write(home.join("refused"), "").unwrap();
+        cut(&home);
+        assert!(matches!(
+            next(&mut events),
+            JsonlMessage::Link(LinkChange::Lost(_))
+        ));
+        let pi = home.join("pi").display().to_string();
+        Command::new("pkill").args(["-f", &pi]).status().unwrap();
+        std::fs::remove_file(home.join("refused")).unwrap();
+        machine.retry();
+        assert!(matches!(
+            next(&mut events),
+            JsonlMessage::Link(LinkChange::Gone)
+        ));
         assert!(process.send("{}".into()).is_err());
     }
 
