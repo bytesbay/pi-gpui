@@ -1519,7 +1519,7 @@ impl HubView {
         // On macOS our own picker reuses one panel; gpui's builds a new one each
         // time and blocks the main thread while doing it.
         #[cfg(target_os = "macos")]
-        let picker = platform::pick_folders(t!("hub-add"));
+        let picker = platform::pick_paths(t!("hub-add"), false);
         #[cfg(not(target_os = "macos"))]
         let picker = {
             let paths = cx.prompt_for_paths(gpui::PathPromptOptions {

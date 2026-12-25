@@ -825,6 +825,9 @@ pub struct ChatView {
     markdown_cache: HashMap<usize, (u64, markdown::Document)>,
     selection: Entity<TextSelection>,
     _selection_subscriptions: [Subscription; 2],
+    _attach_task: Task<()>,
+    /// Files were picked: the cursor goes back to the message field.
+    focus_composer: bool,
     animation: AnimationTicker,
     /// The extension dialog pi is waiting on.
     dialog: Option<dialog::PendingDialog>,
@@ -1036,6 +1039,8 @@ impl ChatView {
             markdown_cache: HashMap::new(),
             selection,
             _selection_subscriptions: selection_subscriptions,
+            _attach_task: Task::ready(()),
+            focus_composer: false,
             animation: AnimationTicker::default(),
             dialog: None,
             focus_dialog: false,
@@ -2967,6 +2972,44 @@ impl ChatView {
         }
         self.sync_list(previous_len, Vec::new());
         true
+    }
+
+    /// The "+" of the message field: files to attach, or only folders.
+    fn prompt_attach(&mut self, directories_only: bool, cx: &mut Context<Self>) {
+        let prompt = t!("chat-attach-prompt");
+        #[cfg(target_os = "macos")]
+        let picker = crate::platform::pick_paths(prompt, !directories_only);
+        #[cfg(not(target_os = "macos"))]
+        let picker = {
+            let paths = cx.prompt_for_paths(attach_prompt_options(directories_only, prompt));
+            async move {
+                match paths.await {
+                    Ok(Ok(paths)) => Ok(paths),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(_) => Ok(None),
+                }
+            }
+        };
+        self._attach_task = cx.spawn(async move |this, cx| {
+            let picked = picker.await;
+            this.update(cx, |this, cx| {
+                match picked {
+                    Ok(Some(paths)) => {
+                        this.composer
+                            .update(cx, |composer, cx| composer.attach_paths(&paths, cx));
+                        this.focus_composer = true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let previous_len = this.rows.len();
+                        this.push_notice(Tone::Error, t!("hub-picker-failed", error = error));
+                        this.sync_list(previous_len, Vec::new());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
     }
 
     /// ⌘⇧C and the composer button: `/compact` without instructions.
@@ -5236,6 +5279,31 @@ impl ChatView {
                                             .child(self.render_model_chip(cx))
                                             .children(self.render_usage_ring(cx))
                                             .child(
+                                                div()
+                                                    .when(ready, |this| {
+                                                        this.on_mouse_down(
+                                                            MouseButton::Right,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.prompt_attach(true, cx);
+                                                            }),
+                                                        )
+                                                    })
+                                                    .child(
+                                                        IconButton::new(
+                                                            "attach-files",
+                                                            IconName::Plus,
+                                                        )
+                                                        .icon_size(IconSize::Small)
+                                                        .disabled(!ready)
+                                                        .tooltip(Tooltip::text(t!(
+                                                            "chat-attach-files"
+                                                        )))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.prompt_attach(false, cx)
+                                                        })),
+                                                    ),
+                                            )
+                                            .child(
                                                 IconButton::new("compact", IconName::Compact)
                                                     .icon_size(IconSize::Small)
                                                     .disabled(!self.can_compact())
@@ -5283,6 +5351,9 @@ impl Render for ChatView {
         self.find_before_render(window, cx);
         self.focus_pending_dialog(window, cx);
         self.focus_new_prompt(window, cx);
+        if std::mem::take(&mut self.focus_composer) {
+            window.focus(&self.composer_focus_handle(cx));
+        }
         self.sync_plugin_view_focus(window, cx);
         let colors = cx.theme().colors.clone();
         let body = if self.rows.is_empty() {
@@ -6168,6 +6239,18 @@ fn step_history_index(current: Option<usize>, len: usize, delta: isize) -> Optio
         }
     } else {
         current
+    }
+}
+
+/// Linux and Windows have no dialog for files and folders at once: one that
+/// may pick folders shows only them.
+#[cfg(not(target_os = "macos"))]
+fn attach_prompt_options(directories_only: bool, prompt: String) -> gpui::PathPromptOptions {
+    gpui::PathPromptOptions {
+        files: !directories_only,
+        directories: directories_only,
+        multiple: true,
+        prompt: Some(prompt.into()),
     }
 }
 
