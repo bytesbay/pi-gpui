@@ -19,7 +19,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::chat::{ChatEvent, ChatStatus, ChatView, DetailsExpanded, TreePreviewHeight};
-use crate::diff::DiffPanel;
+use crate::diff::{DiffEvent, DiffPanel};
 use crate::dock::{DockSide, Docks, PanelKind};
 use crate::drafts;
 use crate::file_tree::{FilesEvent, FilesPanel};
@@ -747,7 +747,32 @@ impl HubView {
         ];
         let docks = state_path.as_deref().map(load_docks).unwrap_or_default();
         let file_pane_width = state_path.as_deref().and_then(load_file_pane_width);
-        let diff_panel = cx.new(|_| DiffPanel::new());
+        let diff_panel = cx.new(DiffPanel::new);
+        cx.subscribe(
+            &diff_panel,
+            |this: &mut Self, _, event: &DiffEvent, cx| match event {
+                DiffEvent::OpenFile { path, line } => {
+                    this.open_file(path.clone(), cx);
+                    if let Some(line) = *line
+                        && let Some(tab) = this.file_tabs.iter().find(|tab| tab.path == *path)
+                    {
+                        tab.view.update(cx, |view, cx| view.go_to_line(line, cx));
+                    }
+                }
+                DiffEvent::AskAgent(prompt) => {
+                    if let Some(chat) = this.active_chat.clone() {
+                        let prompt = prompt.clone();
+                        chat.update(cx, |chat, cx| chat.send_external_prompt(prompt, cx));
+                        this.activate(chat, cx);
+                    }
+                }
+                DiffEvent::Changed => {
+                    this.refresh_files(cx);
+                    this.refresh_visible_file_changes(cx);
+                }
+            },
+        )
+        .detach();
         let files_panel = cx.new(FilesPanel::new);
         cx.subscribe(
             &files_panel,
