@@ -327,6 +327,52 @@ pub enum ChatEvent {
     FileMissing(PathBuf),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellCommand<'a> {
+    command: &'a str,
+    exclude_from_context: bool,
+}
+
+/// `!command` and `!!command`, as in pi's terminal: the second one keeps the
+/// command and its output from the model.
+fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
+    let rest = message.trim().strip_prefix('!')?;
+    let (command, exclude_from_context) = match rest.strip_prefix('!') {
+        Some(rest) => (rest.trim(), true),
+        None => (rest.trim(), false),
+    };
+    (!command.is_empty()).then_some(ShellCommand {
+        command,
+        exclude_from_context,
+    })
+}
+
+/// A `!command` that runs now.
+struct RunningBash {
+    /// Of the request; its output events carry it too.
+    id: String,
+    row: usize,
+    /// The end of what it has printed so far.
+    output: String,
+}
+
+impl RunningBash {
+    /// As much as pi keeps of the output of a command.
+    const KEPT_BYTES: usize = 50 * 1024;
+
+    fn append(&mut self, text: &str) {
+        self.output.push_str(text);
+        // Cut now and then, not for every chunk.
+        if self.output.len() > 2 * Self::KEPT_BYTES {
+            let mut start = self.output.len() - Self::KEPT_BYTES;
+            while !self.output.is_char_boundary(start) {
+                start += 1;
+            }
+            self.output.drain(..start);
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SummaryKind {
     Compaction,
@@ -725,6 +771,9 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
+    running_bash: Option<RunningBash>,
+    /// Set when a manual `!command` completes so the hub refreshes diff/files.
+    bash_settled: bool,
     rows: Vec<Row>,
     list_state: ListState,
     active_assistant: Option<usize>,
@@ -935,6 +984,8 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
+            running_bash: None,
+            bash_settled: false,
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
             active_assistant: None,
@@ -1247,9 +1298,9 @@ impl ChatView {
         self.session_file.as_deref()
     }
 
-    /// True from the moment a prompt is sent, so the sidebar reacts immediately.
+    /// True from the moment a prompt or manual command is sent, so the sidebar reacts immediately.
     pub fn is_running(&self) -> bool {
-        self.running || self.pending_prompt
+        self.running || self.pending_prompt || self.running_bash.is_some()
     }
 
     pub fn title(&self) -> String {
@@ -1289,6 +1340,8 @@ impl ChatView {
         self.focused_view = None;
         self.running = false;
         self.pending_prompt = false;
+        self.running_bash = None;
+        self.bash_settled = false;
         self.switching_model = false;
         self.forking = None;
         self.jumping = None;
@@ -1438,6 +1491,15 @@ impl ChatView {
                 return;
             }
         }
+        if let Some(shell) = parse_shell_command(message) {
+            if self.run_shell_command(shell.command, shell.exclude_from_context, cx) {
+                self.history_index = None;
+                self.history_recalled = None;
+                self.composer.update(cx, |composer, cx| composer.clear(cx));
+            }
+            cx.notify();
+            return;
+        }
 
         if remote_path::is_remote(&self.workspace) {
             self.prepare_message(cx);
@@ -1547,6 +1609,58 @@ impl ChatView {
         cx.notify();
     }
 
+    fn run_shell_command(
+        &mut self,
+        command: &str,
+        exclude_from_context: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let previous_len = self.rows.len();
+        if self.running_bash.is_some() {
+            self.push_notice(Tone::Info, t!("chat-bash-already-running"));
+            self.sync_list(previous_len, Vec::new());
+            return false;
+        }
+        let mut rpc = json!({ "type": "bash", "command": command });
+        if exclude_from_context {
+            rpc["excludeFromContext"] = json!(true);
+        }
+        match self.send(rpc) {
+            Ok(id) => {
+                let row_index = self.rows.len();
+                self.rows.push(Row::Tool {
+                    name: "bash (manual)".to_string(),
+                    detail: tool_detail(&json!({ "command": command })),
+                    call: ToolCall::new("bash", &json!({ "command": command })),
+                    file: None,
+                    status: ToolStatus::Running,
+                    output: String::new(),
+                    images: Vec::new(),
+                    expanded: Some(true),
+                    view: None,
+                    log: ToolLog {
+                        started: Some(Instant::now()),
+                        ..ToolLog::default()
+                    },
+                    links: Vec::new(),
+                });
+                self.running_bash = Some(RunningBash {
+                    id,
+                    row: row_index,
+                    output: String::new(),
+                });
+                self.list_state.reset(self.rows.len());
+                cx.emit(ChatEvent::Changed);
+                true
+            }
+            Err(error) => {
+                self.push_notice(Tone::Error, error);
+                self.sync_list(previous_len, Vec::new());
+                false
+            }
+        }
+    }
+
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
             return;
@@ -1566,14 +1680,23 @@ impl ChatView {
     }
 
     fn request_abort(&mut self, cx: &mut Context<Self>) {
-        if !self.running && !self.compacting {
+        if !self.running && !self.compacting && self.running_bash.is_none() {
             return;
         }
-        if let Err(error) = self.send(json!({ "type": "abort" })) {
-            let previous_len = self.rows.len();
-            self.push_notice(Tone::Error, error);
-            self.sync_list(previous_len, Vec::new());
-            cx.notify();
+        let mut commands = Vec::new();
+        if self.running || self.compacting {
+            commands.push(json!({ "type": "abort" }));
+        }
+        if self.running_bash.is_some() {
+            commands.push(json!({ "type": "abort_bash" }));
+        }
+        for command in commands {
+            if let Err(error) = self.send(command) {
+                let previous_len = self.rows.len();
+                self.push_notice(Tone::Error, error);
+                self.sync_list(previous_len, Vec::new());
+                cx.notify();
+            }
         }
     }
 
@@ -1631,7 +1754,7 @@ impl ChatView {
         if summary_before != (self.is_running(), self.title(), self.session_file.clone()) {
             cx.emit(ChatEvent::Changed);
         }
-        if settled || std::mem::take(&mut self.forked) {
+        if settled || std::mem::take(&mut self.forked) || std::mem::take(&mut self.bash_settled) {
             cx.emit(ChatEvent::Settled);
         }
         cx.notify();
@@ -1717,7 +1840,7 @@ impl ChatView {
             return;
         }
         match record_type {
-            "response" => self.apply_response(record, cx),
+            "response" => self.apply_response(record, changed, cx),
             "agent_start" => {
                 self.running = true;
                 self.pending_prompt = false;
@@ -1795,6 +1918,17 @@ impl ChatView {
                     self.plugins.update(cx, |registry, cx| {
                         registry.tool_started(tool, call_id, &record["args"], &context, cx)
                     });
+                }
+            }
+            "bash_execution_update" => {
+                if let Some(bash) = &mut self.running_bash
+                    && record["id"].as_str() == Some(bash.id.as_str())
+                    && let Some(Row::Tool { output, log, .. }) = self.rows.get_mut(bash.row)
+                {
+                    bash.append(record["delta"].as_str().unwrap_or_default());
+                    *output = tail_lines(&bash.output);
+                    log.text = Arc::from(bash.output.as_str());
+                    changed.push(bash.row);
                 }
             }
             "tool_execution_update" | "tool_execution_end" => {
@@ -1938,7 +2072,7 @@ impl ChatView {
         }
     }
 
-    fn apply_response(&mut self, record: &Value, cx: &mut Context<Self>) {
+    fn apply_response(&mut self, record: &Value, changed: &mut Vec<usize>, cx: &mut Context<Self>) {
         if self.finish_plugin_call(record, cx) {
             return;
         }
@@ -1954,7 +2088,37 @@ impl ChatView {
             .navigating
             .as_ref()
             .is_some_and(|(id, _)| record["id"].as_str() == Some(id.as_str()));
+        let bash_row = (command == "bash")
+            .then(|| {
+                let matches_id = self
+                    .running_bash
+                    .as_ref()
+                    .is_some_and(|bash| record["id"].as_str().is_none_or(|id| id == bash.id));
+                matches_id
+                    .then(|| self.running_bash.take().map(|bash| bash.row))
+                    .flatten()
+            })
+            .flatten();
         if record["success"].as_bool() == Some(false) {
+            if let Some(index) = bash_row {
+                let error = record["error"]
+                    .as_str()
+                    .map_or_else(|| t!("chat-unknown-error"), str::to_string);
+                if let Some(Row::Tool {
+                    status,
+                    output,
+                    log,
+                    ..
+                }) = self.rows.get_mut(index)
+                {
+                    *status = ToolStatus::Failed;
+                    *output = tail_lines(&error);
+                    log.text = Arc::from(error);
+                    log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
+                    changed.push(index);
+                }
+                return;
+            }
             if matches!(command, "get_fork_messages" | "fork" | "clone") {
                 self.forking = None;
             }
@@ -2143,6 +2307,52 @@ impl ChatView {
                     self.push_notice(Tone::Info, t!("chat-exported-to", path = path));
                     cx.open_with_system(Path::new(path));
                 }
+            }
+            "bash" => {
+                if let Some(index) = bash_row
+                    && let Some(Row::Tool {
+                        status,
+                        output,
+                        log,
+                        ..
+                    }) = self.rows.get_mut(index)
+                {
+                    let text = data["output"].as_str().unwrap_or_default();
+                    let cancelled = data["cancelled"].as_bool() == Some(true);
+                    let exit_code = data["exitCode"].as_i64();
+                    *status = if !cancelled && exit_code == Some(0) {
+                        ToolStatus::Done
+                    } else {
+                        ToolStatus::Failed
+                    };
+                    *output = if text.is_empty() && cancelled {
+                        t!("chat-bash-cancelled")
+                    } else if text.is_empty()
+                        && let Some(code) = exit_code.filter(|&code| code != 0)
+                    {
+                        t!("chat-bash-exit-code", code = code)
+                    } else {
+                        tail_lines(text)
+                    };
+                    log.text = Arc::from(text);
+                    log.file = data["fullOutputPath"]
+                        .as_str()
+                        .map(|file| remote_path::beside(&self.workspace, file));
+                    log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
+                    if self
+                        .log_viewer
+                        .as_ref()
+                        .is_some_and(|viewer| viewer.row == index)
+                    {
+                        self.log_finished = Some(index);
+                    }
+                    changed.push(index);
+                } else if !self.loading_history {
+                    // The transcript was read again while the command ran:
+                    // its row is in the session now.
+                    self.reload_transcript(cx);
+                }
+                self.bash_settled = true;
             }
             _ => {}
         }
@@ -2699,6 +2909,7 @@ impl ChatView {
     /// Reloads the transcript after pi moved to another point or session.
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         self.log_viewer = None;
+        self.running_bash = None;
         self.rows.clear();
         self.tool_rows.clear();
         self.active_assistant = None;
@@ -3430,6 +3641,12 @@ impl ChatView {
     ) {
         self.running = false;
         self.pending_prompt = false;
+        if let Some(RunningBash { row: index, .. }) = self.running_bash.take()
+            && let Some(Row::Tool { status, .. }) = self.rows.get_mut(index)
+        {
+            *status = ToolStatus::Failed;
+            changed.push(index);
+        }
         self.finish_streaming(changed);
         changed.extend(interrupt_tools(&mut self.rows));
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
@@ -3508,6 +3725,9 @@ impl ChatView {
             return Some(t!("chat-status-loading"));
         }
         if !self.running {
+            if self.running_bash.is_some() {
+                return Some(t!("chat-status-running", tool = "bash"));
+            }
             return self.pending_prompt.then(|| t!("chat-status-sending"));
         }
         if self.dialog.is_some() {
@@ -4607,7 +4827,10 @@ impl ChatView {
         self.composer.update(cx, |composer, _| {
             composer.set_edge_passthrough(history_active)
         });
-        let has_text = !self.composer.read(cx).text().trim().is_empty();
+        let text_now = self.composer.read(cx).text();
+        let has_text = !text_now.trim().is_empty();
+        let is_shell_input = parse_shell_command(&text_now).is_some();
+        let stoppable = self.running || self.running_bash.is_some();
 
         // Fixed height, so the list does not jump when activity appears.
         let activity_line = h_flex()
@@ -4617,7 +4840,7 @@ impl ChatView {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
                     .child(LoadingLabel::new(activity).size(LabelSize::Small))
             })
-            .when(self.running, |this| {
+            .when(stoppable, |this| {
                 this.child(div().flex_1()).child(
                     h_flex()
                         .gap(px(4.))
@@ -4630,7 +4853,9 @@ impl ChatView {
                 )
             });
 
-        let send_tooltip = if self.running {
+        let send_tooltip = if is_shell_input {
+            t!("chat-run-shell-command")
+        } else if self.running {
             t!("chat-steer-the-run")
         } else {
             t!("chat-send")
@@ -4669,7 +4894,7 @@ impl ChatView {
         let actions = h_flex()
             .gap(px(4.))
             .children(plugin_buttons)
-            .when(self.running, |this| {
+            .when(stoppable, |this| {
                 this.child(
                     IconButton::new("stop-run", IconName::Stop)
                         .style(ButtonStyle::Tinted(TintColor::Error))
@@ -4680,17 +4905,24 @@ impl ChatView {
                 )
             })
             .child(
-                IconButton::new("send", IconName::ArrowUp)
-                    .style(if has_text && ready {
-                        ButtonStyle::Tinted(TintColor::Accent)
+                IconButton::new(
+                    "send",
+                    if is_shell_input {
+                        IconName::Terminal
                     } else {
-                        ButtonStyle::Filled
-                    })
-                    .size(ButtonSize::Medium)
-                    .disabled(!has_text || !ready)
-                    .loading(self.pending_prompt && !self.running)
-                    .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
+                        IconName::ArrowUp
+                    },
+                )
+                .style(if has_text && ready {
+                    ButtonStyle::Tinted(TintColor::Accent)
+                } else {
+                    ButtonStyle::Filled
+                })
+                .size(ButtonSize::Medium)
+                .disabled(!has_text || !ready)
+                .loading(self.pending_prompt && !self.running)
+                .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
+                .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
             );
 
         div()
@@ -4869,6 +5101,7 @@ impl Render for ChatView {
         // Spinners and loading labels only move while pi is busy.
         let animating = self.running
             || self.pending_prompt
+            || self.running_bash.is_some()
             || self.loading_history
             || self.switching_model
             || self.compacting
@@ -6028,5 +6261,32 @@ mod tests {
         // A history that shrank while browsing never yields an index past its end.
         assert_eq!(step_history_index(Some(5), 3, -1), Some(2));
         assert_eq!(step_history_index(Some(5), 3, 1), None);
+    }
+
+    #[test]
+    fn shell_commands_start_with_a_bang() {
+        let parsed = |text| {
+            parse_shell_command(text).map(|shell| (shell.command, shell.exclude_from_context))
+        };
+        assert_eq!(parsed("!git status"), Some(("git status", false)));
+        assert_eq!(parsed(" !!  ls -la "), Some(("ls -la", true)));
+        assert_eq!(parsed("!"), None);
+        assert_eq!(parsed("!!   "), None);
+        assert_eq!(parsed("a plain prompt!"), None);
+    }
+
+    #[test]
+    fn the_output_of_a_running_command_keeps_its_end() {
+        let mut bash = RunningBash {
+            id: "1".into(),
+            row: 0,
+            output: String::new(),
+        };
+        for _ in 0..60_000 {
+            bash.append("größe\n");
+        }
+        assert!(bash.output.len() <= 2 * RunningBash::KEPT_BYTES);
+        assert!(bash.output.len() >= RunningBash::KEPT_BYTES - 4);
+        assert!(bash.output.ends_with("größe\n"));
     }
 }
