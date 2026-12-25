@@ -855,6 +855,30 @@ remote-folder-placeholder = 那台机器上的文件夹
 remote-folder-title = 在 { $name } 上添加项目
 # In place of the version in the sidebar; very little room.
 remote-no-pi = 没有 pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = 这台机器的状态、会话和更新
+# Under a number: how many pi processes there do this.
+machine-panel-working = 工作中
+machine-panel-asking = 等待你回复
+machine-panel-idle = 空闲
+machine-panel-system = 系统
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = 已运行
+# Busy cores on average over the last minute.
+machine-panel-load = 负载
+machine-panel-load-of = { $load } / { $cores } 核
+machine-panel-memory = 已用内存
+machine-panel-disk-free = 磁盘可用
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } / { $total }
+machine-panel-days = { $days } 天 { $hours } 小时
+machine-panel-hours = { $hours } 小时 { $minutes } 分钟
+machine-panel-minutes = { $minutes } 分钟
+machine-panel-check = 检查更新
+machine-panel-reload = 重新加载 pi
+machine-panel-old-helper = 这台机器上的辅助程序来自旧版应用，而 pi 仍在那里工作。等它完成后会显示详细信息。
+
 remote-not-a-folder = 这不是文件夹。
 remote-offline-title = 未连接到 { $host }
 remote-chip-offline = { $host }：未连接

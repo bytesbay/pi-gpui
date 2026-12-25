@@ -465,7 +465,12 @@ impl HubView {
                             .color(Color::Muted)
                             .truncate(),
                     )
-                    .children((link == Link::Connected).then(|| self.render_machine_pi(&key, cx)))
+                    .children((link == Link::Connected).then(|| {
+                        div()
+                            .ml_auto()
+                            .flex_none()
+                            .child(self.render_machine_button(&key, cx))
+                    }))
                     .end_slot(state)
                     .end_hover_slot(actions)
                     // It would cover the popover of an update.
@@ -473,50 +478,6 @@ impl HubView {
                         this.tooltip(Tooltip::text(tooltip))
                     }),
             )
-            .into_any_element()
-    }
-
-    /// The pi of a machine at the end of its row: the version, or in its place
-    /// what can be updated.
-    fn render_machine_pi(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
-        let small =
-            |text: String, color: Color| Label::new(text).size(LabelSize::XSmall).color(color);
-        let content: Vec<AnyElement> = match self.installation_of(key) {
-            InstallationState::Checking => {
-                vec![Spinner::new().size(IconSize::XSmall).into_any_element()]
-            }
-            InstallationState::Failed(error) => {
-                let text = match error {
-                    CheckError::Unsupported { installation } => {
-                        format!("pi {}", installation.version)
-                    }
-                    CheckError::NotFound | CheckError::NotFoundThere { .. } => {
-                        t!("remote-no-pi")
-                    }
-                    _ => String::new(),
-                };
-                vec![small(text, Color::Warning).into_any_element()]
-            }
-            InstallationState::Ready(installation) => {
-                let version = format!("pi {}", installation.version);
-                let updating = self.update_work(key);
-                let chips = match updating {
-                    Some(_) => vec![Spinner::new().size(IconSize::XSmall).into_any_element()],
-                    None => self.render_update_chips(key, cx),
-                };
-                let shows_pi_update = updating.is_none() && self.updates_of(key).pi.is_some();
-                (!shows_pi_update)
-                    .then(|| small(version, Color::Placeholder).into_any_element())
-                    .into_iter()
-                    .chain(chips)
-                    .collect()
-            }
-        };
-        h_flex()
-            .ml_auto()
-            .flex_none()
-            .gap(px(4.))
-            .children(content)
             .into_any_element()
     }
 

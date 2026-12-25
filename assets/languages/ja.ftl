@@ -901,6 +901,30 @@ remote-folder-placeholder = そのマシンのフォルダー
 remote-folder-title = { $name } にプロジェクトを追加
 # In place of the version in the sidebar; very little room.
 remote-no-pi = pi なし
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = このマシンの状態、セッション、アップデート
+# Under a number: how many pi processes there do this.
+machine-panel-working = 作業中
+machine-panel-asking = 返答待ち
+machine-panel-idle = 待機中
+machine-panel-system = システム
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = 稼働時間
+# Busy cores on average over the last minute.
+machine-panel-load = 負荷
+machine-panel-load-of = { $cores } コア中 { $load }
+machine-panel-memory = 使用中のメモリ
+machine-panel-disk-free = ディスクの空き
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $total } 中 { $part }
+machine-panel-days = { $days } 日 { $hours } 時間
+machine-panel-hours = { $hours } 時間 { $minutes } 分
+machine-panel-minutes = { $minutes } 分
+machine-panel-check = アップデートを確認
+machine-panel-reload = pi を再読み込み
+machine-panel-old-helper = このマシンの補助プログラムは古いバージョンのアプリのもので、pi がまだ作業中です。作業が終わると詳細が表示されます。
+
 remote-not-a-folder = フォルダーではありません。
 remote-offline-title = { $host } に接続していません
 remote-chip-offline = { $host }: 未接続

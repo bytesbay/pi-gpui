@@ -936,6 +936,30 @@ remote-folder-placeholder = Папка на той машине
 remote-folder-title = Добавить проект на { $name }
 # In place of the version in the sidebar; very little room.
 remote-no-pi = нет pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = Состояние, сессии и обновления этой машины
+# Under a number: how many pi processes there do this.
+machine-panel-working = Работают
+machine-panel-asking = Ждут вас
+machine-panel-idle = Простаивают
+machine-panel-system = Система
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = Работает уже
+# Busy cores on average over the last minute.
+machine-panel-load = Нагрузка
+machine-panel-load-of = { $load } из { $cores } ядер
+machine-panel-memory = Занято памяти
+machine-panel-disk-free = Свободно на диске
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } из { $total }
+machine-panel-days = { $days } д { $hours } ч
+machine-panel-hours = { $hours } ч { $minutes } мин
+machine-panel-minutes = { $minutes } мин
+machine-panel-check = Проверить обновления
+machine-panel-reload = Перезагрузить pi
+machine-panel-old-helper = Вспомогательная программа на этой машине от более старой версии приложения, и pi там ещё работает. Подробности появятся, когда он закончит.
+
 remote-not-a-folder = Это не папка.
 remote-offline-title = Нет связи с { $host }
 remote-chip-offline = { $host }: нет связи

@@ -921,6 +921,30 @@ remote-folder-placeholder = Ordner auf diesem Rechner
 remote-folder-title = Projekt auf { $name } hinzufügen
 # In place of the version in the sidebar; very little room.
 remote-no-pi = kein pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = Zustand, Sitzungen und Updates dieses Rechners
+# Under a number: how many pi processes there do this.
+machine-panel-working = Arbeiten
+machine-panel-asking = Warten auf dich
+machine-panel-idle = Untätig
+machine-panel-system = System
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = Läuft seit
+# Busy cores on average over the last minute.
+machine-panel-load = Last
+machine-panel-load-of = { $load } von { $cores } Kernen
+machine-panel-memory = Speicher belegt
+machine-panel-disk-free = Frei auf der Festplatte
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } von { $total }
+machine-panel-days = { $days } T. { $hours } Std.
+machine-panel-hours = { $hours } Std. { $minutes } Min.
+machine-panel-minutes = { $minutes } Min.
+machine-panel-check = Nach Updates suchen
+machine-panel-reload = pi neu laden
+machine-panel-old-helper = Das Hilfsprogramm auf diesem Rechner stammt aus einer älteren Version der App, und pi arbeitet dort noch. Einzelheiten erscheinen, sobald es fertig ist.
+
 remote-not-a-folder = Das ist kein Ordner.
 remote-offline-title = Keine Verbindung zu { $host }
 remote-chip-offline = { $host }: keine Verbindung

@@ -74,6 +74,7 @@ actions!(
 
 mod folder_picker;
 mod login;
+mod machine_panel;
 mod remote_setups;
 mod search;
 mod setups_page;
@@ -382,6 +383,8 @@ enum UpdatePopover {
     App,
     Pi(SetupKey),
     Extensions(SetupKey),
+    /// Everything about another machine, its updates included.
+    Machine(SetupKey),
 }
 
 /// Text fields of the open Settings page (the other controls need no state).
@@ -575,6 +578,7 @@ pub struct HubView {
     tab_order: Vec<Tab>,
 
     update_popover: Option<UpdatePopover>,
+    machine_panel: Option<machine_panel::MachinePanel>,
     update_popover_closed_at: Option<std::time::Instant>,
     /// The setup `pi update` runs for right now, and what it does.
     pi_updating: Option<(SetupKey, String)>,
@@ -818,6 +822,7 @@ impl HubView {
             tab_order: Vec::new(),
 
             update_popover: None,
+            machine_panel: None,
             update_popover_closed_at: None,
             pi_updating: None,
             providers_setup: None,
@@ -5936,6 +5941,7 @@ impl HubView {
     fn toggle_update_popover(&mut self, popover: UpdatePopover, cx: &mut Context<Self>) {
         if self.update_popover.as_ref() == Some(&popover) {
             self.update_popover = None;
+            self.machine_panel = None;
         } else if self
             .update_popover_closed_at
             .is_none_or(|closed| closed.elapsed() > std::time::Duration::from_millis(250))
@@ -5946,6 +5952,7 @@ impl HubView {
     }
 
     fn close_update_popover(&mut self, cx: &mut Context<Self>) {
+        self.machine_panel = None;
         if self.update_popover.take().is_some() {
             self.update_popover_closed_at = Some(std::time::Instant::now());
             cx.notify();
@@ -5969,7 +5976,10 @@ impl HubView {
         if self.pi_updating.is_some() {
             return;
         }
-        self.update_popover = None;
+        // The panel of a machine shows how the update goes.
+        if !matches!(self.update_popover, Some(UpdatePopover::Machine(_))) {
+            self.update_popover = None;
+        }
         self.pi_updating = Some((key.clone(), label.clone()));
         let updates_pi = args.is_empty();
         // Setups can share one pi and differ in accounts and extensions.
@@ -6134,8 +6144,7 @@ impl HubView {
         self.render_update_chips(key, cx)
     }
 
-    /// A chip per kind of update of a setup. In the row of a machine there is
-    /// little room, so the extensions are only counted.
+    /// A chip per kind of update of a setup on this computer.
     fn render_update_chips(&self, key: &SetupKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let name = key.clone().unwrap_or_default();
         let updates = self.updates_of(key);
@@ -6155,30 +6164,17 @@ impl HubView {
         }
         let count = updates.packages.len();
         if count > 0 {
-            let elsewhere = self.is_elsewhere(key, cx);
             let popover = UpdatePopover::Extensions(key.clone());
-            let chip = self
-                .update_chip(
-                    format!("extension-updates:{name}"),
-                    if elsewhere {
-                        count.to_string()
-                    } else {
-                        t!("piup-extensions", count = count)
-                    },
-                    true,
-                    popover.clone(),
-                    cx,
-                )
-                .when(elsewhere, |this| {
-                    this.tooltip(Tooltip::text(t!("piup-extension-updates")))
-                });
+            let chip = self.update_chip(
+                format!("extension-updates:{name}"),
+                t!("piup-extensions", count = count),
+                true,
+                popover.clone(),
+                cx,
+            );
             chips.push(self.with_update_popover(chip, popover, cx));
         }
         chips
-    }
-
-    fn is_elsewhere(&self, key: &SetupKey, cx: &App) -> bool {
-        Settings::get(cx).launch(key).host.is_some()
     }
 
     /// A button that opens the popover of an update.
@@ -6292,12 +6288,10 @@ impl HubView {
             UpdatePopover::App => self.render_app_update_popover(cx),
             UpdatePopover::Pi(key) => self.render_pi_update_popover(key, cx),
             UpdatePopover::Extensions(key) => self.render_extension_popover(key, cx),
+            UpdatePopover::Machine(key) => self.render_machine_panel(key, cx),
         });
         // The footer is at the bottom of the window, a machine near the top.
-        let below = match &popover {
-            UpdatePopover::App => false,
-            UpdatePopover::Pi(key) | UpdatePopover::Extensions(key) => self.is_elsewhere(key, cx),
-        };
+        let below = matches!(popover, UpdatePopover::Machine(_));
         div()
             .relative()
             .flex_none()
@@ -6342,17 +6336,19 @@ impl HubView {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_update_popover(cx)))
     }
 
-    /// Whose pi a popover is about, when it is not this computer's.
-    fn update_title(&self, title: String, key: &SetupKey, cx: &App) -> String {
-        match Settings::get(cx).launch(key).host {
-            Some(host) => format!("{title} · {host}"),
-            None => title,
+    fn render_pi_update_popover(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
+        if self.updates_of(key).pi.is_none() {
+            return div().into_any_element();
         }
+        self.update_popover_frame(cx)
+            .children(self.pi_update_body(key, cx))
+            .into_any_element()
     }
 
-    fn render_pi_update_popover(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
+    /// The new pi, whether it fits this app, and the button for it.
+    fn pi_update_body(&self, key: &SetupKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(latest) = self.updates_of(key).pi else {
-            return div().into_any_element();
+            return Vec::new();
         };
         let key = key.clone();
         let current = match self.installation_of(&key) {
@@ -6380,46 +6376,62 @@ impl HubView {
                 false,
             ),
         };
-        self.update_popover_frame(cx)
-            .child(
-                Label::new(self.update_title(t!("piup-title"), &key, cx))
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
-            )
-            .child(Label::new(format!("{current} → {latest}")).weight(FontWeight::MEDIUM))
-            .child(Label::new(note).size(LabelSize::Small).color(color))
-            .child(
-                h_flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("run-pi-update", t!("piup-update-pi"))
-                            .style(ButtonStyle::Tinted(TintColor::Accent))
-                            .disabled(!allowed)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_pi_update(
-                                    key.clone(),
-                                    t!("piup-updating-pi-to", latest = latest),
-                                    Vec::new(),
-                                    cx,
-                                )
-                            })),
+        vec![
+            Label::new(t!("piup-title"))
+                .size(LabelSize::Small)
+                .color(Color::Placeholder)
+                .into_any_element(),
+            Label::new(format!("{current} → {latest}"))
+                .weight(FontWeight::MEDIUM)
+                .into_any_element(),
+            Label::new(note)
+                .size(LabelSize::Small)
+                .color(color)
+                .into_any_element(),
+            h_flex()
+                .gap(px(8.))
+                .child(
+                    Button::new("run-pi-update", t!("piup-update-pi"))
+                        .style(ButtonStyle::Tinted(TintColor::Accent))
+                        .disabled(!allowed)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_pi_update(
+                                key.clone(),
+                                t!("piup-updating-pi-to", latest = latest),
+                                Vec::new(),
+                                cx,
+                            )
+                        })),
+                )
+                .when(!allowed, |this| {
+                    this.child(
+                        Button::new("pi-update-app", t!("piup-check-for-app-updates")).on_click(
+                            |_, _, cx| {
+                                AutoUpdater::global(cx)
+                                    .update(cx, |updater, cx| updater.check(true, cx))
+                            },
+                        ),
                     )
-                    .when(!allowed, |this| {
-                        this.child(
-                            Button::new("pi-update-app", t!("piup-check-for-app-updates"))
-                                .on_click(|_, _, cx| {
-                                    AutoUpdater::global(cx)
-                                        .update(cx, |updater, cx| updater.check(true, cx))
-                                }),
-                        )
-                    }),
-            )
-            .into_any_element()
+                })
+                .into_any_element(),
+        ]
     }
 
     fn render_extension_popover(&self, key: &SetupKey, cx: &mut Context<Self>) -> AnyElement {
+        self.update_popover_frame(cx)
+            .child(
+                Label::new(t!("piup-extension-updates"))
+                    .size(LabelSize::Small)
+                    .color(Color::Placeholder),
+            )
+            .children(self.extension_update_rows(key, cx))
+            .into_any_element()
+    }
+
+    /// A row per extension with a newer version, and a button for all.
+    fn extension_update_rows(&self, key: &SetupKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let packages = self.updates_of(key).packages;
-        let rows: Vec<AnyElement> = packages
+        let mut rows: Vec<AnyElement> = packages
             .iter()
             .enumerate()
             .map(|(index, package)| {
@@ -6452,18 +6464,11 @@ impl HubView {
             })
             .collect();
         let count = packages.len();
-        let title = self.update_title(t!("piup-extension-updates"), key, cx);
-        let key = key.clone();
-        self.update_popover_frame(cx)
-            .child(
-                Label::new(title)
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
-            )
-            .children(rows)
-            .when(count > 1, |this| {
-                this.child(
-                    h_flex().child(
+        if count > 1 {
+            let key = key.clone();
+            rows.push(
+                h_flex()
+                    .child(
                         Button::new(
                             "update-all-extensions",
                             t!("piup-update-all", count = count),
@@ -6477,10 +6482,11 @@ impl HubView {
                                 cx,
                             )
                         })),
-                    ),
-                )
-            })
-            .into_any_element()
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows
     }
 
     fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
