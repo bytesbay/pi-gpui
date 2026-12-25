@@ -13,10 +13,10 @@ use std::rc::Rc;
 
 use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity,
-    FocusHandle, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill,
-    point, prelude::*, px, relative, size,
+    EventEmitter, FocusHandle, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
+    Hsla, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
+    Point, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window,
+    fill, point, prelude::*, px, relative, size,
 };
 
 use crate::settings::Settings;
@@ -37,6 +37,9 @@ pub struct SpanStyle {
     /// Opened on a plain click (one that selects nothing).
     /// Label start and destination. Adjacent links may have the same URL.
     pub link: Option<(usize, SharedString)>,
+    /// An `@file` mention, reported as [`SelectionEvent::OpenMention`] on a
+    /// plain click. A field of its own, so no link in a message can pose as one.
+    pub mention: Option<SharedString>,
 }
 
 /// The text and hit-test geometry of one Markdown message in this frame.
@@ -101,6 +104,12 @@ impl SelectionGroup {
     }
 }
 
+/// Raised for the owning view by a click in the text.
+pub enum SelectionEvent {
+    /// An `@file` mention was clicked.
+    OpenMention(SharedString),
+}
+
 pub struct TextSelection {
     /// The element that started the drag and still owns its mouse events.
     block: Option<SharedString>,
@@ -136,6 +145,8 @@ pub struct FoundMatch {
     /// Its first line, in window coordinates.
     pub bounds: Bounds<Pixels>,
 }
+
+impl EventEmitter<SelectionEvent> for TextSelection {}
 
 impl TextSelection {
     pub fn new(copy_focus: FocusHandle) -> Self {
@@ -625,6 +636,13 @@ impl IntoElement for SelectableText {
     }
 }
 
+/// What a plain click on a span opens.
+#[derive(Clone)]
+enum ClickTarget {
+    Link(SharedString),
+    Mention(SharedString),
+}
+
 pub struct PrepaintState {
     layout: Option<Rc<TextLayout>>,
     hitbox: Hitbox,
@@ -767,10 +785,51 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.set_cursor_style(CursorStyle::IBeam, &prepaint.hitbox);
         let Some(layout) = prepaint.layout.clone() else {
+            window.set_cursor_style(CursorStyle::IBeam, &prepaint.hitbox);
             return;
         };
+        let origin = bounds.origin;
+        let targets: Rc<[(Range<usize>, ClickTarget)]> = self
+            .spans
+            .iter()
+            .filter_map(|(range, span)| {
+                let target = match (&span.mention, &span.link) {
+                    (Some(mention), _) => ClickTarget::Mention(mention.clone()),
+                    (None, Some((_, url))) => ClickTarget::Link(url.clone()),
+                    (None, None) => return None,
+                };
+                Some((range.clone(), target))
+            })
+            .collect();
+        let has_targets = !targets.is_empty();
+        let target_at = {
+            let layout = layout.clone();
+            move |position: Point<Pixels>| {
+                let offset = layout.character_at_position(position - origin)?;
+                targets
+                    .iter()
+                    .find(|(range, _)| range.contains(&offset))
+                    .map(|(_, target)| target.clone())
+            }
+        };
+        // A hand over links, as in Zed, but not while selecting across them.
+        let selecting = {
+            let selection = self.selection.read(cx);
+            selection.dragging && !selection.range().is_empty()
+        };
+        let over_target = has_targets
+            && !selecting
+            && prepaint.hitbox.is_hovered(window)
+            && target_at(window.mouse_position()).is_some();
+        window.set_cursor_style(
+            if over_target {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            },
+            &prepaint.hitbox,
+        );
         if let Some((group, start)) = &self.group {
             group.blocks.borrow_mut().push(GroupBlock {
                 start: *start,
@@ -811,7 +870,6 @@ impl Element for SelectableText {
             window.paint_quad(selection);
         }
 
-        let origin = bounds.origin;
         let hitbox = prepaint.hitbox.clone();
         let selection = self.selection.clone();
         let key = self.key.clone();
@@ -886,11 +944,22 @@ impl Element for SelectableText {
                 }
             }
         });
-        let links: Vec<(Range<usize>, SharedString)> = self
-            .spans
-            .iter()
-            .filter_map(|(range, span)| Some((range.clone(), span.link.as_ref()?.1.clone())))
-            .collect();
+        if has_targets {
+            window.on_mouse_event({
+                let hitbox = prepaint.hitbox.clone();
+                let selection = selection.clone();
+                let target_at = target_at.clone();
+                move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || event.pressed_button.is_some() {
+                        return;
+                    }
+                    let over = hitbox.is_hovered(window) && target_at(event.position).is_some();
+                    if over != over_target {
+                        selection.update(cx, |_, cx| cx.notify());
+                    }
+                }
+            });
+        }
         let hitbox = prepaint.hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
@@ -905,11 +974,21 @@ impl Element for SelectableText {
                 clicked
             });
             // A click that selected nothing follows a link under the pointer.
-            if clicked && !links.is_empty() && hitbox.is_hovered(window) {
-                let offset = layout.offset_for_position(event.position - origin);
-                if let Some((_, url)) = links.iter().find(|(range, _)| range.contains(&offset)) {
-                    let base = selection.read(cx).link_base.clone();
-                    open_link(url, base.as_deref(), cx);
+            if clicked && has_targets && hitbox.is_hovered(window) {
+                match target_at(event.position) {
+                    Some(ClickTarget::Link(url)) => {
+                        let base = selection.read(cx).link_base.clone();
+                        match file_elsewhere(&url, base.as_deref()) {
+                            Some(mention) => selection.update(cx, |_, cx| {
+                                cx.emit(SelectionEvent::OpenMention(mention));
+                            }),
+                            None => open_link(&url, base.as_deref(), cx),
+                        }
+                    }
+                    Some(ClickTarget::Mention(mention)) => selection.update(cx, |_, cx| {
+                        cx.emit(SelectionEvent::OpenMention(mention));
+                    }),
+                    None => {}
                 }
             }
         });
@@ -1033,10 +1112,28 @@ pub fn open_link(link: &str, base: Option<&Path>, cx: &App) {
         }
         _ => {}
     }
+    if base.is_some_and(crate::remote_path::is_remote) {
+        return;
+    }
     match resolve_file_link(link, base) {
         Some(path) => cx.open_with_system(&path),
         None => eprintln!("pi-gpui: link target not found: {link}"),
     }
+}
+
+/// A link to a file in an answer of a pi on another machine, as a mention:
+/// it opens in the app like one. Never as a file of this computer.
+fn file_elsewhere(link: &str, base: Option<&Path>) -> Option<SharedString> {
+    if !base.is_some_and(crate::remote_path::is_remote) {
+        return None;
+    }
+    let link = link.trim();
+    let link = link.strip_prefix("file://").unwrap_or(link);
+    if link.contains("://") || link.starts_with("mailto:") {
+        return None;
+    }
+    let path = percent_decode(link.split('#').next().unwrap_or(link));
+    Some(format!("@\"{path}\"").into())
 }
 
 fn resolve_file_link(link: &str, base: Option<&Path>) -> Option<PathBuf> {

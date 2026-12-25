@@ -87,6 +87,9 @@ hub-new-session = Новая сесія
 hub-close-question = Закрыць «{ $title }»?
 hub-close-about = pi яшчэ працуе ў гэтай сесіі. Калі яе закрыць, праца спыніцца. Сама сесія захаваецца.
 hub-close = Закрыць
+hub-stop-pi = Спыніць pi
+hub-stop-question = Спыніць pi у «{ $title }»?
+hub-stop = Спыніць
 hub-cancel = Скасаваць
 hub-projects-not-saved = Не ўдалося захаваць спіс праектаў: { $error }
 hub-close-all-sessions = Закрыць усе сесіі
@@ -280,15 +283,21 @@ chat-no-models-match = Адпаведных мадэлей няма
 chat-thinking-level = Разважанне
 chat-change-model = Змяніць мадэль
 chat-to-stop = спыніць
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = у чаргу
 chat-steer-the-run = Скарэкціраваць працу
-chat-steer = Накіраваць
-chat-queue-followup = Дадаць у чаргу
 chat-queued-header = У чарзе ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = У чарзе ({ $count }), пойдуць пасля вашага наступнага паведамлення
 chat-queue-steer-now = Накіраваць зараз
 chat-queue-send-now = Адправіць зараз
 chat-queue-edit = Рэдагаваць паведамленне ў чарзе
 chat-queue-remove = Выдаліць з чаргі
 chat-send = Адправіць
+chat-bash-already-running = Каманда абалонкі ўжо выконваецца. Спачатку націсніце Esc, каб спыніць яе.
+chat-bash-cancelled = Каманда скасавана.
+chat-bash-exit-code = Завершана з кодам { $code }
+chat-run-shell-command = Выканаць каманду абалонкі
 chat-stop = Спыніць
 chat-compact-context = Сціснуць кантэкст
 chat-loading-session-history = Загрузка гісторыі сесіі…
@@ -298,10 +307,14 @@ chat-provider-error = Памылка правайдара
 chat-response-interrupted = Адказ перарваны.
 chat-hide-output = Схаваць вывад
 chat-show-output = Паказаць вывад
+chat-hide-details = Схаваць падрабязнасці
+chat-show-details = Паказаць падрабязнасці
+chat-show-in-full = Паказаць цалкам
 chat-hide-summary = Схаваць зводку
 chat-show-summary = Паказаць зводку
 chat-hide-thought = Схаваць разважанне
 chat-show-thought = Паказаць разважанне
+chat-open-file = Адкрыць файл
 # Under the first lines of a tool's output.
 chat-more-lines = { $count ->
     [one] … яшчэ { $count } радок
@@ -448,6 +461,9 @@ log-cut-and-gone = pi абрэзаў гэты вывад, а файла з по�
 log-no-output-yet = Вываду пакуль няма…
 log-no-output = Вываду няма.
 log-copy-the-log = Скапіраваць лог
+log-call = Выклік
+log-output = Вывад
+log-copy-the-call = Капіяваць выклік
 log-open-in-editor = Адкрыць у рэдактары
 log-close = Закрыць
 
@@ -594,6 +610,8 @@ file-source = Крыніца
 file-wrap = Перанос
 file-wrap-hint-on = Доўгія радкі пераносяцца
 file-wrap-hint-off = Доўгія радкі пракручваюцца па гарызанталі
+file-changes-count = ±{ $count }
+file-changes-count-hint = Перайсці да наступнай змены з часоў HEAD
 file-find-placeholder = Пошук у гэтым файле…
 file-find-count = { $current } з { $total }
 file-find-count-more = { $current } з { $total }+
@@ -903,3 +921,83 @@ setups-projects = { $count ->
 setups-extras = Зменных: { $variables }, аргументаў: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Акаўнты сетапа
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Іншыя машыны
+remote-about = pi працуе на іншай машыне, а праграма падключаецца да яе праз ssh. Калі вы закрыеце праграму або знікне сувязь, pi там працуе далей. Уваход праз ssh павінен працаваць без пароля. Пры першым падключэнні праграма кладзе невялікую дапаможную праграму ў ~/.pi-gpui на той машыне; каб прыбраць яе, выдаліце папку.
+remote-new = Дадаць машыну
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Адрас для ssh
+remote-field-pi-placeholder = pi, знойдзены на той машыне
+remote-connected = Падключана да { $host }
+remote-connecting = Падключэнне да { $host }…
+remote-installing = Наладка { $host }…
+remote-retry = Падключыцца зноў
+remote-reload = Перазагрузіць pi і адкрытыя сесіі на гэтай машыне
+remote-goes-on = pi працягвае працаваць на { $host }. Яго паказвае зялёная кропка на бакавой панэлі, там яго можна і спыніць.
+remote-add-project = Дадаць праект
+remote-no-projects = Праектаў яшчэ няма
+remote-folder-placeholder = Папка на той машыне
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Дадаць праект на { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = няма pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = Стан, сесіі і абнаўленні гэтай машыны
+# Under a number: how many pi processes there do this.
+machine-panel-working = Працуюць
+machine-panel-asking = Чакаюць вас
+machine-panel-idle = Прастойваюць
+machine-panel-system = Сістэма
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = Працуе ўжо
+# Busy cores on average over the last minute.
+machine-panel-load = Нагрузка
+machine-panel-load-of = { $load } з { $cores } ядраў
+machine-panel-memory = Занята памяці
+machine-panel-disk-free = Вольна на дыску
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } з { $total }
+machine-panel-days = { $days } д { $hours } гадз
+machine-panel-hours = { $hours } гадз { $minutes } хв
+machine-panel-minutes = { $minutes } хв
+machine-panel-check = Праверыць абнаўленні
+machine-panel-reload = Перазагрузіць pi
+machine-panel-old-helper = Дапаможная праграма на гэтай машыне ад старэйшай версіі праграмы, і pi там яшчэ працуе. Падрабязнасці з'явяцца, калі ён скончыць.
+
+remote-not-a-folder = Гэта не папка.
+remote-offline-title = Няма сувязі з { $host }
+remote-chip-offline = { $host }: няма сувязі
+remote-try-in-a-terminal = Паспрабуйце ў тэрмінале
+remote-setups-not-a-list = "remote_setups" павінен быць спісам сетапаў.
+remote-setups-no-host = У сетапа { $number } у "remote_setups" няма "host", прыдатнага для ssh, ён прапушчаны.
+remote-upload-failed = Не ўдалося скапіяваць { $file } на { $host }: { $error }
+remote-upload-folder = { $file } гэта папка. Да сесіі на іншай машыне можна дадаць толькі файлы.
+remote-upload-too-big = { $file } завялікі. На іншую машыну можна скапіяваць файлы да 100 МБ.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = Няма сувязі. pi працуе далей на { $host }; падключаемся зноў…
+remote-chat-sending = Адпраўка
+remote-chat-cut-off = pi спыніўся, пакуль не было злучэння, і не паспеў скончыць. Скажыце яму працягваць.
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = Няма сувязі з { $host }: { $reason }
+machine-no-answer = { $host } не адказвае.
+machine-lost = Сувязь з { $host } страчана.
+machine-no-login = { $host } не дазволіў увайсці. ssh павінен працаваць з ключом, без пароля.
+machine-unknown-host-key = ssh яшчэ не ведае ключа { $host }. Падключыцеся адзін раз праз ssh у тэрмінале і пацвердзіце яго.
+machine-no-ssh = Не ўдалося запусціць ssh: { $error }
+machine-other-version = На { $host } яшчэ працуе дапаможная праграма іншай версіі. Абнавіце праграму на абодвух камп’ютарах.
+machine-unknown-system = На { $host } працуе { $system }. Праграма можа запускаць там pi толькі на macOS і Linux (x86_64 і arm64).
+machine-program-missing = У гэтай зборцы няма дапаможнай праграмы для { $target }.
+machine-install-failed = Не ўдалося запусціць дапаможную праграму на { $host }.
+machine-pi-gone = pi спыніўся, пакуль не было сувязі, напрыклад праз перазагрузку машыны. Сесія захавана; перазагрузіце яе, каб працягнуць.
+
+# After "pi stopped": why.
+machine-pi-taken = Гэтая сесія адкрыта ў іншым акне або на іншым камп’ютары.
+machine-wrong-project = Гэты праект на машыне, якой больш няма ні ў адным сетапе.
+pi-not-found-there = На { $host } не знойдзены pi. Усталюйце яго там або пазначце шлях у наладах.

@@ -176,6 +176,11 @@ mod tests {
             ".line_height(line_height)",
             "code size: the line numbers beside the code",
         ),
+        (
+            "src/file_view.rs",
+            ".h(deleted_height)",
+            "code size: the mark of deleted lines between two lines of code",
+        ),
         // Pictures: sized by their content.
         (
             "src/markdown.rs",
