@@ -333,29 +333,44 @@ struct ShellCommand<'a> {
     exclude_from_context: bool,
 }
 
-fn parse_shell_command(message: &str, shell_mode: bool) -> Option<ShellCommand<'_>> {
-    let trimmed = message.trim();
-    if let Some(rest) = trimmed.strip_prefix("!!") {
-        let command = rest.trim();
-        return (!command.is_empty()).then_some(ShellCommand {
-            command,
-            exclude_from_context: true,
-        });
+/// `!command` and `!!command`, as in pi's terminal: the second one keeps the
+/// command and its output from the model.
+fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
+    let rest = message.trim().strip_prefix('!')?;
+    let (command, exclude_from_context) = match rest.strip_prefix('!') {
+        Some(rest) => (rest.trim(), true),
+        None => (rest.trim(), false),
+    };
+    (!command.is_empty()).then_some(ShellCommand {
+        command,
+        exclude_from_context,
+    })
+}
+
+/// A `!command` that runs now.
+struct RunningBash {
+    /// Of the request; its output events carry it too.
+    id: String,
+    row: usize,
+    /// The end of what it has printed so far.
+    output: String,
+}
+
+impl RunningBash {
+    /// As much as pi keeps of the output of a command.
+    const KEPT_BYTES: usize = 50 * 1024;
+
+    fn append(&mut self, text: &str) {
+        self.output.push_str(text);
+        // Cut now and then, not for every chunk.
+        if self.output.len() > 2 * Self::KEPT_BYTES {
+            let mut start = self.output.len() - Self::KEPT_BYTES;
+            while !self.output.is_char_boundary(start) {
+                start += 1;
+            }
+            self.output.drain(..start);
+        }
     }
-    if let Some(rest) = trimmed.strip_prefix('!') {
-        let command = rest.trim();
-        return (!command.is_empty()).then_some(ShellCommand {
-            command,
-            exclude_from_context: false,
-        });
-    }
-    if shell_mode && !trimmed.is_empty() {
-        return Some(ShellCommand {
-            command: trimmed,
-            exclude_from_context: false,
-        });
-    }
-    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -754,10 +769,7 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
-    /// Composer sends plain text directly to `pi`'s `bash` RPC command.
-    shell_mode: bool,
-    /// Active manual `!command` request id and its `Row::Tool` index.
-    running_bash: Option<(String, usize)>,
+    running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
     rows: Vec<Row>,
@@ -969,7 +981,6 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
-            shell_mode: false,
             running_bash: None,
             bash_settled: false,
             rows: Vec::new(),
@@ -1469,9 +1480,7 @@ impl ChatView {
         if self.compacting || self.navigating.is_some() {
             return;
         }
-        if !self.shell_mode
-            && let Some((name, arguments)) = slash::parse(message)
-        {
+        if let Some((name, arguments)) = slash::parse(message) {
             let (name, arguments) = (name.to_string(), arguments.to_string());
             if self.run_builtin(&name, &arguments, window, cx) {
                 self.composer.update(cx, |composer, cx| composer.clear(cx));
@@ -1479,7 +1488,7 @@ impl ChatView {
                 return;
             }
         }
-        if let Some(shell) = parse_shell_command(message, self.shell_mode) {
+        if let Some(shell) = parse_shell_command(message) {
             if self.run_shell_command(shell.command, shell.exclude_from_context, cx) {
                 self.history_index = None;
                 self.history_recalled = None;
@@ -1597,15 +1606,6 @@ impl ChatView {
         cx.notify();
     }
 
-    fn toggle_shell_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shell_mode = !self.shell_mode;
-        let placeholder = self.placeholder_now();
-        self.composer
-            .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
-        window.focus(&self.composer_focus_handle(cx));
-        cx.notify();
-    }
-
     fn run_shell_command(
         &mut self,
         command: &str,
@@ -1628,6 +1628,8 @@ impl ChatView {
                 self.rows.push(Row::Tool {
                     name: "bash (manual)".to_string(),
                     detail: tool_detail(&json!({ "command": command })),
+                    call: ToolCall::new("bash", &json!({ "command": command })),
+                    file: None,
                     status: ToolStatus::Running,
                     output: String::new(),
                     images: Vec::new(),
@@ -1639,7 +1641,11 @@ impl ChatView {
                     },
                     links: Vec::new(),
                 });
-                self.running_bash = Some((id, row_index));
+                self.running_bash = Some(RunningBash {
+                    id,
+                    row: row_index,
+                    output: String::new(),
+                });
                 self.list_state.reset(self.rows.len());
                 cx.emit(ChatEvent::Changed);
                 true
@@ -1910,6 +1916,17 @@ impl ChatView {
                     });
                 }
             }
+            "bash_execution_update" => {
+                if let Some(bash) = &mut self.running_bash
+                    && record["id"].as_str() == Some(bash.id.as_str())
+                    && let Some(Row::Tool { output, log, .. }) = self.rows.get_mut(bash.row)
+                {
+                    bash.append(record["delta"].as_str().unwrap_or_default());
+                    *output = tail_lines(&bash.output);
+                    log.text = Arc::from(bash.output.as_str());
+                    changed.push(bash.row);
+                }
+            }
             "tool_execution_update" | "tool_execution_end" => {
                 let finished = record_type == "tool_execution_end";
                 let result = if finished {
@@ -2072,9 +2089,9 @@ impl ChatView {
                 let matches_id = self
                     .running_bash
                     .as_ref()
-                    .is_some_and(|(id, _)| record["id"].as_str().is_none_or(|rid| rid == id));
+                    .is_some_and(|bash| record["id"].as_str().is_none_or(|id| id == bash.id));
                 matches_id
-                    .then(|| self.running_bash.take().map(|(_, index)| index))
+                    .then(|| self.running_bash.take().map(|bash| bash.row))
                     .flatten()
             })
             .flatten();
@@ -2311,7 +2328,9 @@ impl ChatView {
                         tail_lines(text)
                     };
                     log.text = Arc::from(text);
-                    log.file = data["fullOutputPath"].as_str().map(PathBuf::from);
+                    log.file = data["fullOutputPath"]
+                        .as_str()
+                        .map(|file| remote_path::beside(&self.workspace, file));
                     log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
                     if self
                         .log_viewer
@@ -2321,6 +2340,10 @@ impl ChatView {
                         self.log_finished = Some(index);
                     }
                     changed.push(index);
+                } else if !self.loading_history {
+                    // The transcript was read again while the command ran:
+                    // its row is in the session now.
+                    self.reload_transcript(cx);
                 }
                 self.bash_settled = true;
             }
@@ -2389,11 +2412,7 @@ impl ChatView {
     /// text, and the commands it matches: any command at the start of the
     /// message, skills anywhere after.
     fn slash_typed(&self, cx: &App) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
-        if self.shell_mode
-            || self.tree.is_some()
-            || self.model_picker.is_some()
-            || self.history_index.is_some()
-        {
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
             return None;
         }
         let composer = self.composer.read(cx);
@@ -2883,6 +2902,7 @@ impl ChatView {
     /// Reloads the transcript after pi moved to another point or session.
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         self.log_viewer = None;
+        self.running_bash = None;
         self.rows.clear();
         self.tool_rows.clear();
         self.active_assistant = None;
@@ -3614,7 +3634,7 @@ impl ChatView {
     ) {
         self.running = false;
         self.pending_prompt = false;
-        if let Some((_, index)) = self.running_bash.take()
+        if let Some(RunningBash { row: index, .. }) = self.running_bash.take()
             && let Some(Row::Tool { status, .. }) = self.rows.get_mut(index)
         {
             *status = ToolStatus::Failed;
@@ -4781,7 +4801,7 @@ impl ChatView {
         });
         let text_now = self.composer.read(cx).text();
         let has_text = !text_now.trim().is_empty();
-        let is_shell_input = parse_shell_command(&text_now, self.shell_mode).is_some();
+        let is_shell_input = parse_shell_command(&text_now).is_some();
         let stoppable = self.running || self.running_bash.is_some();
 
         // Fixed height, so the list does not jump when activity appears.
@@ -4942,23 +4962,6 @@ impl ChatView {
                                             .gap(px(2.))
                                             .child(self.render_model_chip(cx))
                                             .children(self.render_usage_ring(cx))
-                                            .child(
-                                                IconButton::new(
-                                                    "toggle-shell-mode",
-                                                    IconName::Terminal,
-                                                )
-                                                .icon_size(IconSize::Small)
-                                                .toggle_state(self.shell_mode)
-                                                .when(self.shell_mode, |this| {
-                                                    this.style(ButtonStyle::Tinted(
-                                                        TintColor::Accent,
-                                                    ))
-                                                })
-                                                .tooltip(Tooltip::text(t!("chat-shell-mode")))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.toggle_shell_mode(window, cx)
-                                                })),
-                                            )
                                             .child(
                                                 IconButton::new("compact", IconName::Compact)
                                                     .icon_size(IconSize::Small)
@@ -6204,38 +6207,29 @@ mod tests {
     }
 
     #[test]
-    fn shell_command_parsing_supports_bang_double_bang_and_shell_mode() {
-        assert_eq!(
-            parse_shell_command("!git status", false),
-            Some(ShellCommand {
-                command: "git status",
-                exclude_from_context: false,
-            })
-        );
-        assert_eq!(
-            parse_shell_command("!!  ls -la ", false),
-            Some(ShellCommand {
-                command: "ls -la",
-                exclude_from_context: true,
-            })
-        );
-        assert_eq!(parse_shell_command("!", false), None);
-        assert_eq!(parse_shell_command("!!   ", false), None);
-        assert_eq!(parse_shell_command("plain prompt", false), None);
-        assert_eq!(
-            parse_shell_command("cargo test", true),
-            Some(ShellCommand {
-                command: "cargo test",
-                exclude_from_context: false,
-            })
-        );
-        assert_eq!(
-            parse_shell_command("!!echo hi", true),
-            Some(ShellCommand {
-                command: "echo hi",
-                exclude_from_context: true,
-            })
-        );
-        assert_eq!(parse_shell_command("   ", true), None);
+    fn shell_commands_start_with_a_bang() {
+        let parsed = |text| {
+            parse_shell_command(text).map(|shell| (shell.command, shell.exclude_from_context))
+        };
+        assert_eq!(parsed("!git status"), Some(("git status", false)));
+        assert_eq!(parsed(" !!  ls -la "), Some(("ls -la", true)));
+        assert_eq!(parsed("!"), None);
+        assert_eq!(parsed("!!   "), None);
+        assert_eq!(parsed("a plain prompt!"), None);
+    }
+
+    #[test]
+    fn the_output_of_a_running_command_keeps_its_end() {
+        let mut bash = RunningBash {
+            id: "1".into(),
+            row: 0,
+            output: String::new(),
+        };
+        for _ in 0..60_000 {
+            bash.append("größe\n");
+        }
+        assert!(bash.output.len() <= 2 * RunningBash::KEPT_BYTES);
+        assert!(bash.output.len() >= RunningBash::KEPT_BYTES - 4);
+        assert!(bash.output.ends_with("größe\n"));
     }
 }

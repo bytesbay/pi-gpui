@@ -189,16 +189,14 @@ impl ChatView {
         let Some(dialog) = self.dialog.take() else {
             return;
         };
-        let mut restore_placeholder = false;
         if let Some(Row::Dialog(row)) = self.rows.get_mut(dialog.row) {
-            restore_placeholder = row.kind.uses_composer();
+            if row.kind.uses_composer() {
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_placeholder(composer_placeholder(), cx)
+                });
+            }
             row.state = state;
             changed.push(dialog.row);
-        }
-        if restore_placeholder {
-            let placeholder = self.placeholder_now();
-            self.composer
-                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
         }
         if let Some(draft) = dialog.saved_draft {
             self.composer
@@ -367,8 +365,6 @@ impl ChatView {
     pub(super) fn placeholder_now(&self) -> String {
         if self.composer_answers_dialog() {
             t!("dialog-answer-placeholder")
-        } else if self.shell_mode {
-            t!("chat-shell-placeholder")
         } else {
             composer_placeholder()
         }
