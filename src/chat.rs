@@ -5485,7 +5485,6 @@ fn tool_output_language(detail: &str) -> Option<&str> {
     }
 }
 
-/// Syntax or diff highlights for a tool call's output preview.
 /// Whether a session ends in the middle of pi's work.
 fn was_cut_off(messages: &[Value]) -> bool {
     messages
@@ -5500,6 +5499,7 @@ fn was_cut_off(messages: &[Value]) -> bool {
         .unwrap_or(false)
 }
 
+/// Syntax or diff highlights for a tool call's output preview.
 fn highlight_spans(
     highlights: &[(std::ops::Range<usize>, gpui::Hsla)],
 ) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
