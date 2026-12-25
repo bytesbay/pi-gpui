@@ -1973,26 +1973,86 @@ impl HubView {
             reply.finish(&self.plugins, Err(error), cx);
             return;
         }
+        self.restart_session(chat.clone(), cx, move |this, result, cx| {
+            let info = result.map(|()| this.session_info(&chat, cx));
+            reply.finish(&this.plugins, info, cx);
+        });
+    }
+
+    /// "Reload" in the menu of an open session: a fresh pi for this one, the
+    /// others keep working. Asks first while pi is working in it.
+    fn confirm_reload_session(
+        &mut self,
+        chat: Entity<ChatView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !chat.read(cx).is_running() {
+            self.reload_session(chat, cx);
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("hub-reload-question", count = 1),
+            Some(&t!("hub-restart-about")),
+            &[t!("hub-reload").as_str(), t!("hub-cancel").as_str()],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() == Some(0) {
+                this.update(cx, |this, cx| this.reload_session(chat, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session(&mut self, chat: Entity<ChatView>, cx: &mut Context<Self>) {
+        let key = self.setup_key(chat.read(cx).workspace(), cx);
+        self.restart_session(chat, cx, move |this, result, cx| {
+            if result.is_ok() {
+                this.notice = Some((t!("hub-reloaded", count = 1), Color::Default));
+                this.check_pi_updates(&key, CheckReason::PiChanged, cx);
+            }
+        });
+    }
+
+    /// Checks the pi of a session's project again (it may have been updated),
+    /// restarts the session with it and tells `done` how it went.
+    fn restart_session(
+        &mut self,
+        chat: Entity<ChatView>,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<(), String>, &mut Context<Self>) + 'static,
+    ) {
         let key = self.setup_key(chat.read(cx).workspace(), cx);
         let launch = Settings::get(cx).launch(&key);
         let check = cx.background_spawn(async move { pi::check_installation(&launch) });
         cx.spawn(async move |this, cx| {
             let result = check.await;
             this.update(cx, |this, cx| {
-                let installation = match result {
-                    Ok(installation) => installation,
+                let result = match result {
+                    Ok(installation) => {
+                        this.set_installation(
+                            &key,
+                            InstallationState::Ready(installation.clone()),
+                            cx,
+                        );
+                        // A tab closed meanwhile must not get a pi nobody sees.
+                        if this.open_chats().contains(&chat) {
+                            chat.update(cx, |chat, cx| chat.restart(installation, cx));
+                            Ok(())
+                        } else {
+                            Err("the session was closed".to_string())
+                        }
+                    }
                     Err(error) => {
                         let message = error.to_string();
                         this.set_installation(&key, InstallationState::Failed(error), cx);
-                        reply.finish(&this.plugins, Err(message), cx);
-                        cx.notify();
-                        return;
+                        Err(message)
                     }
                 };
-                this.set_installation(&key, InstallationState::Ready(installation.clone()), cx);
-                chat.update(cx, |chat, cx| chat.restart(installation, cx));
-                let info = this.session_info(&chat, cx);
-                reply.finish(&this.plugins, Ok(info), cx);
+                done(this, result, cx);
                 cx.notify();
             })
             .ok();
@@ -4094,6 +4154,20 @@ impl HubView {
                 }
             }
         }));
+        // A session without a tab gets a fresh pi when it is opened.
+        let reload = row.open_chat.clone().map(|view| {
+            item(
+                "menu-reload",
+                IconName::Refresh,
+                t!("hub-reload"),
+                Color::Default,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.session_menu = None;
+                this.confirm_reload_session(view.clone(), window, cx);
+            }))
+        });
         let close = row.open_chat.clone().map(|view| {
             item(
                 "menu-close",
@@ -4157,6 +4231,7 @@ impl HubView {
                     }))
                     .child(rename)
                     .child(hide)
+                    .children(reload)
                     .children(close)
                     .children(stop)
                     .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
