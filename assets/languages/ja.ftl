@@ -910,6 +910,7 @@ remote-upload-too-big = { $file } は大きすぎます。別のマシンにコ�
 # Above the message field while the connection is lost.
 remote-chat-offline = 接続が切れました。pi は { $host } で作業を続けています。再接続中…
 remote-chat-sending = 送信中
+remote-chat-cut-off = 接続が切れている間に、pi は作業を終える前に停止しました。続けるように伝えてください。
 
 # $reason is a sentence from below or ssh's own words.
 machine-not-connected = { $host } に接続していません: { $reason }

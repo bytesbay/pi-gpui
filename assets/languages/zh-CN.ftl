@@ -864,6 +864,7 @@ remote-upload-too-big = { $file } 太大，无法附加。最多可将 100 MB �
 # Above the message field while the connection is lost.
 remote-chat-offline = 连接已断开。pi 在 { $host } 上继续工作；正在重新连接…
 remote-chat-sending = 正在发送
+remote-chat-cut-off = 连接断开期间 pi 在完成之前停止了。告诉它继续即可。
 
 # $reason is a sentence from below or ssh's own words.
 machine-not-connected = 未连接到 { $host }：{ $reason }

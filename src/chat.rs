@@ -648,6 +648,8 @@ pub struct ChatView {
     /// The connection to the machine of this session is gone, and why; pi
     /// there goes on working.
     offline: Option<String>,
+    /// This pi continues one that ended while nobody was connected.
+    continues_after_gap: bool,
     /// pi may be in the middle of its work when this window comes to it:
     /// what it says waits for the history in `held`.
     catching_up: bool,
@@ -886,6 +888,7 @@ impl ChatView {
             connection: Connection::Failed(String::new()),
             loading_history: false,
             offline: None,
+            continues_after_gap: false,
             catching_up: false,
             held: Vec::new(),
             preparing: false,
@@ -1599,6 +1602,7 @@ impl ChatView {
                 } => self.on_process_exited(status, stderr_tail, &mut changed, cx),
                 JsonlMessage::Link(LinkChange::Lost(reason)) => self.offline = Some(reason),
                 JsonlMessage::Link(LinkChange::Back) => self.offline = None,
+                JsonlMessage::Link(LinkChange::Gone) => self.come_back(&mut changed, cx),
                 JsonlMessage::Link(LinkChange::Missed) => {
                     self.offline = None;
                     self.reload_transcript(cx);
@@ -2000,6 +2004,9 @@ impl ChatView {
                 let (mut rows, tool_rows) = history_rows(messages, &rules, &self.workspace);
                 rows.append(&mut self.rows);
                 self.rows = rows;
+                if std::mem::take(&mut self.continues_after_gap) && was_cut_off(messages) {
+                    self.push_notice(Tone::Warning, t!("remote-chat-cut-off"));
+                }
                 if std::mem::take(&mut self.catching_up) {
                     self.tool_rows = tool_rows;
                     self.apply_held(messages, cx);
@@ -3447,6 +3454,27 @@ impl ChatView {
         self.offline = None;
         self.connection = Connection::Exited(text.clone());
         self.push_notice(Tone::Error, text);
+    }
+
+    /// The connection is back and pi has ended meanwhile, mostly because it
+    /// had nothing to do for long. The session is on the machine: go on with
+    /// a new pi instead of asking the person to.
+    fn come_back(&mut self, changed: &mut Vec<usize>, cx: &mut Context<Self>) {
+        if self.pending_prompt {
+            // A message that never arrived must not vanish with the restart.
+            self.on_process_exited(None, t!("machine-pi-gone"), changed, cx);
+            return;
+        }
+        // Not from here: the restart ends the task this runs in.
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |this, cx| {
+                this.restart(this.installation.clone(), cx);
+                this.continues_after_gap = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn push_notice(&mut self, tone: Tone, text: String) {
@@ -5458,6 +5486,20 @@ fn tool_output_language(detail: &str) -> Option<&str> {
 }
 
 /// Syntax or diff highlights for a tool call's output preview.
+/// Whether a session ends in the middle of pi's work.
+fn was_cut_off(messages: &[Value]) -> bool {
+    messages
+        .iter()
+        .rev()
+        .find_map(|message| match message["role"].as_str() {
+            Some("user" | "toolResult") => Some(true),
+            Some("assistant") => Some(message["stopReason"] == "toolUse"),
+            // A command of the person, a summary: look further back.
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
 fn highlight_spans(
     highlights: &[(std::ops::Range<usize>, gpui::Hsla)],
 ) -> Vec<(std::ops::Range<usize>, crate::selectable::SpanStyle)> {
@@ -5881,6 +5923,21 @@ mod tests {
         assert_eq!(call.preview.lines().count(), ToolCall::PREVIEW_LINES);
         let call = ToolCall::new("bash", &json!({ "command": "é".repeat(9_000) }));
         assert_eq!(call.preview.chars().count(), ToolCall::PREVIEW_CHARS);
+    }
+
+    #[test]
+    fn a_session_that_ends_in_the_middle_was_cut_off() {
+        let user = json!({ "role": "user" });
+        let result = json!({ "role": "toolResult" });
+        let bash = json!({ "role": "bashExecution" });
+        let assistant = |reason: &str| json!({ "role": "assistant", "stopReason": reason });
+        assert!(!was_cut_off(&[]));
+        assert!(!was_cut_off(&[user.clone(), assistant("stop")]));
+        assert!(!was_cut_off(&[user.clone(), assistant("stop"), bash]));
+        assert!(!was_cut_off(&[user.clone(), assistant("aborted")]));
+        assert!(was_cut_off(std::slice::from_ref(&user)));
+        assert!(was_cut_off(&[user.clone(), assistant("toolUse")]));
+        assert!(was_cut_off(&[user, assistant("toolUse"), result]));
     }
 
     #[test]
