@@ -1704,6 +1704,8 @@ done
         ));
         let pi = home.join("pi").display().to_string();
         Command::new("pkill").args(["-f", &pi]).status().unwrap();
+        // Time for the host to notice; else it still counts as running.
+        thread::sleep(Duration::from_secs(1));
         std::fs::remove_file(home.join("refused")).unwrap();
         machine.retry();
         assert!(matches!(
