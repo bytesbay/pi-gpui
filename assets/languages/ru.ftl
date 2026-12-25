@@ -960,7 +960,7 @@ machine-panel-hours = { $hours } ч { $minutes } мин
 machine-panel-minutes = { $minutes } мин
 machine-panel-check = Проверить обновления
 machine-panel-reload = Перезагрузить pi
-machine-panel-old-helper = Вспомогательная программа на этой машине от более старой версии приложения, и pi там ещё работает. Подробности появятся, когда он закончит.
+machine-panel-old-helper = Вспомогательная программа на этой машине от более старой версии приложения. Она заменится, когда вы нажмёте «Перезагрузить pi» и здесь ничего не будет работать.
 
 remote-not-a-folder = Это не папка.
 remote-offline-title = Нет связи с { $host }

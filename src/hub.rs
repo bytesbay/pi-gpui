@@ -1047,7 +1047,7 @@ impl HubView {
             .filter(|entry| self.is_reloaded_by(&reload, &entry.path, cx))
             .map(|entry| entry.path.clone())
             .collect();
-        self.stop_idle_elsewhere(&projects, cx);
+        let renewed = self.renew_idle_elsewhere(&projects, true, cx);
         let restarted: Vec<SetupKey> = self
             .workspaces
             .iter()
@@ -1063,12 +1063,37 @@ impl HubView {
                 .map(|setup| Some(setup.name.clone()))
                 .collect(),
         };
-        for key in without_sessions {
-            if !restarted.contains(&key) {
+        let without_sessions: Vec<SetupKey> = without_sessions
+            .into_iter()
+            .filter(|key| !restarted.contains(key))
+            .collect();
+        if !projects
+            .iter()
+            .any(|project| remote_path::is_remote(project))
+        {
+            for key in without_sessions {
                 self.check_setup(key, cx);
             }
+            self.restart_projects(projects, true, cx);
+            return;
         }
-        self.restart_projects(projects, true, cx);
+        // A machine may have got a new host program: ask it after that.
+        self.reloading.extend(projects.iter().cloned());
+        cx.spawn(async move |this, cx| {
+            renewed.await;
+            this.update(cx, |this, cx| {
+                for project in &projects {
+                    this.reloading.remove(project);
+                }
+                for key in without_sessions {
+                    this.check_setup(key, cx);
+                }
+                this.restart_projects(projects, true, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// The projects that run on the setup `key`.
@@ -3909,7 +3934,8 @@ impl HubView {
         });
 
         // Orange: waits for the person. A spinner: works in an open tab.
-        // Green: works on its machine without one. Grey: open, nothing to do.
+        // Green: works on its machine without one. Grey: pi is on, with or
+        // without a tab, and has nothing to do.
         let marker = if asks {
             Indicator::dot(Color::Warning).into_any_element()
         } else if is_running && !is_running_here && !is_busy {
@@ -3923,7 +3949,7 @@ impl HubView {
                     Color::Muted
                 })
                 .into_any_element()
-        } else if row.open_chat.is_some() {
+        } else if row.open_chat.is_some() || elsewhere.is_some() {
             Indicator::dot(Color::Muted).into_any_element()
         } else {
             div().into_any_element()
@@ -4028,7 +4054,7 @@ impl HubView {
                 this.confirm_close(view.clone(), window, cx);
             }))
         });
-        let stop_button = (row.open_chat.is_none() && (is_running || asks)).then(|| {
+        let stop_button = elsewhere.map(|_| {
             let row = row.clone();
             IconButton::new(
                 ElementId::Name(format!("session-stop:{}", row.id).into()),
@@ -6027,7 +6053,7 @@ impl HubView {
                         .map(|entry| entry.path.clone())
                         .filter(|project| sharing.contains(&this.setup_key(project, cx)))
                         .collect();
-                    this.stop_idle_elsewhere(&shared, cx);
+                    this.renew_idle_elsewhere(&shared, false, cx).detach();
                 }
                 if let Some(updates) = this
                     .setups

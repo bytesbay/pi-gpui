@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt as _;
-use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, px};
+use gpui::{AnyElement, Context, ElementId, SharedString, Task, Window, div, px};
 
 use super::{
     HubView, InstallationState, Reload, SETTINGS_FIELD_CONTEXT, SessionRow, WorkspaceEntry,
 };
 use crate::machine::{self, Link};
-use crate::pi::CheckError;
+use crate::pi::{self, CheckError};
 use crate::remote_path;
 use crate::sessions;
 use crate::settings::{self, Settings};
@@ -481,18 +481,79 @@ impl HubView {
             .into_any_element()
     }
 
-    /// Ends the pi processes on other machines that wait for nobody. Their
-    /// sessions would come back with the old pi, extensions and settings.
-    pub(super) fn stop_idle_elsewhere(&self, projects: &[PathBuf], cx: &mut Context<Self>) {
+    /// A fresh pi for the sessions on other machines that go on without a tab
+    /// and have nothing to do: they would keep the old pi, extensions and
+    /// settings. `reload`: the person asked for a reload, so an older host
+    /// program is replaced too. The task ends when the machines can be asked
+    /// again; the sessions start after that.
+    pub(super) fn renew_idle_elsewhere(
+        &self,
+        projects: &[PathBuf],
+        reload: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         let mut machines: HashMap<String, Vec<PathBuf>> = HashMap::new();
         for project in projects {
             if let Some((host, path)) = remote_path::split(project) {
                 machines.entry(host.to_string()).or_default().push(path);
             }
         }
-        for (host, folders) in machines {
-            cx.background_spawn(async move { machine::get(&host).stop_idle(&folders) })
-                .detach();
+        if machines.is_empty() {
+            return Task::ready(());
+        }
+        let work: Vec<_> = machines
+            .into_iter()
+            .map(|(host, folders)| {
+                cx.background_spawn(async move {
+                    let machine = machine::get(&host);
+                    let stopped = machine.stop_idle(&folders);
+                    if reload {
+                        machine.replace_host();
+                    }
+                    (host, stopped)
+                })
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            for (host, stopped) in futures::future::join_all(work).await {
+                this.update(cx, |this, cx| this.start_again(&host, stopped, cx))
+                    .ok();
+            }
+        })
+    }
+
+    /// Starts pi for sessions that go on without a tab here.
+    fn start_again(&self, host: &str, sessions: Vec<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
+        let mut by_setup: HashMap<SetupKey, Vec<(PathBuf, PathBuf)>> = HashMap::new();
+        for (folder, session) in sessions {
+            let project = remote_path::join(host, folder);
+            by_setup
+                .entry(self.setup_key(&project, cx))
+                .or_default()
+                .push((project, remote_path::join(host, session)));
+        }
+        for (key, sessions) in by_setup {
+            let launch = Settings::get(cx).launch(&key);
+            let start = cx.background_spawn(async move {
+                let installation =
+                    pi::check_installation(&launch).map_err(|error| error.to_string())?;
+                for (project, session) in sessions {
+                    let (process, _) = pi::spawn_pi(&installation, &project, Some(&session), &[])
+                        .map_err(|error| error.to_string())?;
+                    process.go_on();
+                }
+                Ok::<_, String>(())
+            });
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = start.await {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some((error, Color::Error));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
     }
 
