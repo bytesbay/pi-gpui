@@ -5016,7 +5016,7 @@ impl ChatView {
             v_flex()
                 .id("message-queue")
                 .w_full()
-                .max_h(px(180.))
+                .max_h(ui_px(180., cx))
                 .overflow_y_scroll()
                 .gap(px(4.))
                 .p(px(6.))
