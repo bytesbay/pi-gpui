@@ -283,7 +283,16 @@ chat-no-models-match = Brak pasujących modeli
 chat-thinking-level = Myślenie
 chat-change-model = Zmień model
 chat-to-stop = zatrzymaj
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = do kolejki
 chat-steer-the-run = Skoryguj pracę
+chat-queued-header = W kolejce ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = W kolejce ({ $count }), zostaną wysłane po następnej wiadomości
+chat-queue-steer-now = Skieruj teraz
+chat-queue-send-now = Wyślij teraz
+chat-queue-edit = Edytuj wiadomość w kolejce
+chat-queue-remove = Usuń z kolejki
 chat-send = Wyślij
 chat-bash-already-running = Polecenie powłoki już działa. Najpierw naciśnij Esc, aby je zatrzymać.
 chat-bash-cancelled = Polecenie anulowane.

@@ -110,6 +110,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘⇧M` | Model and thinking level |
 | `⌘⇧E` | Expand or collapse step details |
 | `↩` / `⇧↩` | Send / new line (sending while pi works steers it) |
+| `⌥↩` | While pi works: queue the message, it is sent when pi is done. Queued messages can be edited, removed or sent at once above the message field |
 | `↑` / `↓` | In an empty message field, step through your earlier messages in this session, as in pi's terminal |
 | `Esc` | Stop the run |
 | `/` | Command menu |

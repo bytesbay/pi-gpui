@@ -283,7 +283,16 @@ chat-no-models-match = Подходящих моделей нет
 chat-thinking-level = Размышление
 chat-change-model = Сменить модель
 chat-to-stop = остановить
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = в очередь
 chat-steer-the-run = Скорректировать работу
+chat-queued-header = В очереди ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = В очереди ({ $count }), уйдут после вашего следующего сообщения
+chat-queue-steer-now = Направить сейчас
+chat-queue-send-now = Отправить сейчас
+chat-queue-edit = Изменить сообщение в очереди
+chat-queue-remove = Убрать из очереди
 chat-send = Отправить
 chat-bash-already-running = Команда оболочки уже выполняется. Сначала нажмите Esc, чтобы остановить её.
 chat-bash-cancelled = Команда отменена.

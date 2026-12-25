@@ -279,7 +279,16 @@ chat-no-models-match = 一致するモデルがありません
 chat-thinking-level = 思考
 chat-change-model = モデルを変更
 chat-to-stop = で停止
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = でキューに追加
 chat-steer-the-run = 実行を操作
+chat-queued-header = キュー ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = キュー ({ $count })、次のメッセージの後に送信されます
+chat-queue-steer-now = 今すぐ割り込み送信
+chat-queue-send-now = 今すぐ送信
+chat-queue-edit = キュー内のメッセージを編集
+chat-queue-remove = キューから削除
 chat-send = 送信
 chat-bash-already-running = シェルコマンドが実行中です。先に Esc で停止してください。
 chat-bash-cancelled = コマンドをキャンセルしました。

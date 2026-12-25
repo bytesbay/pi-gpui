@@ -292,7 +292,16 @@ chat-no-models-match = No models match
 chat-thinking-level = Thinking
 chat-change-model = Change model
 chat-to-stop = to stop
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = to queue
 chat-steer-the-run = Steer the run
+chat-queued-header = Queued ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = Queued ({ $count }), sent after your next message
+chat-queue-steer-now = Steer now
+chat-queue-send-now = Send now
+chat-queue-edit = Edit queued message
+chat-queue-remove = Remove from queue
 chat-send = Send
 chat-bash-already-running = A shell command is already running. Press Esc to stop it first.
 chat-bash-cancelled = Command cancelled.

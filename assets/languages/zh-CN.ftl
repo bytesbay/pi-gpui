@@ -269,7 +269,16 @@ chat-no-models-match = 没有匹配的模型
 chat-thinking-level = 思考
 chat-change-model = 切换模型
 chat-to-stop = 停止
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = 加入队列
 chat-steer-the-run = 引导当前运行
+chat-queued-header = 排队中 ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = 排队中 ({ $count })，将在你的下一条消息之后发送
+chat-queue-steer-now = 立即插话引导
+chat-queue-send-now = 立即发送
+chat-queue-edit = 编辑排队消息
+chat-queue-remove = 从队列移除
 chat-send = 发送
 chat-bash-already-running = 已有一条 Shell 命令正在运行，请先按 Esc 停止。
 chat-bash-cancelled = 命令已取消。

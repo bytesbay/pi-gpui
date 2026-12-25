@@ -49,6 +49,7 @@ actions!(
     chat,
     [
         Submit,
+        QueueMessage,
         CancelRun,
         ToggleModelPicker,
         DismissModelPicker,
@@ -110,6 +111,8 @@ const TOOL_OUTPUT_PREVIEW_CHARS: usize = 2_000;
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Submit, Some(text_input::KEY_CONTEXT)),
+        // As in pi's terminal. While pi has nothing to do it stays a new line.
+        KeyBinding::new("alt-enter", QueueMessage, Some(text_input::KEY_CONTEXT)),
         KeyBinding::new("escape", CancelRun, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-m"),
@@ -345,6 +348,26 @@ fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
         command,
         exclude_from_context,
     })
+}
+
+/// A message that waits until pi is done.
+struct QueuedMessage {
+    id: u64,
+    /// As it was in the message field, to edit it again.
+    draft: drafts::Draft,
+    /// The same with paths in place of the chips.
+    text: String,
+}
+
+/// Where a message on its way to pi comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Composer,
+    /// `steer`: the person sent it now instead of letting it wait.
+    Queue {
+        id: u64,
+        steer: bool,
+    },
 }
 
 /// A `!command` that runs now.
@@ -771,6 +794,12 @@ pub struct ChatView {
     _usage_tick: Task<()>,
     picker_closed_at: Option<Instant>,
     running: bool,
+    /// Sent one by one, each when pi is done with the one before.
+    queue: Vec<QueuedMessage>,
+    last_queued: u64,
+    /// The last run was stopped or failed: the queue waits for the next one
+    /// the person starts.
+    queue_held: bool,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -984,6 +1013,9 @@ impl ChatView {
             switching_model: false,
             picker_closed_at: None,
             running: false,
+            queue: Vec::new(),
+            last_queued: 0,
+            queue_held: false,
             running_bash: None,
             bash_settled: false,
             rows: Vec::new(),
@@ -1338,6 +1370,7 @@ impl ChatView {
         self.close_dialog(dialog::DialogState::Closed, &mut Vec::new(), cx);
         self.queued_dialog_answer = None;
         self.focused_view = None;
+        self.queue_held = true;
         self.running = false;
         self.pending_prompt = false;
         self.running_bash = None;
@@ -1501,37 +1534,122 @@ impl ChatView {
             return;
         }
 
-        if remote_path::is_remote(&self.workspace) {
-            self.prepare_message(cx);
-            return;
-        }
-        // Skills named in the message come with their instructions; the
-        // row holds the message as pi will keep it.
-        let (sent, kept) = slash::with_skills(message, &self.slash_commands);
-        let images = attachments::image_paths_in(message)
-            .into_iter()
-            .map(Picture::File)
-            .collect();
-        self.send_message(sent, kept, images, cx);
+        let text = text.clone();
+        let files = self.composer.read(cx).draft().attachments;
+        self.deliver(text, files, Origin::Composer, cx);
     }
 
-    /// For a pi on another machine: copies the attachments there and reads
-    /// the skills from there, then sends.
-    fn prepare_message(&mut self, cx: &mut Context<Self>) {
+    /// ⌥↩: the message waits until pi is done. Enter still steers the run.
+    fn queue_message(&mut self, _: &QueueMessage, window: &mut Window, cx: &mut Context<Self>) {
+        let composer = self.composer.read(cx);
+        if composer.is_ime_composing_or_just_committed() {
+            return;
+        }
+        let text = composer.submit_text();
+        let message = text.trim();
+        // Nothing to wait for: a new line, as before.
+        if !self.running || self.dialog.is_some() || message.is_empty() {
+            cx.propagate();
+            return;
+        }
+        // The app and the shell do these right away, pi does not see them.
+        let builtin = slash::parse(message).is_some_and(|(name, _)| {
+            slash::builtin()
+                .iter()
+                .any(|command| command.name.as_ref() == name)
+        });
+        if builtin || parse_shell_command(message).is_some() {
+            self.submit(&Submit, window, cx);
+            return;
+        }
+        let draft = composer.draft();
+        self.last_queued += 1;
+        self.queue.push(QueuedMessage {
+            id: self.last_queued,
+            draft,
+            text,
+        });
+        self.history_index = None;
+        self.history_recalled = None;
+        self.composer.update(cx, |composer, cx| composer.clear(cx));
+        self.save_draft(cx);
+        cx.notify();
+    }
+
+    /// Sends the next message of the queue once pi has nothing else to do.
+    fn send_queued(&mut self, cx: &mut Context<Self>) {
+        let ready = matches!(self.connection, Connection::Ready(_))
+            && self.offline.is_none()
+            && !self.is_running()
+            && !self.queue_held
+            && !self.loading_history
+            && !self.compacting
+            && !self.preparing
+            && self.navigating.is_none()
+            && self.jumping.is_none()
+            && self.forking.is_none();
+        if ready && let Some(next) = self.queue.first() {
+            self.send_from_queue(next.id, false, cx);
+        }
+    }
+
+    fn send_from_queue(&mut self, id: u64, steer: bool, cx: &mut Context<Self>) {
+        let ready = matches!(self.connection, Connection::Ready(_)) && !self.compacting;
+        if let Some(message) = self.queue.iter().find(|message| message.id == id)
+            && ready
+        {
+            let (text, files) = (message.text.clone(), message.draft.attachments.clone());
+            self.deliver(text, files, Origin::Queue { id, steer }, cx);
+        }
+    }
+
+    /// Puts a waiting message back into the message field, before what is
+    /// there.
+    fn edit_queued(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(position) = self.queue.iter().position(|message| message.id == id) else {
+            return;
+        };
+        let message = self.queue.remove(position);
+        self.composer.update(cx, |composer, cx| {
+            let draft = message.draft.followed_by(composer.draft());
+            composer.set_draft(draft, cx)
+        });
+        window.focus(&self.composer_focus_handle(cx));
+        self.save_draft(cx);
+        cx.notify();
+    }
+
+    fn remove_queued(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.queue.retain(|message| message.id != id);
+        self.save_draft(cx);
+        cx.notify();
+    }
+
+    /// Sends a message with its files. For a pi on another machine it first
+    /// copies the files there and reads the skills from there.
+    fn deliver(
+        &mut self,
+        text: String,
+        files: Vec<attachments::Attachment>,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) {
+        let message = text.trim();
+        let Some(host) = remote_path::host(&self.workspace).map(str::to_string) else {
+            // Skills named in the message come with their instructions; the
+            // row holds the message as pi will keep it.
+            let (sent, kept) = slash::with_skills(message, &self.slash_commands);
+            let images = attachments::image_paths_in(message)
+                .into_iter()
+                .map(Picture::File)
+                .collect();
+            self.send_message(sent, kept, images, origin, cx);
+            return;
+        };
         if self.preparing {
             return;
         }
-        let Some(host) = remote_path::host(&self.workspace).map(str::to_string) else {
-            return;
-        };
-        let composer = self.composer.read(cx);
-        let before = composer.submit_text();
-        let files: Vec<PathBuf> = composer
-            .draft()
-            .attachments
-            .iter()
-            .map(|attachment| attachment.path.clone())
-            .collect();
+        let files: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
         let images: Vec<Picture> = files
             .iter()
             .filter(|path| attachments::is_image(path))
@@ -1541,7 +1659,7 @@ impl ChatView {
         let commands = self.slash_commands.clone();
         self.preparing = true;
         let prepare = cx.background_spawn({
-            let mut message = before.trim().to_string();
+            let mut message = message.to_string();
             async move {
                 for file in files {
                     let there = attachments::upload(&host, &file)?;
@@ -1554,11 +1672,20 @@ impl ChatView {
             let prepared = prepare.await;
             this.update(cx, |this, cx| {
                 this.preparing = false;
-                match prepared {
+                let still_wanted = match origin {
                     // Edited meanwhile: the person decides again.
-                    Ok(_) if this.composer.read(cx).submit_text() != before => {}
-                    Ok((sent, kept)) => this.send_message(sent, kept, images, cx),
+                    Origin::Composer => this.composer.read(cx).submit_text() == text,
+                    // Taken out of the queue, or pi has other work by now.
+                    Origin::Queue { id, steer } => {
+                        this.queue.iter().any(|message| message.id == id)
+                            && (steer || !this.is_running())
+                    }
+                };
+                match prepared {
+                    Ok(_) if !still_wanted => {}
+                    Ok((sent, kept)) => this.send_message(sent, kept, images, origin, cx),
                     Err(error) => {
+                        this.queue_held |= origin != Origin::Composer;
                         let previous_len = this.rows.len();
                         this.push_notice(Tone::Error, error);
                         this.sync_list(previous_len, Vec::new());
@@ -1576,6 +1703,7 @@ impl ChatView {
         sent: String,
         kept: String,
         images: Vec<Picture>,
+        origin: Origin,
         cx: &mut Context<Self>,
     ) {
         let steering = self.running;
@@ -1594,14 +1722,23 @@ impl ChatView {
                     images,
                 });
                 self.pending_prompt = true;
-                self.history_index = None;
-                self.history_recalled = None;
-                self.composer.update(cx, |composer, cx| composer.clear(cx));
+                match origin {
+                    Origin::Composer => {
+                        self.history_index = None;
+                        self.history_recalled = None;
+                        self.composer.update(cx, |composer, cx| composer.clear(cx));
+                    }
+                    Origin::Queue { id, .. } => {
+                        self.queue.retain(|message| message.id != id);
+                        self.save_draft(cx);
+                    }
+                }
                 // Sending is an explicit "show me the latest": re-enter follow mode.
                 self.list_state.reset(self.rows.len());
                 cx.emit(ChatEvent::Changed);
             }
             Err(error) => {
+                self.queue_held |= origin != Origin::Composer;
                 self.push_notice(Tone::Error, error);
                 self.sync_list(previous_len, Vec::new());
             }
@@ -1757,6 +1894,7 @@ impl ChatView {
         if settled || std::mem::take(&mut self.forked) || std::mem::take(&mut self.bash_settled) {
             cx.emit(ChatEvent::Settled);
         }
+        self.send_queued(cx);
         cx.notify();
     }
 
@@ -1848,6 +1986,11 @@ impl ChatView {
             "agent_settled" => {
                 self.running = false;
                 self.pending_prompt = false;
+                let failed = self.rows.iter().rev().find_map(|row| match row {
+                    Row::Assistant { error, .. } => Some(error.is_some()),
+                    _ => None,
+                });
+                self.queue_held = record["aborted"].as_bool() == Some(true) || failed == Some(true);
                 self.close_dialog(dialog::DialogState::Closed, changed, cx);
                 self.queued_dialog_answer = None;
                 self.finish_streaming(changed);
@@ -2620,7 +2763,15 @@ impl ChatView {
             drafts::remove(&self.draft_owner, cx);
             self.draft_owner = drafts::Owner::Session(file);
         }
-        drafts::set(&self.draft_owner, self.composer.read(cx).draft(), cx);
+        // Messages that wait are only here, so they are kept like a draft.
+        let draft = self
+            .queue
+            .iter()
+            .rev()
+            .fold(self.composer.read(cx).draft(), |rest, message| {
+                message.draft.clone().followed_by(rest)
+            });
+        drafts::set(&self.draft_owner, draft, cx);
     }
 
     fn is_unsent_session(&self) -> bool {
@@ -4805,6 +4956,85 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// The messages that wait, above the message field.
+    fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let ready = matches!(self.connection, Connection::Ready(_));
+        let title = if self.queue_held && !self.is_running() {
+            t!("chat-queue-held", count = self.queue.len())
+        } else {
+            t!("chat-queued-header", count = self.queue.len())
+        };
+        let send = if self.running {
+            t!("chat-queue-steer-now")
+        } else {
+            t!("chat-queue-send-now")
+        };
+        let button = |name: &str, id: u64, icon: IconName, tooltip: String| {
+            IconButton::new(ElementId::Name(format!("queue-{name}:{id}").into()), icon)
+                .size(ButtonSize::Compact)
+                .icon_size(IconSize::XSmall)
+                .tooltip(Tooltip::text(tooltip))
+        };
+        let rows = self.queue.iter().map(|message| {
+            let id = message.id;
+            h_flex()
+                .gap(px(4.))
+                .pl(px(8.))
+                .pr(px(4.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .bg(colors.element_background)
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(sessions::one_line(&message.draft.text, 200))
+                            .size(LabelSize::Small)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    button("send", id, IconName::ArrowUp, send.clone())
+                        .disabled(!ready || self.preparing)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.send_from_queue(id, true, cx)),
+                        ),
+                )
+                .child(
+                    button("edit", id, IconName::Pencil, t!("chat-queue-edit")).on_click(
+                        cx.listener(move |this, _, window, cx| this.edit_queued(id, window, cx)),
+                    ),
+                )
+                .child(
+                    button("remove", id, IconName::Close, t!("chat-queue-remove"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_queued(id, cx))),
+                )
+        });
+        Some(
+            v_flex()
+                .id("message-queue")
+                .w_full()
+                .max_h(ui_px(180., cx))
+                .overflow_y_scroll()
+                .gap(px(4.))
+                .p(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .child(
+                    div().px(px(2.)).child(
+                        Label::new(title)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let ready = matches!(self.connection, Connection::Ready(_));
@@ -4840,8 +5070,22 @@ impl ChatView {
                 this.child(Spinner::new().size(IconSize::XSmall).color(Color::Accent))
                     .child(LoadingLabel::new(activity).size(LabelSize::Small))
             })
+            .when(stoppable, |this| this.child(div().flex_1()))
+            .when(self.running && has_text && !is_shell_input, |this| {
+                this.child(
+                    h_flex()
+                        .gap(px(4.))
+                        .mr(px(6.))
+                        .child(
+                            Label::new(t!("chat-to-queue"))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Placeholder),
+                        )
+                        .child(KeyHint::new("⌥↩")),
+                )
+            })
             .when(stoppable, |this| {
-                this.child(div().flex_1()).child(
+                this.child(
                     h_flex()
                         .gap(px(4.))
                         .child(
@@ -4942,6 +5186,7 @@ impl ChatView {
                     )
                     .gap(px(6.))
                     .child(activity_line)
+                    .children(self.render_queue(cx))
                     .child(
                         v_flex()
                             .relative()
@@ -5163,6 +5408,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::history_up))
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))

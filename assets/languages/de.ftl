@@ -281,7 +281,16 @@ chat-no-models-match = Keine Modelle gefunden
 chat-thinking-level = Denkstufe
 chat-change-model = Modell wechseln
 chat-to-stop = zum Stoppen
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = zum Einreihen
 chat-steer-the-run = Den Lauf steuern
+chat-queued-header = In Warteschlange ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = In Warteschlange ({ $count }), wird nach deiner nächsten Nachricht gesendet
+chat-queue-steer-now = Jetzt umlenken
+chat-queue-send-now = Jetzt senden
+chat-queue-edit = Eingereihte Nachricht bearbeiten
+chat-queue-remove = Aus Warteschlange entfernen
 chat-send = Senden
 chat-bash-already-running = Ein Shell-Befehl läuft bereits. Drücke zuerst Esc, um ihn zu stoppen.
 chat-bash-cancelled = Befehl abgebrochen.

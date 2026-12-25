@@ -281,7 +281,16 @@ chat-no-models-match = Aucun modèle ne correspond
 chat-thinking-level = Réflexion
 chat-change-model = Changer de modèle
 chat-to-stop = pour arrêter
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = pour mettre en file
 chat-steer-the-run = Guider le travail
+chat-queued-header = En file d’attente ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = En file d’attente ({ $count }), envoi après votre prochain message
+chat-queue-steer-now = Réorienter maintenant
+chat-queue-send-now = Envoyer maintenant
+chat-queue-edit = Modifier le message en file
+chat-queue-remove = Retirer de la file
 chat-send = Envoyer
 chat-bash-already-running = Une commande shell est déjà en cours. Appuyez d’abord sur Échap pour l’arrêter.
 chat-bash-cancelled = Commande annulée.
