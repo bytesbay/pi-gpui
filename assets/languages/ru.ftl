@@ -585,6 +585,14 @@ changes-title = Рабочее дерево относительно HEAD
 changes-refresh = Обновить
 changes-could-not-run-git = не удалось запустить git: { $error }
 changes-git-exited-with = git завершился: { $status }
+changes-review-add-comment = Добавить комментарий к этой строке
+changes-review-clear = Очистить все комментарии
+changes-review-comment-placeholder = Напишите комментарий ревью для агента…
+changes-review-count = Комментариев: { $count }
+changes-review-delete = Удалить комментарий
+changes-review-edit = Редактировать комментарий
+changes-review-save = Сохранить
+changes-review-send = Отправить агенту
 
 ## The Files panel
 
@@ -1003,11 +1011,3 @@ machine-pi-gone = pi остановился, пока не было связи, 
 machine-pi-taken = Эта сессия открыта в другом окне или на другом компьютере.
 machine-wrong-project = Этот проект на машине, которой больше нет ни в одном сетапе.
 pi-not-found-there = На { $host } не найден pi. Установите его там или укажите путь в настройках.
-changes-review-add-comment = Добавить комментарий к этой строке
-changes-review-clear = Очистить все комментарии
-changes-review-comment-placeholder = Напишите комментарий ревью для агента…
-changes-review-count = Комментариев: { $count }
-changes-review-delete = Удалить комментарий
-changes-review-edit = Редактировать комментарий
-changes-review-save = Сохранить
-changes-review-send = Отправить агенту

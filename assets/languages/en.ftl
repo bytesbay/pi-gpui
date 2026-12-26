@@ -585,6 +585,18 @@ changes-title = Working tree against HEAD
 changes-refresh = Refresh
 changes-could-not-run-git = could not run git: { $error }
 changes-git-exited-with = git exited with { $status }
+changes-review-add-comment = Add review comment on this line
+changes-review-clear = Clear all review comments
+changes-review-comment-placeholder = Write a review comment for the agent…
+changes-review-count =
+    { $count ->
+        [one] 1 review comment
+       *[other] { $count } review comments
+    }
+changes-review-delete = Delete comment
+changes-review-edit = Edit comment
+changes-review-save = Save
+changes-review-send = Send to agent
 
 ## The Files panel
 
@@ -999,15 +1011,3 @@ machine-pi-gone = pi stopped while there was no connection, for example because 
 machine-pi-taken = This session was opened in another window or on another computer.
 machine-wrong-project = This project is on a machine that no setup names any more.
 pi-not-found-there = pi was not found on { $host }. Install it there, or set its path in Settings.
-changes-review-add-comment = Add review comment on this line
-changes-review-clear = Clear all review comments
-changes-review-comment-placeholder = Write a review comment for the agent…
-changes-review-count =
-    { $count ->
-        [one] 1 review comment
-       *[other] { $count } review comments
-    }
-changes-review-delete = Delete comment
-changes-review-edit = Edit comment
-changes-review-save = Save
-changes-review-send = Send to agent

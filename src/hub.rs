@@ -754,11 +754,12 @@ impl HubView {
         let diff_panel = cx.new(DiffPanel::new);
         cx.subscribe(
             &diff_panel,
-            |this: &mut Self, _, event: &DiffEvent, cx| match event {
+            |this: &mut Self, panel, event: &DiffEvent, cx| match event {
                 DiffEvent::SendReview(prompt) => {
                     if let Some(chat) = this.active_chat.clone() {
                         let prompt = prompt.clone();
                         chat.update(cx, |chat, cx| chat.send_or_queue_text(prompt, cx));
+                        panel.update(cx, |panel, cx| panel.review_sent(cx));
                         this.activate(chat, cx);
                     }
                 }

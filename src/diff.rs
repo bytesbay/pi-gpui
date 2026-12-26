@@ -2,13 +2,14 @@
 //! HEAD, untracked files included. Read-only; git is run directly with
 //! separate arguments, never through a shell.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight, HighlightStyle,
-    Hsla, MouseButton, ScrollHandle, StyledText, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight,
+    HighlightStyle, Hsla, KeyBinding, ScrollHandle, SharedString, StyledText, Subscription, Task,
+    Window, div, px,
 };
 
 use crate::chat::Submit;
@@ -20,9 +21,24 @@ use crate::text_input::TextInput;
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
 
+gpui::actions!(pi_gpui, [CancelComment]);
+
+/// The box where a comment on a line is written.
+const COMMENT_CONTEXT: &str = "ReviewComment";
+const LINE_GROUP: &str = "diff-line";
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        CancelComment,
+        Some(COMMENT_CONTEXT),
+    )]);
+}
+
 /// Events emitted by the Changes panel to `HubView`.
 pub enum DiffEvent {
-    /// Send collected inline diff review comments to the active chat.
+    /// Send the comments to the active chat; `review_sent` follows when it
+    /// took them.
     SendReview(String),
 }
 
@@ -89,6 +105,17 @@ pub struct DiffLine {
     pub new_line: Option<u32>,
 }
 
+impl DiffLine {
+    /// The number a comment on this line gets, and in which of the two files.
+    fn comment_target(&self) -> Option<(u32, CommentSide)> {
+        match self.kind {
+            LineKind::Hunk => None,
+            LineKind::Context | LineKind::Added => self.new_line.map(|n| (n, CommentSide::New)),
+            LineKind::Removed => self.old_line.map(|n| (n, CommentSide::Old)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommentSide {
     Old,
@@ -98,19 +125,50 @@ pub enum CommentSide {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewComment {
     pub id: u64,
+    pub place: CommentPlace,
+    pub body: String,
+}
+
+/// The line a comment is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentPlace {
     pub path: String,
     pub line: u32,
     pub side: CommentSide,
-    pub code_snippet: String,
-    pub body: String,
+    /// The line itself. Finds it again when the diff changes.
+    pub text: String,
+    /// The line is not in the diff any more.
+    pub lost: bool,
+}
+
+impl CommentPlace {
+    /// Looks the line up in a newer diff: the agent changes files while the
+    /// comments wait, and the numbers move.
+    fn follow(&mut self, files: &[FileDiff]) {
+        let nearest = files
+            .iter()
+            .filter(|file| file.path == self.path)
+            .flat_map(|file| &file.lines)
+            .filter(|line| line.text == self.text)
+            .filter_map(DiffLine::comment_target)
+            .filter(|(_, side)| *side == self.side)
+            .map(|(number, _)| number)
+            .min_by_key(|number| number.abs_diff(self.line));
+        self.lost = nearest.is_none();
+        self.line = nearest.unwrap_or(self.line);
+    }
+
+    fn label(&self) -> String {
+        match self.side {
+            CommentSide::Old => format!("−{}", self.line),
+            CommentSide::New => self.line.to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 struct ActiveComment {
-    path: String,
-    line: u32,
-    side: CommentSide,
-    code_snippet: String,
+    place: CommentPlace,
     editing_id: Option<u64>,
 }
 
@@ -149,6 +207,8 @@ pub struct DiffPanel {
     _comment_subscription: Subscription,
     _language_subscription: Subscription,
     review_comments: Vec<ReviewComment>,
+    /// Unsent comments of the other projects.
+    comments_elsewhere: HashMap<PathBuf, Vec<ReviewComment>>,
     next_comment_id: u64,
     active_comment: Option<ActiveComment>,
     expanded: HashSet<String>,
@@ -162,7 +222,7 @@ impl EventEmitter<DiffEvent> for DiffPanel {}
 impl DiffPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let comment_input =
-            cx.new(|cx| TextInput::single_line(t!("changes-review-comment-placeholder"), cx));
+            cx.new(|cx| TextInput::new(t!("changes-review-comment-placeholder"), cx));
         let comment_subscription = cx.observe(&comment_input, |_, _, cx| cx.notify());
         let language_subscription = cx.observe_global::<crate::i18n::UserLanguages>(|this, cx| {
             this.comment_input.update(cx, |input, cx| {
@@ -178,6 +238,7 @@ impl DiffPanel {
             _comment_subscription: comment_subscription,
             _language_subscription: language_subscription,
             review_comments: Vec::new(),
+            comments_elsewhere: HashMap::new(),
             next_comment_id: 0,
             active_comment: None,
             expanded: HashSet::new(),
@@ -192,10 +253,21 @@ impl DiffPanel {
         if self.workspace == workspace {
             return false;
         }
-        self.workspace = workspace;
-        self.expanded.clear();
-        self.review_comments.clear();
+        self.save_active_comment(cx);
         self.active_comment = None;
+        let comments = std::mem::take(&mut self.review_comments);
+        if let Some(left) = self.workspace.take()
+            && !comments.is_empty()
+        {
+            self.comments_elsewhere.insert(left, comments);
+        }
+        self.workspace = workspace;
+        self.review_comments = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| self.comments_elsewhere.remove(workspace))
+            .unwrap_or_default();
+        self.expanded.clear();
         self.state = if self.workspace.is_some() {
             State::Loading
         } else {
@@ -224,6 +296,16 @@ impl DiffPanel {
             let result = load.await;
             this.update(cx, |this, cx| {
                 this.refreshing = false;
+                if let Ok(Some(changes)) = &result {
+                    let writing = this
+                        .active_comment
+                        .iter_mut()
+                        .map(|active| &mut active.place);
+                    let written = this.review_comments.iter_mut();
+                    for place in written.map(|comment| &mut comment.place).chain(writing) {
+                        place.follow(&changes.files);
+                    }
+                }
                 this.state = match result {
                     Ok(Some(changes)) => State::Loaded(changes),
                     Ok(None) => State::NotARepository,
@@ -260,43 +342,37 @@ impl DiffPanel {
         cx.notify();
     }
 
-    fn start_comment(
-        &mut self,
-        path: String,
-        line: u32,
-        side: CommentSide,
-        code_snippet: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.active_comment = Some(ActiveComment {
-            path,
-            line,
-            side,
-            code_snippet,
-            editing_id: None,
-        });
-        self.comment_input.update(cx, |input, cx| input.clear(cx));
-        let focus = self.comment_input.read(cx).focus_handle(cx);
-        window.focus(&focus);
-        cx.notify();
+    /// Opens the box under a line. What was typed for another line is kept.
+    fn start_comment(&mut self, place: CommentPlace, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_active_comment(cx);
+        self.write_comment(place, None, String::new(), window, cx);
     }
 
     fn edit_comment(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_active_comment(cx);
         let Some(comment) = self.review_comments.iter().find(|c| c.id == id).cloned() else {
             return;
         };
-        self.active_comment = Some(ActiveComment {
-            path: comment.path,
-            line: comment.line,
-            side: comment.side,
-            code_snippet: comment.code_snippet,
-            editing_id: Some(comment.id),
-        });
+        self.write_comment(comment.place, Some(id), comment.body, window, cx);
+    }
+
+    fn write_comment(
+        &mut self,
+        place: CommentPlace,
+        editing_id: Option<u64>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_comment = Some(ActiveComment { place, editing_id });
         self.comment_input
-            .update(cx, |input, cx| input.set_text(comment.body, cx));
-        let focus = self.comment_input.read(cx).focus_handle(cx);
-        window.focus(&focus);
+            .update(cx, |input, cx| input.set_text(text, cx));
+        window.focus(&self.comment_input.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn cancel_comment(&mut self, _: &CancelComment, _: &mut Window, cx: &mut Context<Self>) {
+        self.active_comment = None;
         cx.notify();
     }
 
@@ -320,10 +396,7 @@ impl DiffPanel {
             self.next_comment_id += 1;
             self.review_comments.push(ReviewComment {
                 id: self.next_comment_id,
-                path: active.path,
-                line: active.line,
-                side: active.side,
-                code_snippet: active.code_snippet,
+                place: active.place,
                 body,
             });
         }
@@ -344,13 +417,16 @@ impl DiffPanel {
     }
 
     fn send_review_comments(&mut self, cx: &mut Context<Self>) {
-        if self.review_comments.is_empty() {
-            return;
+        self.save_active_comment(cx);
+        if !self.review_comments.is_empty() {
+            let prompt = format_review_prompt(&self.review_comments);
+            cx.emit(DiffEvent::SendReview(prompt));
         }
-        let prompt = format_review_prompt(&self.review_comments);
+    }
+
+    pub fn review_sent(&mut self, cx: &mut Context<Self>) {
         self.review_comments.clear();
         self.active_comment = None;
-        cx.emit(DiffEvent::SendReview(prompt));
         cx.notify();
     }
 
@@ -391,7 +467,7 @@ impl DiffPanel {
         let comment_count = self
             .review_comments
             .iter()
-            .filter(|comment| comment.path == file.path)
+            .filter(|comment| comment.place.path == file.path)
             .count();
 
         let header = h_flex()
@@ -482,20 +558,15 @@ impl DiffPanel {
         v_flex().child(header).children(body).into_any_element()
     }
 
-    fn render_inline_comments(
+    /// The comments `here` accepts, and the box if it is open there.
+    fn render_comments(
         &self,
-        path: &str,
-        line: u32,
-        side: CommentSide,
+        here: impl Fn(&CommentPlace) -> bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let colors = cx.theme().colors.clone();
         let mut elements = Vec::new();
-        for comment in self
-            .review_comments
-            .iter()
-            .filter(|c| c.path == path && c.line == line && c.side == side)
-        {
+        for comment in self.review_comments.iter().filter(|c| here(&c.place)) {
             if self
                 .active_comment
                 .as_ref()
@@ -504,12 +575,14 @@ impl DiffPanel {
                 continue;
             }
             let comment_id = comment.id;
-            let side_tag = match comment.side {
-                CommentSide::Old => format!("−L{}", comment.line),
-                CommentSide::New => format!("L{}", comment.line),
-            };
+            // The line is above it, or gone: then its name has to do.
+            let tag = comment
+                .place
+                .lost
+                .then(|| format!("{}:{}", comment.place.path, comment.place.label()));
             elements.push(
                 h_flex()
+                    .items_start()
                     .mx(px(8.))
                     .my(px(3.))
                     .px(px(8.))
@@ -521,17 +594,18 @@ impl DiffPanel {
                     .bg(colors.elevated_surface_background)
                     .font_family(Settings::get(cx).ui_font_family.clone())
                     .child(
-                        Label::new(side_tag)
-                            .size(LabelSize::XSmall)
-                            .weight(FontWeight::MEDIUM)
-                            .color(Color::Accent),
-                    )
-                    .child(
-                        div().flex_1().min_w(px(0.)).child(
-                            Label::new(comment.body.clone())
-                                .size(LabelSize::XSmall)
-                                .color(Color::Default),
-                        ),
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .children(tag.map(|tag| {
+                                div().w_full().child(
+                                    Label::new(tag)
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                )
+                            }))
+                            .child(Label::new(comment.body.clone()).size(LabelSize::Small)),
                     )
                     .child(
                         IconButton::new(
@@ -564,13 +638,13 @@ impl DiffPanel {
         }
 
         if let Some(active) = &self.active_comment
-            && active.path == path
-            && active.line == line
-            && active.side == side
+            && here(&active.place)
         {
             let can_save = !self.comment_input.read(cx).text().trim().is_empty();
             elements.push(
                 v_flex()
+                    .key_context(COMMENT_CONTEXT)
+                    .on_action(cx.listener(Self::cancel_comment))
                     .mx(px(8.))
                     .my(px(4.))
                     .p(px(6.))
@@ -597,9 +671,8 @@ impl DiffPanel {
                                 Button::new("cancel-review-comment", t!("hub-cancel"))
                                     .size(ButtonSize::Compact)
                                     .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_comment = None;
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_comment(&CancelComment, window, cx);
                                     })),
                             )
                             .child(
@@ -631,7 +704,7 @@ impl DiffPanel {
                 .h(ui_px(30., cx))
                 .px(px(8.))
                 .gap(px(6.))
-                .border_b_1()
+                .border_t_1()
                 .border_color(colors.text_accent.opacity(0.35))
                 .bg(colors.info_background.opacity(0.55))
                 .child(
@@ -660,11 +733,7 @@ impl DiffPanel {
                         .size(ButtonSize::Compact)
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::text(t!("changes-review-clear")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.review_comments.clear();
-                            this.active_comment = None;
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.review_sent(cx))),
                 )
                 .into_any_element(),
         )
@@ -703,83 +772,72 @@ impl DiffPanel {
             .collect();
         let highlights = line_highlights(&file.path, shown, &texts, &colors.syntax);
         let mut lines: Vec<AnyElement> = Vec::with_capacity(shown.len());
+        let path = SharedString::from(file.path.clone());
+        let commented = self
+            .review_comments
+            .iter()
+            .map(|comment| &comment.place)
+            .chain(self.active_comment.iter().map(|active| &active.place))
+            .any(|place| place.path == file.path);
         for (line_ix, ((line, text), spans)) in shown.iter().zip(texts).zip(highlights).enumerate()
         {
-            let (sign, background, text_color, comment_target) = match line.kind {
+            let comment_target = line.comment_target();
+            let (sign, background, text_color) = match line.kind {
                 LineKind::Hunk => (
                     "",
                     Some(colors.info_background.opacity(0.5)),
                     colors.text_muted,
-                    None,
                 ),
-                LineKind::Context => (
-                    " ",
-                    None,
-                    colors.text_muted,
-                    line.new_line.map(|n| (n, CommentSide::New)),
-                ),
-                LineKind::Added => (
-                    "+",
-                    Some(colors.success.opacity(0.14)),
-                    colors.text,
-                    line.new_line.map(|n| (n, CommentSide::New)),
-                ),
-                LineKind::Removed => (
-                    "−",
-                    Some(colors.error.opacity(0.14)),
-                    colors.text,
-                    line.old_line
-                        .or(line.new_line)
-                        .map(|n| (n, CommentSide::Old)),
-                ),
+                LineKind::Context => (" ", None, colors.text_muted),
+                LineKind::Added => ("+", Some(colors.success.opacity(0.14)), colors.text),
+                LineKind::Removed => ("−", Some(colors.error.opacity(0.14)), colors.text),
             };
-            let line_num_text = comment_target.map_or_else(String::new, |(n, _)| format!("{n}"));
             let row = h_flex()
+                .group(LINE_GROUP)
                 .items_start()
                 .when_some(background, |this, background| this.bg(background))
-                .child(match comment_target {
-                    Some((line_num, side)) => {
-                        let path = file.path.clone();
-                        let snippet = line.text.clone();
-                        div()
-                            .id(ElementId::Name(
-                                format!("diff-comment-btn:{}:{line_ix}", file.path).into(),
-                            ))
-                            .flex_none()
-                            .w(ui_px(16., cx))
-                            .text_center()
-                            .cursor_pointer()
-                            .text_color(colors.text_placeholder)
-                            .hover(|style| {
-                                style
-                                    .bg(colors.text_accent.opacity(0.2))
-                                    .text_color(colors.text_accent)
-                            })
-                            .tooltip(Tooltip::text(t!("changes-review-add-comment")))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.start_comment(
-                                    path.clone(),
-                                    line_num,
-                                    side,
-                                    snippet.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child("+")
-                            .into_any_element()
-                    }
-                    None => div().flex_none().w(ui_px(16., cx)).into_any_element(),
-                })
                 .child(
                     div()
+                        .id(("diff-line-number", line_ix))
+                        .relative()
                         .flex_none()
-                        .w(ui_px(32., cx))
-                        .pr(px(4.))
+                        .w(ui_px(34., cx))
+                        .pr(px(2.))
                         .text_right()
                         .text_color(colors.text_placeholder)
-                        .child(line_num_text),
+                        .when_some(comment_target, |this, (number, side)| {
+                            let path = path.clone();
+                            let text = line.text.clone();
+                            this.child(number.to_string())
+                                .cursor_pointer()
+                                .tooltip(Tooltip::text(t!("changes-review-add-comment")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let place = CommentPlace {
+                                        path: path.to_string(),
+                                        line: number,
+                                        side,
+                                        text: text.clone(),
+                                        lost: false,
+                                    };
+                                    this.start_comment(place, window, cx);
+                                }))
+                                // Takes the place of the number under the pointer.
+                                .child(
+                                    h_flex()
+                                        .absolute()
+                                        .inset_0()
+                                        .justify_center()
+                                        .rounded(px(3.))
+                                        .bg(colors.element_background)
+                                        .opacity(0.)
+                                        .group_hover(LINE_GROUP, |style| style.opacity(1.))
+                                        .child(
+                                            Icon::new(IconName::Plus)
+                                                .size(IconSize::XSmall)
+                                                .color(Color::Accent),
+                                        ),
+                                )
+                        }),
                 )
                 .child(
                     div()
@@ -813,8 +871,13 @@ impl DiffPanel {
                 )
                 .into_any_element();
             lines.push(row);
-            if let Some((line_num, side)) = comment_target {
-                lines.extend(self.render_inline_comments(&file.path, line_num, side, cx));
+            if commented && let Some(target) = comment_target {
+                lines.extend(self.render_comments(
+                    |place| {
+                        !place.lost && place.path == file.path && (place.line, place.side) == target
+                    },
+                    cx,
+                ));
             }
         }
         v_flex()
@@ -861,11 +924,14 @@ impl Render for DiffPanel {
             State::Failed(error) => {
                 self.render_message(t!("changes-git-diff-failed", error = error))
             }
-            State::Loaded(changes) if changes.files.is_empty() => {
+            State::Loaded(changes)
+                if changes.files.is_empty() && self.review_comments.is_empty() =>
+            {
                 self.render_message(t!("changes-none"))
             }
             State::Loaded(changes) => {
                 let root = changes.root.clone();
+                let lost = self.render_comments(|place| place.lost, cx);
                 let files: Vec<AnyElement> = changes
                     .files
                     .iter()
@@ -883,6 +949,7 @@ impl Render for DiffPanel {
                             .overflow_y_scroll()
                             .px(px(6.))
                             .pb(px(10.))
+                            .children(lost)
                             .children(files),
                     )
                     .child(Scrollbar::new("diff-scrollbar", self.scroll.clone()))
@@ -919,42 +986,43 @@ impl Render for DiffPanel {
         v_flex()
             .size_full()
             .children(toolbar)
-            .children(review_tray)
             .child(content)
+            // At the bottom, so the lines stay where they are when it appears.
+            .children(review_tray)
     }
 }
 
-/// Formats collected inline review comments into a structured prompt grouped by file.
+/// The comments as a message, by file. Plain text: the chat shows messages as
+/// they were written.
 pub fn format_review_prompt(comments: &[ReviewComment]) -> String {
-    if comments.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from(
-        "Please address these inline code review comments on my current git changes:\n\n",
-    );
+    let mut out = String::from("Review comments on the uncommitted changes:\n\n");
     let mut by_file: Vec<(&str, Vec<&ReviewComment>)> = Vec::new();
     for comment in comments {
-        if let Some((_, list)) = by_file.iter_mut().find(|(path, _)| *path == comment.path) {
-            list.push(comment);
-        } else {
-            by_file.push((&comment.path, vec![comment]));
+        let path = comment.place.path.as_str();
+        match by_file.iter_mut().find(|(known, _)| *known == path) {
+            Some((_, list)) => list.push(comment),
+            None => by_file.push((path, vec![comment])),
         }
     }
-    for (path, list) in by_file {
+    for (path, mut list) in by_file {
+        list.sort_by_key(|comment| comment.place.line);
         let mention = if path.contains(char::is_whitespace) {
             format!("@\"{path}\"")
         } else {
             format!("@{path}")
         };
-        out.push_str(&format!("### {mention}\n"));
+        out.push_str(&format!("{mention}\n"));
         for comment in list {
-            let side_note = match comment.side {
-                CommentSide::Old => format!("line {} (removed)", comment.line),
-                CommentSide::New => format!("line {}", comment.line),
+            let place = &comment.place;
+            let side_note = match place.side {
+                CommentSide::Old => format!("line {} (removed)", place.line),
+                CommentSide::New => format!("line {}", place.line),
             };
-            let snippet = comment.code_snippet.trim();
+            // Further lines of a comment stay in its list item.
+            let body = comment.body.trim().replace('\n', "\n  ");
+            let snippet = place.text.trim();
             if snippet.is_empty() {
-                out.push_str(&format!("- **{side_note}**: {}\n", comment.body.trim()));
+                out.push_str(&format!("- {side_note}: {body}\n"));
             } else {
                 let compact = if snippet.len() > 120 {
                     let mut end = 120;
@@ -966,15 +1034,14 @@ pub fn format_review_prompt(comments: &[ReviewComment]) -> String {
                     snippet.to_string()
                 };
                 out.push_str(&format!(
-                    "- **{side_note}** (`{}`): {}\n",
-                    compact.replace('`', "'"),
-                    comment.body.trim()
+                    "- {side_note}, `{}`: {body}\n",
+                    compact.replace('`', "'")
                 ));
             }
         }
         out.push('\n');
     }
-    out.push_str("Make the requested edits directly and summarize what you changed.");
+    out.truncate(out.trim_end().len());
     out
 }
 
@@ -1772,28 +1839,65 @@ Binary files a/logo.png and b/logo.png differ
 
     #[test]
     fn formats_review_comments_grouped_by_file() {
+        let comment = |id, path: &str, line, side, text: &str, body: &str| ReviewComment {
+            id,
+            place: CommentPlace {
+                path: path.into(),
+                line,
+                side,
+                text: text.into(),
+                lost: false,
+            },
+            body: body.into(),
+        };
         let prompt = format_review_prompt(&[
-            ReviewComment {
-                id: 1,
-                path: "src/diff.rs".into(),
-                line: 42,
-                side: CommentSide::New,
-                code_snippet: "let x = val.unwrap();".into(),
-                body: "Avoid unwrap here".into(),
-            },
-            ReviewComment {
-                id: 2,
-                path: "my docs/readme.md".into(),
-                line: 10,
-                side: CommentSide::Old,
-                code_snippet: "Old heading".into(),
-                body: "Keep this note".into(),
-            },
+            comment(
+                1,
+                "src/a.rs",
+                42,
+                CommentSide::New,
+                "  let x = `y`;",
+                "Why?\nSay so.",
+            ),
+            comment(2, "my docs/b.md", 10, CommentSide::Old, "Old", "Keep this"),
+            comment(3, "src/a.rs", 7, CommentSide::New, "", "Drop it"),
         ]);
-        assert!(prompt.contains("### @src/diff.rs"));
-        assert!(prompt.contains("line 42"));
-        assert!(prompt.contains("Avoid unwrap here"));
-        assert!(prompt.contains("### @\"my docs/readme.md\""));
-        assert!(prompt.contains("line 10 (removed)"));
+        assert_eq!(
+            prompt,
+            "Review comments on the uncommitted changes:\n\n\
+             @src/a.rs\n\
+             - line 7: Drop it\n\
+             - line 42, `let x = 'y';`: Why?\n  Say so.\n\n\
+             @\"my docs/b.md\"\n\
+             - line 10 (removed), `Old`: Keep this"
+        );
+    }
+
+    #[test]
+    fn comments_follow_their_line() {
+        let diff = |start: u32, body: &str| {
+            parse_diff(&format!(
+                "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -{start},2 +{start},3 @@\n{body}"
+            ))
+        };
+        let mut place = CommentPlace {
+            path: "a.rs".into(),
+            line: 5,
+            side: CommentSide::New,
+            text: "added".into(),
+            lost: false,
+        };
+        place.follow(&diff(4, " one\n+added\n two\n"));
+        assert_eq!((place.line, place.lost), (5, false));
+        // Lines came in above it.
+        place.follow(&diff(9, " one\n+added\n two\n"));
+        assert_eq!((place.line, place.lost), (10, false));
+        // A removed line with the same text is another line.
+        place.follow(&diff(9, " one\n-added\n two\n"));
+        assert_eq!((place.line, place.lost), (10, true));
+        place.follow(&diff(1, "+added\n"));
+        assert_eq!((place.line, place.lost), (1, false));
+        place.follow(&[]);
+        assert!(place.lost);
     }
 }
