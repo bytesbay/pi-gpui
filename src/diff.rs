@@ -7,16 +7,24 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, HighlightStyle, Hsla, ScrollHandle, StyledText,
-    Task, Window, div, px,
+    AnyElement, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight, HighlightStyle,
+    Hsla, MouseButton, ScrollHandle, StyledText, Subscription, Task, Window, div, px,
 };
 
+use crate::chat::Submit;
 use crate::place;
 use crate::remote_path;
 use crate::sessions;
 use crate::settings::Settings;
+use crate::text_input::TextInput;
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
+
+/// Events emitted by the Changes panel to `HubView`.
+pub enum DiffEvent {
+    /// Send collected inline diff review comments to the active chat.
+    SendReview(String),
+}
 
 /// Lines drawn per file; the rest is summarized. Keeps a huge generated
 /// file from building thousands of elements.
@@ -75,6 +83,35 @@ pub enum LineKind {
 pub struct DiffLine {
     pub kind: LineKind,
     pub text: String,
+    /// 1-based line number in the old (HEAD) file, when present.
+    pub old_line: Option<u32>,
+    /// 1-based line number in the new (working-tree) file, when present.
+    pub new_line: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentSide {
+    Old,
+    New,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewComment {
+    pub id: u64,
+    pub path: String,
+    pub line: u32,
+    pub side: CommentSide,
+    pub code_snippet: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveComment {
+    path: String,
+    line: u32,
+    side: CommentSide,
+    code_snippet: String,
+    editing_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,18 +145,41 @@ pub struct DiffPanel {
     state: State,
     /// A refresh is in flight while the previous result stays on screen.
     refreshing: bool,
+    comment_input: Entity<TextInput>,
+    _comment_subscription: Subscription,
+    _language_subscription: Subscription,
+    review_comments: Vec<ReviewComment>,
+    next_comment_id: u64,
+    active_comment: Option<ActiveComment>,
     expanded: HashSet<String>,
     scroll: ScrollHandle,
     _task: Task<()>,
     animation: AnimationTicker,
 }
 
+impl EventEmitter<DiffEvent> for DiffPanel {}
+
 impl DiffPanel {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let comment_input =
+            cx.new(|cx| TextInput::single_line(t!("changes-review-comment-placeholder"), cx));
+        let comment_subscription = cx.observe(&comment_input, |_, _, cx| cx.notify());
+        let language_subscription = cx.observe_global::<crate::i18n::UserLanguages>(|this, cx| {
+            this.comment_input.update(cx, |input, cx| {
+                input.set_placeholder(t!("changes-review-comment-placeholder"), cx)
+            });
+            cx.notify();
+        });
         Self {
             workspace: None,
             state: State::NoProject,
             refreshing: false,
+            comment_input,
+            _comment_subscription: comment_subscription,
+            _language_subscription: language_subscription,
+            review_comments: Vec::new(),
+            next_comment_id: 0,
+            active_comment: None,
             expanded: HashSet::new(),
             scroll: ScrollHandle::new(),
             _task: Task::ready(()),
@@ -134,6 +194,8 @@ impl DiffPanel {
         }
         self.workspace = workspace;
         self.expanded.clear();
+        self.review_comments.clear();
+        self.active_comment = None;
         self.state = if self.workspace.is_some() {
             State::Loading
         } else {
@@ -198,6 +260,100 @@ impl DiffPanel {
         cx.notify();
     }
 
+    fn start_comment(
+        &mut self,
+        path: String,
+        line: u32,
+        side: CommentSide,
+        code_snippet: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_comment = Some(ActiveComment {
+            path,
+            line,
+            side,
+            code_snippet,
+            editing_id: None,
+        });
+        self.comment_input.update(cx, |input, cx| input.clear(cx));
+        let focus = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&focus);
+        cx.notify();
+    }
+
+    fn edit_comment(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(comment) = self.review_comments.iter().find(|c| c.id == id).cloned() else {
+            return;
+        };
+        self.active_comment = Some(ActiveComment {
+            path: comment.path,
+            line: comment.line,
+            side: comment.side,
+            code_snippet: comment.code_snippet,
+            editing_id: Some(comment.id),
+        });
+        self.comment_input
+            .update(cx, |input, cx| input.set_text(comment.body, cx));
+        let focus = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&focus);
+        cx.notify();
+    }
+
+    fn save_active_comment(&mut self, cx: &mut Context<Self>) {
+        let body = self.comment_input.read(cx).text().trim().to_string();
+        if body.is_empty() {
+            return;
+        }
+        let Some(active) = self.active_comment.take() else {
+            return;
+        };
+        if let Some(editing_id) = active.editing_id {
+            if let Some(existing) = self
+                .review_comments
+                .iter_mut()
+                .find(|comment| comment.id == editing_id)
+            {
+                existing.body = body;
+            }
+        } else {
+            self.next_comment_id += 1;
+            self.review_comments.push(ReviewComment {
+                id: self.next_comment_id,
+                path: active.path,
+                line: active.line,
+                side: active.side,
+                code_snippet: active.code_snippet,
+                body,
+            });
+        }
+        self.comment_input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    fn delete_comment(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.review_comments.retain(|comment| comment.id != id);
+        if self
+            .active_comment
+            .as_ref()
+            .is_some_and(|active| active.editing_id == Some(id))
+        {
+            self.active_comment = None;
+        }
+        cx.notify();
+    }
+
+    fn send_review_comments(&mut self, cx: &mut Context<Self>) {
+        if self.review_comments.is_empty() {
+            return;
+        }
+        let prompt = format_review_prompt(&self.review_comments);
+        self.review_comments.clear();
+        self.active_comment = None;
+        cx.emit(DiffEvent::SendReview(prompt));
+        cx.notify();
+    }
+
     fn render_message(&self, message: String) -> AnyElement {
         v_flex()
             .flex_1()
@@ -231,6 +387,12 @@ impl DiffPanel {
                 sessions::display_path(&full_path)
             ),
         };
+
+        let comment_count = self
+            .review_comments
+            .iter()
+            .filter(|comment| comment.path == file.path)
+            .count();
 
         let header = h_flex()
             .id(ElementId::Name(format!("diff-file:{}", file.path).into()))
@@ -280,6 +442,27 @@ impl DiffPanel {
                         ),
                     ),
             )
+            .when(comment_count > 0, |this| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .h(ui_px(16., cx))
+                        .px(px(5.))
+                        .gap(px(3.))
+                        .rounded_full()
+                        .bg(colors.text_accent.opacity(0.18))
+                        .child(
+                            Icon::new(IconName::Message)
+                                .size(IconSize::XSmall)
+                                .color(Color::Accent),
+                        )
+                        .child(
+                            Label::new(format!("{comment_count}"))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Accent),
+                        ),
+                )
+            })
             .when(file.additions > 0, |this| {
                 this.child(
                     Label::new(format!("+{}", file.additions))
@@ -297,6 +480,194 @@ impl DiffPanel {
 
         let body = expanded.then(|| self.render_file_lines(file, cx));
         v_flex().child(header).children(body).into_any_element()
+    }
+
+    fn render_inline_comments(
+        &self,
+        path: &str,
+        line: u32,
+        side: CommentSide,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let colors = cx.theme().colors.clone();
+        let mut elements = Vec::new();
+        for comment in self
+            .review_comments
+            .iter()
+            .filter(|c| c.path == path && c.line == line && c.side == side)
+        {
+            if self
+                .active_comment
+                .as_ref()
+                .is_some_and(|active| active.editing_id == Some(comment.id))
+            {
+                continue;
+            }
+            let comment_id = comment.id;
+            let side_tag = match comment.side {
+                CommentSide::Old => format!("−L{}", comment.line),
+                CommentSide::New => format!("L{}", comment.line),
+            };
+            elements.push(
+                h_flex()
+                    .mx(px(8.))
+                    .my(px(3.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .gap(px(6.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(colors.text_accent.opacity(0.35))
+                    .bg(colors.elevated_surface_background)
+                    .font_family(Settings::get(cx).ui_font_family.clone())
+                    .child(
+                        Label::new(side_tag)
+                            .size(LabelSize::XSmall)
+                            .weight(FontWeight::MEDIUM)
+                            .color(Color::Accent),
+                    )
+                    .child(
+                        div().flex_1().min_w(px(0.)).child(
+                            Label::new(comment.body.clone())
+                                .size(LabelSize::XSmall)
+                                .color(Color::Default),
+                        ),
+                    )
+                    .child(
+                        IconButton::new(
+                            ElementId::Name(format!("edit-comment:{comment_id}").into()),
+                            IconName::Pencil,
+                        )
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(t!("changes-review-edit")))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.edit_comment(comment_id, window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        IconButton::new(
+                            ElementId::Name(format!("delete-comment:{comment_id}").into()),
+                            IconName::Close,
+                        )
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(t!("changes-review-delete")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.delete_comment(comment_id, cx);
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        if let Some(active) = &self.active_comment
+            && active.path == path
+            && active.line == line
+            && active.side == side
+        {
+            let can_save = !self.comment_input.read(cx).text().trim().is_empty();
+            elements.push(
+                v_flex()
+                    .mx(px(8.))
+                    .my(px(4.))
+                    .p(px(6.))
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(colors.text_accent.opacity(0.5))
+                    .bg(colors.panel_background)
+                    .font_family(Settings::get(cx).ui_font_family.clone())
+                    .on_action(cx.listener(|this, _: &Submit, _, cx| this.save_active_comment(cx)))
+                    .child(
+                        div()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.editor_background)
+                            .child(self.comment_input.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(6.))
+                            .child(
+                                Button::new("cancel-review-comment", t!("hub-cancel"))
+                                    .size(ButtonSize::Compact)
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_comment = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("save-review-comment", t!("changes-review-save"))
+                                    .size(ButtonSize::Compact)
+                                    .style(ButtonStyle::Tinted(TintColor::Accent))
+                                    .disabled(!can_save)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_active_comment(cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        elements
+    }
+
+    fn render_review_tray(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.review_comments.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let count = self.review_comments.len();
+        Some(
+            h_flex()
+                .flex_none()
+                .h(ui_px(30., cx))
+                .px(px(8.))
+                .gap(px(6.))
+                .border_b_1()
+                .border_color(colors.text_accent.opacity(0.35))
+                .bg(colors.info_background.opacity(0.55))
+                .child(
+                    Icon::new(IconName::Message)
+                        .size(IconSize::XSmall)
+                        .color(Color::Accent),
+                )
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(t!("changes-review-count", count = count))
+                            .size(LabelSize::XSmall)
+                            .weight(FontWeight::MEDIUM)
+                            .color(Color::Default)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    Button::new("send-review-comments", t!("changes-review-send"))
+                        .icon(IconName::Sparkle)
+                        .size(ButtonSize::Compact)
+                        .style(ButtonStyle::Tinted(TintColor::Accent))
+                        .on_click(cx.listener(|this, _, _, cx| this.send_review_comments(cx))),
+                )
+                .child(
+                    IconButton::new("clear-review-comments", IconName::Trash)
+                        .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(t!("changes-review-clear")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.review_comments.clear();
+                            this.active_comment = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_file_lines(&self, file: &FileDiff, cx: &mut Context<Self>) -> AnyElement {
@@ -331,55 +702,121 @@ impl DiffPanel {
             .map(|line| line.text.replace('\t', "    "))
             .collect();
         let highlights = line_highlights(&file.path, shown, &texts, &colors.syntax);
-        let lines = shown
-            .iter()
-            .zip(texts)
-            .zip(highlights)
-            .map(|((line, text), spans)| {
-                let (sign, background, text_color) = match line.kind {
-                    LineKind::Hunk => (
-                        "",
-                        Some(colors.info_background.opacity(0.5)),
-                        colors.text_muted,
-                    ),
-                    LineKind::Context => (" ", None, colors.text_muted),
-                    LineKind::Added => ("+", Some(colors.success.opacity(0.14)), colors.text),
-                    LineKind::Removed => ("−", Some(colors.error.opacity(0.14)), colors.text),
-                };
-                h_flex()
-                    .items_start()
-                    .when_some(background, |this, background| this.bg(background))
-                    .child(
+        let mut lines: Vec<AnyElement> = Vec::with_capacity(shown.len());
+        for (line_ix, ((line, text), spans)) in shown.iter().zip(texts).zip(highlights).enumerate()
+        {
+            let (sign, background, text_color, comment_target) = match line.kind {
+                LineKind::Hunk => (
+                    "",
+                    Some(colors.info_background.opacity(0.5)),
+                    colors.text_muted,
+                    None,
+                ),
+                LineKind::Context => (
+                    " ",
+                    None,
+                    colors.text_muted,
+                    line.new_line.map(|n| (n, CommentSide::New)),
+                ),
+                LineKind::Added => (
+                    "+",
+                    Some(colors.success.opacity(0.14)),
+                    colors.text,
+                    line.new_line.map(|n| (n, CommentSide::New)),
+                ),
+                LineKind::Removed => (
+                    "−",
+                    Some(colors.error.opacity(0.14)),
+                    colors.text,
+                    line.old_line
+                        .or(line.new_line)
+                        .map(|n| (n, CommentSide::Old)),
+                ),
+            };
+            let line_num_text = comment_target.map_or_else(String::new, |(n, _)| format!("{n}"));
+            let row = h_flex()
+                .items_start()
+                .when_some(background, |this, background| this.bg(background))
+                .child(match comment_target {
+                    Some((line_num, side)) => {
+                        let path = file.path.clone();
+                        let snippet = line.text.clone();
                         div()
+                            .id(ElementId::Name(
+                                format!("diff-comment-btn:{}:{line_ix}", file.path).into(),
+                            ))
                             .flex_none()
-                            // One character of the diff's scaled font.
                             .w(ui_px(16., cx))
                             .text_center()
+                            .cursor_pointer()
                             .text_color(colors.text_placeholder)
-                            .child(sign),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .pr(px(6.))
-                            .text_color(text_color)
-                            // Keeps empty lines one line tall.
-                            .child(if text.is_empty() {
-                                StyledText::new(" ")
-                            } else {
-                                StyledText::new(text).with_highlights(spans.into_iter().map(
-                                    |(range, color)| {
-                                        let style = HighlightStyle {
-                                            color: Some(color),
-                                            ..HighlightStyle::default()
-                                        };
-                                        (range, style)
-                                    },
-                                ))
-                            }),
-                    )
-            });
+                            .hover(|style| {
+                                style
+                                    .bg(colors.text_accent.opacity(0.2))
+                                    .text_color(colors.text_accent)
+                            })
+                            .tooltip(Tooltip::text(t!("changes-review-add-comment")))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_comment(
+                                    path.clone(),
+                                    line_num,
+                                    side,
+                                    snippet.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .child("+")
+                            .into_any_element()
+                    }
+                    None => div().flex_none().w(ui_px(16., cx)).into_any_element(),
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .w(ui_px(32., cx))
+                        .pr(px(4.))
+                        .text_right()
+                        .text_color(colors.text_placeholder)
+                        .child(line_num_text),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        // One character of the diff's scaled font.
+                        .w(ui_px(16., cx))
+                        .text_center()
+                        .text_color(colors.text_placeholder)
+                        .child(sign),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .pr(px(6.))
+                        .text_color(text_color)
+                        // Keeps empty lines one line tall.
+                        .child(if text.is_empty() {
+                            StyledText::new(" ")
+                        } else {
+                            StyledText::new(text).with_highlights(spans.into_iter().map(
+                                |(range, color)| {
+                                    let style = HighlightStyle {
+                                        color: Some(color),
+                                        ..HighlightStyle::default()
+                                    };
+                                    (range, style)
+                                },
+                            ))
+                        }),
+                )
+                .into_any_element();
+            lines.push(row);
+            if let Some((line_num, side)) = comment_target {
+                lines.extend(self.render_inline_comments(&file.path, line_num, side, cx));
+            }
+        }
         v_flex()
             .mx(px(4.))
             .mb(px(6.))
@@ -478,8 +915,67 @@ impl Render for DiffPanel {
                         .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                 )
         });
-        v_flex().size_full().children(toolbar).child(content)
+        let review_tray = self.render_review_tray(cx);
+        v_flex()
+            .size_full()
+            .children(toolbar)
+            .children(review_tray)
+            .child(content)
     }
+}
+
+/// Formats collected inline review comments into a structured prompt grouped by file.
+pub fn format_review_prompt(comments: &[ReviewComment]) -> String {
+    if comments.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "Please address these inline code review comments on my current git changes:\n\n",
+    );
+    let mut by_file: Vec<(&str, Vec<&ReviewComment>)> = Vec::new();
+    for comment in comments {
+        if let Some((_, list)) = by_file.iter_mut().find(|(path, _)| *path == comment.path) {
+            list.push(comment);
+        } else {
+            by_file.push((&comment.path, vec![comment]));
+        }
+    }
+    for (path, list) in by_file {
+        let mention = if path.contains(char::is_whitespace) {
+            format!("@\"{path}\"")
+        } else {
+            format!("@{path}")
+        };
+        out.push_str(&format!("### {mention}\n"));
+        for comment in list {
+            let side_note = match comment.side {
+                CommentSide::Old => format!("line {} (removed)", comment.line),
+                CommentSide::New => format!("line {}", comment.line),
+            };
+            let snippet = comment.code_snippet.trim();
+            if snippet.is_empty() {
+                out.push_str(&format!("- **{side_note}**: {}\n", comment.body.trim()));
+            } else {
+                let compact = if snippet.len() > 120 {
+                    let mut end = 120;
+                    while end > 0 && !snippet.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    format!("{}…", &snippet[..end])
+                } else {
+                    snippet.to_string()
+                };
+                out.push_str(&format!(
+                    "- **{side_note}** (`{}`): {}\n",
+                    compact.replace('`', "'"),
+                    comment.body.trim()
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out.push_str("Make the requested edits directly and summarize what you changed.");
+    out
 }
 
 /// `Ok(None)` when the folder is not inside a git work tree.
@@ -726,9 +1222,12 @@ fn untracked_file(root: &Path, path: &str) -> FileDiff {
             let text = String::from_utf8_lossy(&bytes);
             file.lines = text
                 .lines()
-                .map(|line| DiffLine {
+                .enumerate()
+                .map(|(ix, line)| DiffLine {
                     kind: LineKind::Added,
                     text: line.to_string(),
+                    old_line: None,
+                    new_line: Some((ix + 1) as u32),
                 })
                 .collect();
             file.additions = file.lines.len();
@@ -742,9 +1241,13 @@ fn untracked_file(root: &Path, path: &str) -> FileDiff {
 pub fn parse_diff(output: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut in_hunk = false;
+    let mut next_old_line: Option<u32> = None;
+    let mut next_new_line: Option<u32> = None;
     for line in output.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             in_hunk = false;
+            next_old_line = None;
+            next_new_line = None;
             let path = rest
                 .split_once(" b/")
                 .map(|(_, path)| path)
@@ -766,9 +1269,15 @@ pub fn parse_diff(output: &str) -> Vec<FileDiff> {
         };
         if line.starts_with("@@") {
             in_hunk = true;
+            let (hunk_old, hunk_new) =
+                parse_hunk_starts(line).map_or((None, None), |(old, new)| (Some(old), Some(new)));
+            next_old_line = hunk_old;
+            next_new_line = hunk_new;
             file.lines.push(DiffLine {
                 kind: LineKind::Hunk,
                 text: line.to_string(),
+                old_line: hunk_old.map(|n| n.max(1)),
+                new_line: hunk_new.map(|n| n.max(1)),
             });
             continue;
         }
@@ -796,17 +1305,56 @@ pub fn parse_diff(output: &str) -> Vec<FileDiff> {
             // "\ No newline at end of file" and anything unexpected.
             _ => continue,
         };
-        match kind {
-            LineKind::Added => file.additions += 1,
-            LineKind::Removed => file.deletions += 1,
-            _ => {}
-        }
+        let (old_line, new_line) = match kind {
+            LineKind::Added => {
+                file.additions += 1;
+                let current = next_new_line;
+                if let Some(n) = &mut next_new_line {
+                    *n = n.saturating_add(1);
+                }
+                (None, current.map(|n| n.max(1)))
+            }
+            LineKind::Removed => {
+                file.deletions += 1;
+                let current_old = next_old_line;
+                if let Some(n) = &mut next_old_line {
+                    *n = n.saturating_add(1);
+                }
+                (
+                    current_old.map(|n| n.max(1)),
+                    next_new_line.map(|n| n.max(1)),
+                )
+            }
+            LineKind::Context => {
+                let current_old = next_old_line;
+                if let Some(n) = &mut next_old_line {
+                    *n = n.saturating_add(1);
+                }
+                let current_new = next_new_line;
+                if let Some(n) = &mut next_new_line {
+                    *n = n.saturating_add(1);
+                }
+                (current_old.map(|n| n.max(1)), current_new.map(|n| n.max(1)))
+            }
+            LineKind::Hunk => (None, None),
+        };
         file.lines.push(DiffLine {
             kind,
             text: text.to_string(),
+            old_line,
+            new_line,
         });
     }
     files
+}
+
+fn parse_hunk_starts(header: &str) -> Option<(u32, u32)> {
+    let rest = header.strip_prefix("@@ ")?;
+    let (old_part, rest) = rest.split_once(' ')?;
+    let (new_part, _) = rest.split_once(' ')?;
+    let (old_start, _) = parse_range(old_part.strip_prefix('-'))?;
+    let (new_start, _) = parse_range(new_part.strip_prefix('+'))?;
+    Some((old_start, new_start))
 }
 
 /// Syntax colors for each diff line, as ranges within the line's text. The
@@ -890,18 +1438,26 @@ mod tests {
             DiffLine {
                 kind: LineKind::Hunk,
                 text: "@@ -1,2 +1,2 @@".into(),
+                old_line: Some(1),
+                new_line: Some(1),
             },
             DiffLine {
                 kind: LineKind::Context,
                 text: "fn main() {".into(),
+                old_line: Some(1),
+                new_line: Some(1),
             },
             DiffLine {
                 kind: LineKind::Removed,
                 text: "    let a = 1;".into(),
+                old_line: Some(2),
+                new_line: Some(2),
             },
             DiffLine {
                 kind: LineKind::Added,
                 text: "    let b = \"two\";".into(),
+                old_line: None,
+                new_line: Some(2),
             },
         ];
         let texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
@@ -1198,6 +1754,12 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!((files[0].additions, files[0].deletions), (1, 1));
         assert_eq!(files[0].lines.len(), 4);
         assert_eq!(files[0].lines[0].kind, LineKind::Hunk);
+        assert_eq!(
+            (files[0].lines[1].old_line, files[0].lines[1].new_line),
+            (Some(1), Some(1))
+        );
+        assert_eq!(files[0].lines[2].old_line, Some(2));
+        assert_eq!(files[0].lines[3].new_line, Some(2));
         assert_eq!(files[1].status, FileStatus::Added);
         assert_eq!(files[1].additions, 1);
         assert_eq!(files[2].status, FileStatus::Deleted);
@@ -1206,5 +1768,32 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(files[3].path, "c d.txt");
         assert_eq!(files[3].old_path.as_deref(), Some("a b.txt"));
         assert!(files[4].binary);
+    }
+
+    #[test]
+    fn formats_review_comments_grouped_by_file() {
+        let prompt = format_review_prompt(&[
+            ReviewComment {
+                id: 1,
+                path: "src/diff.rs".into(),
+                line: 42,
+                side: CommentSide::New,
+                code_snippet: "let x = val.unwrap();".into(),
+                body: "Avoid unwrap here".into(),
+            },
+            ReviewComment {
+                id: 2,
+                path: "my docs/readme.md".into(),
+                line: 10,
+                side: CommentSide::Old,
+                code_snippet: "Old heading".into(),
+                body: "Keep this note".into(),
+            },
+        ]);
+        assert!(prompt.contains("### @src/diff.rs"));
+        assert!(prompt.contains("line 42"));
+        assert!(prompt.contains("Avoid unwrap here"));
+        assert!(prompt.contains("### @\"my docs/readme.md\""));
+        assert!(prompt.contains("line 10 (removed)"));
     }
 }

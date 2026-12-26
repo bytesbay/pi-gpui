@@ -988,3 +988,15 @@ machine-pi-gone = pi wurde beendet, während keine Verbindung bestand, zum Beisp
 machine-pi-taken = Diese Sitzung wurde in einem anderen Fenster oder auf einem anderen Rechner geöffnet.
 machine-wrong-project = Dieses Projekt liegt auf einem Rechner, den kein Setup mehr nennt.
 pi-not-found-there = pi wurde auf { $host } nicht gefunden. Installiere es dort oder gib den Pfad in den Einstellungen an.
+changes-review-add-comment = Review-Kommentar zu dieser Zeile hinzufügen
+changes-review-clear = Alle Review-Kommentare löschen
+changes-review-comment-placeholder = Review-Kommentar für den Agenten schreiben…
+changes-review-count =
+    { $count ->
+        [one] 1 Review-Kommentar
+       *[other] { $count } Review-Kommentare
+    }
+changes-review-delete = Kommentar löschen
+changes-review-edit = Kommentar bearbeiten
+changes-review-save = Speichern
+changes-review-send = An Agent senden
