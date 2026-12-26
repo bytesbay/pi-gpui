@@ -23,7 +23,7 @@ use crate::diff::{DiffEvent, DiffPanel};
 use crate::dock::{DockSide, Docks, PanelKind};
 use crate::drafts;
 use crate::file_tree::{FilesEvent, FilesPanel};
-use crate::file_view::FileView;
+use crate::file_view::{FileSaved, FileView};
 use crate::pi::{self, Installation};
 use crate::pi_updates::{self, CheckReason};
 use crate::platform;
@@ -320,7 +320,7 @@ struct TabFace {
 struct OpenFile {
     path: PathBuf,
     view: Entity<FileView>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// What a drag of a divider resizes: one of the docks or the file pane.
@@ -893,6 +893,13 @@ impl HubView {
             this.add_workspace(path.clone(), cx);
             this.pending_open = Some((path, None));
             this.save(cx);
+        }
+        // Edits that were not saved when the app quit.
+        for path in drafts::edited_files(cx) {
+            this.add_file_tab(path, cx);
+        }
+        if this.file_tabs_placement == FileTabsPlacement::Pane {
+            this.active_file = this.file_tabs.first().map(|tab| tab.path.clone());
         }
         this.publish_projects(cx);
         let expanded: Vec<PathBuf> = this
@@ -2454,16 +2461,28 @@ impl HubView {
         cx.notify();
     }
 
-    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.file_tabs.iter().any(|tab| tab.path == path) {
-            let view = cx.new(|cx| FileView::new(path.clone(), cx));
-            let subscription = cx.observe(&view, |_, _, cx| cx.notify());
-            self.file_tabs.push(OpenFile {
-                path: path.clone(),
-                view,
-                _subscription: subscription,
-            });
+    fn add_file_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.file_tabs.iter().any(|tab| tab.path == path) {
+            return;
         }
+        let view = cx.new(|cx| FileView::new(path.clone(), cx));
+        let subscriptions = [
+            // The mark of unsaved edits on the tab.
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe(&view, |this, _, _: &FileSaved, cx| {
+                this.refresh_files(cx);
+                this.refresh_diff(cx);
+            }),
+        ];
+        self.file_tabs.push(OpenFile {
+            path,
+            view,
+            _subscriptions: subscriptions,
+        });
+    }
+
+    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.add_file_tab(path.clone(), cx);
         self.activate_file(path, cx);
     }
 
@@ -2510,27 +2529,30 @@ impl HubView {
             &t!("file-close-dirty-question", name = name),
             Some(&t!("file-close-dirty-about")),
             &[
-                t!("file-close-save").as_str(),
+                t!("file-save").as_str(),
                 t!("file-close-discard").as_str(),
                 t!("hub-cancel").as_str(),
             ],
             cx,
         );
-        cx.spawn(async move |this, cx| match answer.await.ok() {
-            Some(0) => {
-                this.update(cx, |this, cx| {
-                    let saved = view.update(cx, |view, cx| view.save_now(cx));
-                    if saved {
-                        this.remove_file_tab(&path, cx);
+        cx.spawn(async move |this, cx| {
+            match answer.await {
+                Ok(0) => {
+                    let Ok(save) = view.update(cx, |view, cx| view.save(cx)) else {
+                        return;
+                    };
+                    // The tab stays when the file cannot be written, and says why.
+                    if !save.await {
+                        return;
                     }
-                })
+                }
+                Ok(1) => {
+                    view.update(cx, |view, cx| view.discard_edits(cx)).ok();
+                }
+                _ => return,
+            }
+            this.update(cx, |this, cx| this.remove_file_tab(&path, cx))
                 .ok();
-            }
-            Some(1) => {
-                this.update(cx, |this, cx| this.remove_file_tab(&path, cx))
-                    .ok();
-            }
-            _ => {}
         })
         .detach();
     }
@@ -3153,18 +3175,16 @@ impl HubView {
                     .iter()
                     .map(|file| file.path.clone())
                     .collect();
-                let dirty = self
-                    .file_tabs
-                    .iter()
-                    .any(|file| file.path == *path && file.view.read(cx).is_dirty());
-                let marker = if dirty {
-                    h_flex()
-                        .gap(px(4.))
-                        .child(icon(IconName::File))
-                        .child(Indicator::dot(Color::Warning))
-                        .into_any_element()
-                } else {
-                    icon(IconName::File)
+                let view = self.file_tabs.iter().find(|file| file.path == *path);
+                let (dirty, conflict) = view.map_or((false, false), |file| {
+                    let view = file.view.read(cx);
+                    (view.is_dirty(), view.has_conflict())
+                });
+                // The colors of Zed's marks.
+                let marker = match (conflict, dirty) {
+                    (true, _) => Indicator::dot(Color::Warning).into_any_element(),
+                    (_, true) => Indicator::dot(Color::Accent).into_any_element(),
+                    _ => icon(IconName::File),
                 };
                 let tooltip = if dirty {
                     format!("{} · {}", sessions::display_path(path), t!("file-unsaved"))

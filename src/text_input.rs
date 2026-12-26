@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle,
-    SharedString, Style, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ScrollHandle, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -23,9 +23,9 @@ use crate::attachments::{self, Attachment, AttachmentKind};
 use crate::drafts::Draft;
 use crate::ui::{ActiveTheme as _, ui_px};
 
+pub mod editor;
+
 pub const KEY_CONTEXT: &str = "TextInput";
-pub(crate) const EDITOR_KEY_CONTEXT: &str = "TextInput FileEditor";
-pub(crate) const FILE_EDITOR_CONTEXT: &str = "FileEditor";
 /// Height of a line of the field at interface scale 1.
 const LINE_HEIGHT: f32 = 22.;
 /// Room the height limit leaves for the padding above and below the lines.
@@ -227,6 +227,8 @@ pub(crate) struct TextLayout {
     /// For a masked field: the real text. The shaped lines hold one
     /// `MASK_CHAR` per character, so offsets are mapped between the two.
     masked: Option<SharedString>,
+    /// For the editor: its tabs, drawn as spaces.
+    tabs: editor::Tabs,
 }
 
 impl TextLayout {
@@ -245,7 +247,7 @@ impl TextLayout {
                     .map_or(0, |prefix| prefix.chars().count())
                     * MASK_CHAR.len_utf8()
             }
-            None => offset,
+            None => self.tabs.shown(offset),
         }
     }
 
@@ -256,7 +258,7 @@ impl TextLayout {
                 .char_indices()
                 .nth(offset / MASK_CHAR.len_utf8())
                 .map_or(content.len(), |(index, _)| index),
-            None => offset,
+            None => self.tabs.real(offset),
         }
     }
 
@@ -277,6 +279,7 @@ impl TextLayout {
             line_height,
             height: top.max(line_height),
             masked: None,
+            tabs: editor::Tabs::default(),
         }
     }
 
@@ -342,13 +345,8 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     single_line: bool,
-    /// File-editor mode: fills the available height, line numbers and spans.
-    editor: bool,
-    soft_wrap: bool,
-    line_numbers: bool,
-    spans: Vec<(Range<usize>, gpui::Hsla)>,
-    /// The last `set_text` contained CRLF line endings.
-    crlf: bool,
+    /// The field is a code editor.
+    editor: Option<editor::Editor>,
     /// Shows a dot per character (passwords, keys); copy and cut do nothing.
     masked: bool,
     /// Up and Down go to the parent even in a multi-line field (e.g. while a
@@ -403,11 +401,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             single_line: false,
-            editor: false,
-            soft_wrap: true,
-            line_numbers: false,
-            spans: Vec::new(),
-            crlf: false,
+            editor: None,
             masked: false,
             vertical_passthrough: false,
             edge_passthrough: false,
@@ -446,41 +440,6 @@ impl TextInput {
     pub fn with_mentions(mut self) -> Self {
         self.mentions_enabled = true;
         self
-    }
-
-    /// File-editor mode: fills the available height and keeps CRLF endings.
-    pub fn with_editor(mut self) -> Self {
-        self.editor = true;
-        self
-    }
-
-    #[allow(dead_code)]
-    pub fn is_editor(&self) -> bool {
-        self.editor
-    }
-
-    /// Syntax-colored byte ranges; out-of-range or invalid ranges are clamped.
-    pub fn set_spans(&mut self, spans: Vec<(Range<usize>, gpui::Hsla)>, cx: &mut Context<Self>) {
-        self.spans = spans;
-        cx.notify();
-    }
-
-    pub fn set_line_numbers(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.line_numbers = show;
-        cx.notify();
-    }
-
-    pub fn set_soft_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
-        self.soft_wrap = wrap;
-        cx.notify();
-    }
-
-    /// Selects a byte range in `text()` and moves the cursor to its end.
-    #[allow(dead_code)]
-    pub fn select_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        self.select_range_mapped(range, false);
-        self.goal_x = None;
-        cx.notify();
     }
 
     /// `@` mention ranges in the text that do not overlap any attachment chip.
@@ -610,7 +569,7 @@ impl TextInput {
         self.attachments = draft.attachments;
         self.content = draft.text;
         let end = self.content.len();
-        self.set_selection(end..end, false);
+        self.select_range(end..end, false);
         cx.notify();
     }
 
@@ -731,13 +690,9 @@ impl TextInput {
 
     /// Multi-line fields wrap; so do masked ones, so a long key stays visible as dots.
     fn wraps(&self) -> bool {
-        if self.masked {
-            return true;
-        }
-        if self.editor {
-            self.soft_wrap
-        } else {
-            !self.single_line
+        match &self.editor {
+            Some(editor) => editor.wrap,
+            None => !self.single_line || self.masked,
         }
     }
 
@@ -750,11 +705,6 @@ impl TextInput {
     }
 
     pub fn text(&self) -> SharedString {
-        crlf_view(&self.content, self.crlf).into()
-    }
-
-    /// The text as edited, with LF line endings even for a CRLF file.
-    pub fn raw_text(&self) -> SharedString {
         self.content.clone()
     }
 
@@ -779,15 +729,7 @@ impl TextInput {
     /// Replaces `range` of `text()` and puts the cursor after the new text.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         self.record_undo(EditKind::Other);
-        let range = if self.crlf {
-            let start = external_to_internal_offset(&self.content, range.start);
-            let end = external_to_internal_offset(&self.content, range.end);
-            start..end.max(start)
-        } else {
-            range
-        };
-        let text = self.normalize(text);
-        self.replace(range, &text);
+        self.replace(range, text);
         self.marked_range = None;
         self.plugin_insertion = None;
         cx.notify();
@@ -795,11 +737,9 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.record_undo(EditKind::Other);
-        let text = text.into();
-        self.crlf = self.editor && text.contains("\r\n");
-        self.content = self.normalize(text.as_ref()).into();
+        self.content = self.normalize(text.into().as_ref()).into();
         let end = self.content.len();
-        self.set_selection(end..end, false);
+        self.select_range(end..end, false);
         // A column kept from the old text means nothing in the new one.
         self.goal_x = None;
         self.marked_range = None;
@@ -818,7 +758,7 @@ impl TextInput {
         }
         self.record_undo(EditKind::Other);
         self.content = SharedString::default();
-        self.set_selection(0..0, false);
+        self.select_range(0..0, false);
         // An unfinished IME composition refers to the old text; drop it.
         self.marked_range = None;
         self.plugin_insertion = None;
@@ -874,17 +814,6 @@ impl TextInput {
         }
     }
 
-    /// Maps byte offsets of the CRLF `text()` view back to the LF content.
-    fn select_range_mapped(&mut self, range: Range<usize>, reversed: bool) {
-        if self.crlf {
-            let start = external_to_internal_offset(&self.content, range.start);
-            let end = external_to_internal_offset(&self.content, range.end);
-            self.set_selection(start..end.max(start), reversed);
-        } else {
-            self.set_selection(range, reversed);
-        }
-    }
-
     /// Largest valid offset at or below `offset`.
     fn clamp_offset(&self, offset: usize) -> usize {
         let mut offset = offset.min(self.content.len());
@@ -904,20 +833,16 @@ impl TextInput {
     /// Replaces `range` with `text` and puts the cursor after it. Returns the end offset.
     fn replace(&mut self, range: Range<usize>, text: &str) -> usize {
         let range = self.clamp_range(range);
-        self.content = format!(
-            "{}{}{}",
-            &self.content[..range.start],
-            text,
-            &self.content[range.end..]
-        )
-        .into();
+        let old = self.content.clone();
+        self.content = format!("{}{text}{}", &old[..range.start], &old[range.end..]).into();
+        self.move_spans(&old);
         let end = range.start + text.len();
-        self.set_selection(end..end, false);
+        self.select_range(end..end, false);
         self.marked_range = None;
         end
     }
 
-    fn set_selection(&mut self, range: Range<usize>, reversed: bool) {
+    fn select_range(&mut self, range: Range<usize>, reversed: bool) {
         let range = self.clamp_range(range);
         // Chips and accepted `@` mentions are single units: cursor and selections never split them.
         let range = if self.attachments.is_empty() && self.committed_mentions.is_empty() {
@@ -953,10 +878,11 @@ impl TextInput {
     }
 
     fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        self.content = snapshot.content;
+        let old = std::mem::replace(&mut self.content, snapshot.content);
+        self.move_spans(&old);
         let selection = snapshot.selection.start.min(self.content.len())
             ..snapshot.selection.end.min(self.content.len());
-        self.set_selection(selection, false);
+        self.select_range(selection, false);
         self.marked_range = None;
         self.plugin_insertion = None;
         self.last_edit = None;
@@ -992,7 +918,7 @@ impl TextInput {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        self.set_selection(offset..offset, false);
+        self.select_range(offset..offset, false);
         self.goal_x = None;
         cx.notify();
     }
@@ -1004,9 +930,9 @@ impl TextInput {
             self.selected_range.start
         };
         if offset < anchor {
-            self.set_selection(offset..anchor, true);
+            self.select_range(offset..anchor, true);
         } else {
-            self.set_selection(anchor..offset, false);
+            self.select_range(anchor..offset, false);
         }
         cx.notify();
     }
@@ -1265,12 +1191,12 @@ impl TextInput {
     }
 
     pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
-        self.set_selection(0..self.content.len(), false);
+        self.select_range(0..self.content.len(), false);
         cx.notify();
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_selection(0..self.content.len(), false);
+        self.select_range(0..self.content.len(), false);
         cx.notify();
     }
 
@@ -1391,18 +1317,18 @@ impl TextInput {
         match event.click_count {
             2 => {
                 let word = self.word_range_at(offset);
-                self.set_selection(word, false);
+                self.select_range(word, false);
             }
             3.. => {
                 let paragraph = self.paragraph_range_at(offset);
-                self.set_selection(paragraph, false);
+                self.select_range(paragraph, false);
             }
             _ => {
                 self.is_selecting = true;
                 if event.modifiers.shift {
                     self.select_to(offset, cx);
                 } else {
-                    self.set_selection(offset..offset, false);
+                    self.select_range(offset..offset, false);
                 }
             }
         }
@@ -1544,13 +1470,9 @@ impl EntityInputHandler for TextInput {
         let range = self.clamp_range(range);
         self.record_undo(EditKind::Typing);
 
-        self.content = format!(
-            "{}{}{}",
-            &self.content[..range.start],
-            new_text,
-            &self.content[range.end..]
-        )
-        .into();
+        let old = self.content.clone();
+        self.content = format!("{}{}{}", &old[..range.start], new_text, &old[range.end..]).into();
+        self.move_spans(&old);
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         if had_marked && self.marked_range.is_none() {
@@ -1562,7 +1484,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| range_from_utf16_in(new_text, range_utf16))
             .map(|new_range| new_range.start + range.start..new_range.end + range.start)
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
-        self.set_selection(selection, false);
+        self.select_range(selection, false);
         cx.notify();
     }
 
@@ -1608,10 +1530,37 @@ struct PrepaintState {
     chips: Vec<(PaintQuad, usize)>,
     /// Highlight pills behind `@` file mentions.
     mention_pills: Vec<PaintQuad>,
-    /// Gutter width taken by line numbers.
-    gutter: Pixels,
-    /// Painted line numbers and their top offset.
-    line_numbers: Vec<(WrappedLine, Pixels)>,
+}
+
+/// Room for the line numbers of the editor, 0 in other fields.
+fn gutter_width(input: &TextInput, window: &Window) -> Pixels {
+    if input.editor.is_none() {
+        return px(0.);
+    }
+    let lines = input.content.matches('\n').count() + 1;
+    let digits = lines.to_string().len();
+    line_number(digits, 0, Hsla::default(), window).map_or(px(0.), |line| line.width())
+        + px(editor::PADDING + editor::GUTTER_GAP)
+}
+
+/// A line number, or as many zeros as `digits`, to measure them.
+fn line_number(digits: usize, number: usize, color: Hsla, window: &Window) -> Option<WrappedLine> {
+    let style = window.text_style();
+    let text = format!("{number:0digits$}");
+    let run = TextRun {
+        len: text.len(),
+        font: style.font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let size = style.font_size.to_pixels(window.rem_size());
+    let lines = window
+        .text_system()
+        .shape_text(text.into(), size, &[run], None, None)
+        .ok()?;
+    lines.into_iter().next()
 }
 
 impl TextElement {
@@ -1638,19 +1587,14 @@ impl TextElement {
             underline: None,
             strikethrough: None,
         };
+        if let Some(editor) = &input.editor {
+            return input.editor_text(editor, run);
+        }
         let chips = if input.content.is_empty() || input.masked {
             Vec::new()
         } else {
             input.chips()
         };
-        if input.editor
-            && !input.spans.is_empty()
-            && !input.content.is_empty()
-            && !input.masked
-            && input.marked_range.is_none()
-        {
-            return (text.clone(), editor_runs(&text, &input.spans, run));
-        }
         let mentions = input.mention_ranges(&chips);
         if (!chips.is_empty() || !mentions.is_empty()) && input.marked_range.is_none() {
             let accent = cx.theme().colors.text_accent;
@@ -1743,11 +1687,15 @@ impl Element for TextElement {
         let (text, runs) = self.text_and_runs(window, cx);
         let input = self.input.read(cx);
         let wrap = input.wraps();
-        let nowrap_scroll = input.editor && !wrap;
+        let gutter = gutter_width(input, window);
+        let scrolls_sideways = input.editor.is_some() && !wrap;
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut style = Style::default();
-        if !nowrap_scroll {
+        if scrolls_sideways {
+            style.min_size.width = relative(1.).into();
+            style.flex_shrink = 0.;
+        } else {
             style.size.width = relative(1.).into();
         }
         let layout_id =
@@ -1762,11 +1710,7 @@ impl Element for TextElement {
                         text.clone(),
                         font_size,
                         &runs,
-                        if nowrap_scroll {
-                            None
-                        } else {
-                            width.filter(|_| wrap)
-                        },
+                        width.filter(|_| wrap).map(|width| width - gutter),
                         None,
                     )
                     .unwrap_or_default();
@@ -1775,11 +1719,9 @@ impl Element for TextElement {
                     .map(|line| line.size(line_height).height)
                     .fold(px(0.), |total, height| total + height)
                     .max(line_height);
-                let width = if nowrap_scroll {
-                    lines
-                        .iter()
-                        .map(|line| line.width())
-                        .fold(px(0.), |max, width| max.max(width))
+                let width = if scrolls_sideways {
+                    let widest = lines.iter().map(|line| line.width()).max();
+                    widest.unwrap_or_default() + gutter + px(editor::PADDING)
                 } else {
                     width.unwrap_or(px(0.))
                 };
@@ -1799,6 +1741,7 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let (text, runs) = self.text_and_runs(window, cx);
         let input = self.input.read(cx);
+        let bounds = text_bounds(input, bounds, window);
         let wrap_width = input.wraps().then_some(bounds.size.width);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
@@ -1812,60 +1755,18 @@ impl Element for TextElement {
                 selections: Vec::new(),
                 chips: Vec::new(),
                 mention_pills: Vec::new(),
-                gutter: px(0.),
-                line_numbers: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
         if input.masked && !input.content.is_empty() {
             layout = layout.with_mask(input.content.clone());
         }
+        if input.editor.is_some() {
+            layout.tabs = editor::Tabs::of(&input.content);
+        }
+        let shown = shown_rows(bounds, window);
         let colors = cx.theme().colors.clone();
         let input = self.input.read(cx);
-
-        let mut gutter = px(0.);
-        let mut line_numbers = Vec::new();
-        if input.editor && input.line_numbers {
-            let style = window.text_style();
-            let number_run = |len: usize| TextRun {
-                len,
-                font: style.font(),
-                color: colors.text_muted,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let digit_width = window
-                .text_system()
-                .shape_text("0".into(), font_size, &[number_run(1)], None, None)
-                .ok()
-                .and_then(|lines| lines.first().map(|line| line.width()))
-                .unwrap_or_else(|| font_size * 0.6);
-            let count = line_count(&input.content);
-            gutter = gutter_width(digit_width, count);
-            let mut start = 0;
-            for number in 1..=count {
-                let top = layout.line_tops[layout.line_for_offset(start)];
-                let label = SharedString::from(number.to_string());
-                if let Ok(lines) = window.text_system().shape_text(
-                    label,
-                    font_size,
-                    &[number_run(number.to_string().len())],
-                    None,
-                    None,
-                ) && let Some(line) = lines.into_iter().next()
-                {
-                    line_numbers.push((line, top));
-                }
-                start += input.content[start.min(input.content.len())..]
-                    .find('\n')
-                    .map_or(input.content.len().saturating_sub(start), |index| index + 1);
-            }
-        }
-        let text_bounds = Bounds::new(
-            bounds.origin + point(gutter, px(0.)),
-            size((bounds.size.width - gutter).max(px(0.)), bounds.size.height),
-        );
 
         let mut selections = Vec::new();
         let mut cursor = None;
@@ -1876,7 +1777,7 @@ impl Element for TextElement {
                 layout.position_for_offset(input.cursor_offset())
             };
             cursor = Some(fill(
-                Bounds::new(text_bounds.origin + position, size(px(2.), line_height)),
+                Bounds::new(bounds.origin + position, size(px(2.), line_height)),
                 colors.info,
             ));
         } else {
@@ -1889,13 +1790,13 @@ impl Element for TextElement {
                 let right = if row_top == end.y {
                     end.x
                 } else {
-                    text_bounds.size.width
+                    bounds.size.width
                 };
-                if right > left {
+                if right > left && shown.contains(&row_top) {
                     selections.push(fill(
                         Bounds::from_corners(
-                            text_bounds.origin + point(left, row_top),
-                            text_bounds.origin + point(right, row_top + line_height),
+                            bounds.origin + point(left, row_top),
+                            bounds.origin + point(right, row_top + line_height),
                         ),
                         color,
                     ));
@@ -1912,7 +1813,7 @@ impl Element for TextElement {
             } else {
                 input.cursor_offset()
             };
-            let cursor_top = text_bounds.origin.y + layout.position_for_offset(cursor_offset).y;
+            let cursor_top = bounds.origin.y + layout.position_for_offset(cursor_offset).y;
             let cursor_bottom = cursor_top + line_height;
             let mut offset = input.scroll_handle.offset();
             if viewport.size.height > px(0.) {
@@ -1920,6 +1821,16 @@ impl Element for TextElement {
                     offset.y += viewport.top() - cursor_top;
                 } else if cursor_bottom > viewport.bottom() {
                     offset.y -= cursor_bottom - viewport.bottom();
+                }
+                if input.editor.is_some() && !input.wraps() {
+                    let cursor = bounds.left() + layout.position_for_offset(cursor_offset).x;
+                    let left = viewport.left() + gutter_width(input, window);
+                    let right = viewport.right() - px(editor::PADDING);
+                    if cursor < left {
+                        offset.x = (offset.x + left - cursor).min(px(0.));
+                    } else if cursor > right {
+                        offset.x -= cursor - right;
+                    }
                 }
                 if offset != input.scroll_handle.offset() {
                     input.scroll_handle.set_offset(offset);
@@ -1941,13 +1852,12 @@ impl Element for TextElement {
                     let right = if row_top == end.y {
                         end.x
                     } else {
-                        text_bounds.size.width
+                        bounds.size.width
                     };
                     if right > left {
                         let pill = Bounds::from_corners(
-                            text_bounds.origin + point(left - px(2.), row_top + px(1.)),
-                            text_bounds.origin
-                                + point(right + px(2.), row_top + line_height - px(1.)),
+                            bounds.origin + point(left - px(2.), row_top + px(1.)),
+                            bounds.origin + point(right + px(2.), row_top + line_height - px(1.)),
                         );
                         out.push(gpui::quad(
                             pill,
@@ -1980,8 +1890,6 @@ impl Element for TextElement {
             selections,
             chips,
             mention_pills,
-            gutter,
-            line_numbers,
         }
     }
 
@@ -1995,17 +1903,16 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let focus_handle = self.input.read(cx).focus_handle.clone();
-        let text_bounds = Bounds::new(
-            bounds.origin + point(prepaint.gutter, px(0.)),
-            size(
-                (bounds.size.width - prepaint.gutter).max(px(0.)),
-                bounds.size.height,
-            ),
-        );
+        let input = self.input.read(cx);
+        let focus_handle = input.focus_handle.clone();
+        let gutter = gutter_width(input, window);
+        let cursor_offset = input.cursor_offset();
+        let is_editor = input.editor.is_some();
+        let bounds = text_bounds(input, bounds, window);
+        let shown = shown_rows(bounds, window);
         window.handle_input(
             &focus_handle,
-            ElementInputHandler::new(text_bounds, self.input.clone()),
+            ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
         let chip_bounds: Vec<(Bounds<Pixels>, usize)> = prepaint
@@ -2022,25 +1929,19 @@ impl Element for TextElement {
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
         }
-        for (line, top) in prepaint.line_numbers.drain(..) {
-            let x = bounds.origin.x + prepaint.gutter - px(8.) - line.width();
-            let origin = point(x, bounds.origin.y + top);
-            if let Err(error) = line.paint(
-                origin,
-                window.line_height(),
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            ) {
-                eprintln!("pi-gpui: failed to paint line numbers: {error}");
-            }
-        }
         let Some(layout) = prepaint.layout.take() else {
             return;
         };
-        for (line, top) in layout.lines.iter().zip(&layout.line_tops) {
-            let origin = text_bounds.origin + point(px(0.), *top);
+        let shown_lines: Vec<usize> = (0..layout.lines.len())
+            .filter(|index| {
+                let top = layout.line_tops[*index];
+                let height = layout.lines[*index].size(layout.line_height).height;
+                top <= shown.end && top + height >= shown.start
+            })
+            .collect();
+        for index in &shown_lines {
+            let (line, top) = (&layout.lines[*index], &layout.line_tops[*index]);
+            let origin = bounds.origin + point(px(0.), *top);
             if let Err(error) = line.paint(
                 origin,
                 layout.line_height,
@@ -2052,6 +1953,37 @@ impl Element for TextElement {
                 eprintln!("pi-gpui: failed to paint input text: {error}");
             }
         }
+        if is_editor {
+            // The numbers stay in place while the text goes under them.
+            let colors = cx.theme().colors.clone();
+            let mask = window.content_mask().bounds;
+            let left = mask.left();
+            window.paint_quad(fill(
+                Bounds::from_corners(
+                    point(left, mask.top()),
+                    point(left + gutter - px(editor::GUTTER_GAP / 2.), mask.bottom()),
+                ),
+                colors.editor_background,
+            ));
+            let current = layout.line_for_offset(layout.display_offset(cursor_offset));
+            for index in shown_lines {
+                let color = match index == current {
+                    true => colors.text,
+                    false => colors.text_placeholder,
+                };
+                let Some(number) = line_number(1, index + 1, color, window) else {
+                    continue;
+                };
+                let x = left + gutter - px(editor::GUTTER_GAP) - number.width();
+                let origin = point(x, bounds.origin.y + layout.line_tops[index]);
+                let line_height = layout.line_height;
+                if let Err(error) =
+                    number.paint(origin, line_height, TextAlign::Left, None, window, cx)
+                {
+                    eprintln!("pi-gpui: failed to paint a line number: {error}");
+                }
+            }
+        }
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
@@ -2059,11 +1991,28 @@ impl Element for TextElement {
         }
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(layout);
-            input.last_bounds = Some(text_bounds);
+            input.last_bounds = Some(bounds);
             input.scroll_to_cursor = false;
             input.chip_bounds = chip_bounds;
         });
     }
+}
+
+/// The part of the field right of the line numbers.
+fn text_bounds(input: &TextInput, bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let gutter = gutter_width(input, window);
+    Bounds::new(
+        bounds.origin + point(gutter, px(0.)),
+        size(bounds.size.width - gutter, bounds.size.height),
+    )
+}
+
+/// What is on screen, as distances from the top of the text. A file has
+/// thousands of lines and shows fifty.
+fn shown_rows(bounds: Bounds<Pixels>, window: &Window) -> Range<Pixels> {
+    let mask = window.content_mask().bounds;
+    let line = window.line_height();
+    mask.top() - bounds.top() - line..mask.bottom() - bounds.top() + line
 }
 
 impl TextInput {
@@ -2135,7 +2084,20 @@ fn max_height(lines: f32, line_height: Pixels) -> Pixels {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let line_height = ui_px(LINE_HEIGHT, cx);
+        let settings = crate::settings::Settings::get(cx);
+        let is_editor = self.editor.is_some();
+        let (font_size, line_height) = if is_editor {
+            (
+                px(settings.buffer_font_size),
+                px(settings.buffer_line_height()),
+            )
+        } else {
+            (
+                ui_px(if self.single_line { 13. } else { 15. }, cx),
+                ui_px(LINE_HEIGHT, cx),
+            )
+        };
+        let editor_font = is_editor.then(|| settings.buffer_font_family.clone());
         let max_lines = if self.single_line && self.masked {
             MAX_MASKED_LINES
         } else if self.single_line {
@@ -2144,7 +2106,7 @@ impl Render for TextInput {
             MAX_VISIBLE_LINES
         };
         let preview = self.render_chip_preview(cx);
-        let root = div()
+        div()
             .id("text-input")
             .flex()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -2153,8 +2115,8 @@ impl Render for TextInput {
                 }
             }))
             .children(preview)
-            .key_context(if self.editor {
-                EDITOR_KEY_CONTEXT
+            .key_context(if self.editor.is_some() {
+                editor::KEY_CONTEXTS
             } else {
                 KEY_CONTEXT
             })
@@ -2206,25 +2168,37 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .text_size(ui_px(if self.single_line { 13. } else { 15. }, cx))
-            .line_height(line_height);
-        let root = if self.editor { root.size_full() } else { root };
-        let scroll = div()
-            .id("text-input-scroll")
-            .w_full()
-            .when(!self.editor, |scroll| {
-                scroll.max_h(max_height(max_lines, line_height))
+            .when_some(editor_font, |this, font| {
+                this.font_family(font)
+                    .size_full()
+                    .on_action(cx.listener(Self::indented_newline))
+                    .on_action(cx.listener(Self::indent))
+                    .on_action(cx.listener(Self::outdent))
+                    .on_action(cx.listener(Self::page_up))
+                    .on_action(cx.listener(Self::page_down))
             })
-            .when(self.editor, |scroll| scroll.size_full())
-            .when(self.editor && !self.soft_wrap, |scroll| {
-                scroll.overflow_x_scroll()
-            })
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll_handle)
-            .px(px(if self.single_line { 8. } else { 12. }))
-            .py(px(padding_y(self.single_line)))
-            .child(TextElement { input: cx.entity() });
-        root.child(scroll)
+            .text_size(font_size)
+            .line_height(line_height)
+            .child(
+                div()
+                    .id("text-input-scroll")
+                    .w_full()
+                    .map(|this| {
+                        if is_editor {
+                            this.h_full()
+                                .overflow_y_scroll()
+                                .when(!self.wraps(), |this| this.flex().overflow_x_scroll())
+                                .py(px(6.))
+                        } else {
+                            this.max_h(max_height(max_lines, line_height))
+                                .overflow_y_scroll()
+                                .px(px(if self.single_line { 8. } else { 12. }))
+                                .py(px(padding_y(self.single_line)))
+                        }
+                    })
+                    .track_scroll(&self.scroll_handle)
+                    .child(TextElement { input: cx.entity() }),
+            )
     }
 }
 
@@ -2232,84 +2206,6 @@ impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
-}
-
-/// Maps a byte offset of the CRLF `text()` view to the LF content.
-fn external_to_internal_offset(content: &str, offset: usize) -> usize {
-    let (mut internal, mut external) = (0, 0);
-    for character in content.chars() {
-        let external_len = if character == '\n' {
-            2
-        } else {
-            character.len_utf8()
-        };
-        if external + external_len > offset {
-            break;
-        }
-        external += external_len;
-        internal += character.len_utf8();
-    }
-    internal
-}
-
-fn crlf_view(content: &str, crlf: bool) -> String {
-    if crlf {
-        content.replace('\n', "\r\n")
-    } else {
-        content.to_string()
-    }
-}
-
-fn line_count(text: &str) -> usize {
-    text.split('\n').count().max(1)
-}
-
-fn gutter_width(digit_width: Pixels, lines: usize) -> Pixels {
-    digit_width * lines.max(1).to_string().len() as f32 + px(8.)
-}
-
-/// Builds runs covering `text` with the given spans clamped to char boundaries.
-fn editor_runs(text: &str, spans: &[(Range<usize>, gpui::Hsla)], base: TextRun) -> Vec<TextRun> {
-    let clamp = |offset: usize| {
-        let mut offset = offset.min(text.len());
-        while !text.is_char_boundary(offset) {
-            offset -= 1;
-        }
-        offset
-    };
-    let mut spans: Vec<(Range<usize>, gpui::Hsla)> = spans
-        .iter()
-        .map(|(range, color)| (clamp(range.start)..clamp(range.end), *color))
-        .filter(|(range, _)| range.start < range.end)
-        .collect();
-    spans.sort_by_key(|(range, _)| range.start);
-    let mut runs = Vec::new();
-    let mut position = 0;
-    for (range, color) in spans {
-        let start = range.start.max(position);
-        if range.end <= start {
-            continue;
-        }
-        if start > position {
-            runs.push(TextRun {
-                len: start - position,
-                ..base.clone()
-            });
-        }
-        runs.push(TextRun {
-            len: range.end - start,
-            color,
-            ..base.clone()
-        });
-        position = range.end;
-    }
-    if position < text.len() {
-        runs.push(TextRun {
-            len: text.len() - position,
-            ..base
-        });
-    }
-    runs
 }
 
 fn previous_boundary_with_atomics(text: &str, offset: usize, atomics: &[Range<usize>]) -> usize {
@@ -2508,63 +2404,5 @@ mod tests {
         );
         assert!(!ime_guards_submit(false, Some(now), now + IME_COMMIT_GUARD));
         assert!(!ime_guards_submit(false, None, now));
-    }
-
-    #[test]
-    fn editor_crlf_round_trip_enter_and_delete() {
-        // Detected on set_text, kept through Enter and delete via helpers.
-        let raw = "one\r\ntwo";
-        let crlf = raw.contains("\r\n");
-        let mut content = raw.replace("\r\n", "\n");
-        assert!(crlf);
-        assert_eq!(crlf_view(&content, crlf), raw);
-        // Cursor at end of "one", Enter inserts LF internally.
-        let at = external_to_internal_offset(&content, "one".len());
-        content.insert(at, '\n');
-        assert_eq!(crlf_view(&content, crlf), "one\r\n\r\ntwo");
-        // Delete the first CRLF selected via external (text()) offsets.
-        let start = external_to_internal_offset(&content, 3);
-        let end = external_to_internal_offset(&content, 5);
-        content.replace_range(start..end, "");
-        assert_eq!(crlf_view(&content, crlf), "one\r\ntwo");
-        assert_eq!(crlf_view(&content, false), "one\ntwo");
-    }
-
-    #[test]
-    fn editor_spans_clamp_and_cover_text() {
-        let text = "let x = 1;";
-        let color = gpui::Hsla::default();
-        let run = TextRun {
-            len: text.len(),
-            font: gpui::font("monospace"),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let spans = vec![
-            (2..3, color),
-            (text.len() - 2..text.len() + 100, color),
-            (text.len() + 5..text.len() + 10, color),
-            {
-                let (start, end) = (4, 2);
-                (start..end, color)
-            },
-        ];
-        let runs = editor_runs(text, &spans, run);
-        assert!(runs.iter().all(|run| run.len > 0));
-        assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text.len());
-        assert_eq!(runs[0].len, 2);
-        assert_eq!(runs[1].len, 1);
-    }
-
-    #[test]
-    fn editor_gutter_uses_digits_width() {
-        let digit = px(10.);
-        assert_eq!(gutter_width(digit, 1), px(18.));
-        assert_eq!(gutter_width(digit, 99), px(28.));
-        assert_eq!(gutter_width(digit, 100), px(38.));
-        assert_eq!(line_count("a\nb\n"), 3);
-        assert_eq!(line_count(""), 1);
     }
 }
