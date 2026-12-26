@@ -132,6 +132,7 @@ On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: com
   "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
   "scrollbar": "system",          // "system" (macOS: as in System Settings; Windows, Linux: shown), "always", "never"
   "file_tabs": "tabs",            // "tabs" in the main tab bar, "pane" in a side pane next to the chat
+  "status_bar": "show",           // the bar at the bottom with the model, its context and limits, or "hide"
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
   "ui_font_scale": 1,             // size of the interface, 0.8 to 2; messages and code keep their own sizes

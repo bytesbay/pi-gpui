@@ -702,6 +702,10 @@ settings-file-tabs = File tabs
 settings-file-tabs-about = Where files from the Files panel open.
 settings-file-tabs-tabs = Tabs
 settings-file-tabs-pane = Side pane
+settings-status-bar = Status bar
+settings-status-bar-about = The bar at the bottom with the model, its context and the limits of your plan.
+settings-status-bar-show = Show
+settings-status-bar-hide = Hide
 settings-fonts = Fonts
 settings-interface-font = Interface font
 settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.
@@ -894,6 +898,16 @@ until-hours = { $hours } hr { $minutes } min
 until-days = { $days } d { $hours } h
 # The limits of a subscription plan.
 limit-weekly = weekly limit
+limit-monthly = monthly limit
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Monthly
+status-limit-weekly = Weekly
+status-limit-daily = Daily
+status-limit-hours = { $hours }h
+status-usage-context = Context { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Local
+status-usage-tooltip = Click for the details
 limit-daily = daily limit
 limit-hours = { $hours }-hour limit
 limit-minutes = { $minutes }-minute limit

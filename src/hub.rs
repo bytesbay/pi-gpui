@@ -34,7 +34,7 @@ use crate::plugins::{
 use crate::remote_path;
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
-    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Settings, ThemeChoice, ThemeMode,
+    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Settings, StatusBar, ThemeChoice, ThemeMode,
 };
 use crate::setups::{self, PiSetup, SetupKey};
 use crate::text_input::TextInput;
@@ -78,6 +78,7 @@ mod machine_panel;
 mod remote_setups;
 mod search;
 mod setups_page;
+mod status_bar;
 
 pub(crate) use search::thousands;
 
@@ -2545,6 +2546,7 @@ impl HubView {
                 self.report_session_state(&chat, cx);
                 cx.notify();
             }
+            ChatEvent::UsageChanged => cx.notify(),
             ChatEvent::Login { provider } => {
                 // The accounts of the agent folder this chat's pi uses.
                 let key = self.setup_key(chat.read(cx).workspace(), cx);
@@ -5313,6 +5315,20 @@ impl HubView {
             cx,
         );
 
+        let status_bar_control = segmented(
+            "status_bar",
+            StatusBar::OPTIONS
+                .into_iter()
+                .map(|option| {
+                    (
+                        json!(option.setting()),
+                        option.label(),
+                        current.status_bar == option,
+                    )
+                })
+                .collect(),
+            cx,
+        );
         let auto_update_control = segmented(
             "auto_update",
             AutoUpdate::OPTIONS
@@ -5695,6 +5711,11 @@ impl HubView {
             t!("settings-file-tabs").into(),
             t!("settings-file-tabs-about").into(),
             file_tabs_control,
+        ));
+        rows.push(row(
+            t!("settings-status-bar").into(),
+            t!("settings-status-bar-about").into(),
+            status_bar_control,
         ));
         sections.push(section(t!("settings-appearance").into(), rows));
         let rows = vec![
@@ -7026,6 +7047,14 @@ impl Render for HubView {
             },
         };
 
+        let status_bar = self.render_status_bar(corners, cx);
+        let mut dock_corners = corners;
+        if status_bar.is_some() {
+            // The docks no longer reach the corners of the window.
+            dock_corners.bottom_left = px(0.);
+            dock_corners.bottom_right = px(0.);
+        }
+
         let content =
             v_flex()
                 .key_context(KEY_CONTEXT)
@@ -7132,7 +7161,7 @@ impl Render for HubView {
                         .flex()
                         .flex_1()
                         .min_h(px(0.))
-                        .children(self.render_dock(DockSide::Left, corners, cx))
+                        .children(self.render_dock(DockSide::Left, dock_corners, cx))
                         .child(
                             v_flex()
                                 .flex_1()
@@ -7142,9 +7171,10 @@ impl Render for HubView {
                                 .children(notice)
                                 .child(main),
                         )
-                        .children(self.render_file_pane(corners, viewport_width, cx))
-                        .children(self.render_dock(DockSide::Right, corners, cx)),
+                        .children(self.render_file_pane(dock_corners, viewport_width, cx))
+                        .children(self.render_dock(DockSide::Right, dock_corners, cx)),
                 )
+                .children(status_bar)
                 .children(
                     self.session_menu
                         .as_ref()

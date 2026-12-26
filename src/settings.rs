@@ -99,6 +99,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // or "pane" in a pane of their own next to the main area.
   "file_tabs": "tabs",
 
+  // The bar at the bottom of the window with the model, its context and the
+  // limits of the plan: "show" or "hide".
+  "status_bar": "show",
+
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
   "content_max_width": 820,
@@ -133,6 +137,7 @@ pub struct Settings {
     pub ui_font_scale: f32,
     pub scrollbar: ScrollbarShow,
     pub file_tabs: FileTabsPlacement,
+    pub status_bar: StatusBar,
     pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
@@ -158,6 +163,7 @@ impl Default for Settings {
             ui_font_scale: 1.,
             scrollbar: ScrollbarShow::System,
             file_tabs: FileTabsPlacement::Tabs,
+            status_bar: StatusBar::Show,
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
@@ -229,6 +235,10 @@ impl Settings {
                 .as_str()
                 .and_then(FileTabsPlacement::from_setting)
                 .unwrap_or(defaults.file_tabs),
+            status_bar: value["status_bar"]
+                .as_str()
+                .and_then(StatusBar::from_setting)
+                .unwrap_or(defaults.status_bar),
             auto_update: value["auto_update"]
                 .as_str()
                 .and_then(AutoUpdate::from_setting)
@@ -629,6 +639,37 @@ impl FileTabsPlacement {
         match self {
             Self::Tabs => t!("settings-file-tabs-tabs"),
             Self::Pane => t!("settings-file-tabs-pane"),
+        }
+    }
+}
+
+/// The bar at the bottom of the window (`"status_bar"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusBar {
+    Show,
+    Hide,
+}
+
+impl StatusBar {
+    pub const OPTIONS: [Self; 2] = [Self::Show, Self::Hide];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::Hide => "hide",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Show => t!("settings-status-bar-show"),
+            Self::Hide => t!("settings-status-bar-hide"),
         }
     }
 }

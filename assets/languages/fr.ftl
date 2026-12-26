@@ -691,6 +691,10 @@ settings-file-tabs = Onglets de fichiers
 settings-file-tabs-about = Où s’ouvrent les fichiers du panneau Fichiers.
 settings-file-tabs-tabs = Onglets
 settings-file-tabs-pane = Panneau latéral
+settings-status-bar = Barre d’état
+settings-status-bar-about = La barre du bas avec le modèle, son contexte et les limites de votre abonnement.
+settings-status-bar-show = Afficher
+settings-status-bar-hide = Masquer
 settings-fonts = Polices
 settings-interface-font = Police de l’interface
 settings-interface-font-about = Famille de police de toute l’interface. ".SystemUIFont" est la police du système.
@@ -883,6 +887,16 @@ until-hours = { $hours } h { $minutes } min
 until-days = { $days } j { $hours } h
 # The limits of a subscription plan.
 limit-weekly = limite hebdomadaire
+limit-monthly = limite mensuelle
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Mensuel
+status-limit-weekly = Hebdo
+status-limit-daily = Jour
+status-limit-hours = { $hours } h
+status-usage-context = Contexte { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Local
+status-usage-tooltip = Cliquez pour voir les détails
 limit-daily = limite quotidienne
 limit-hours = limite de { $hours } heures
 limit-minutes = limite de { $minutes } minutes

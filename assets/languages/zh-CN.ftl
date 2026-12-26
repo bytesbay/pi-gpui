@@ -643,6 +643,10 @@ settings-file-tabs = 文件标签页
 settings-file-tabs-about = 从文件面板打开的文件显示在哪里。
 settings-file-tabs-tabs = 标签页
 settings-file-tabs-pane = 侧边窗格
+settings-status-bar = 状态栏
+settings-status-bar-about = 窗口底部的状态栏，显示模型、上下文和套餐限额。
+settings-status-bar-show = 显示
+settings-status-bar-hide = 隐藏
 settings-fonts = 字体
 settings-interface-font = 界面字体
 settings-interface-font-about = 整个界面使用的字体。".SystemUIFont" 表示系统字体。
@@ -816,6 +820,16 @@ until-hours = { $hours } 小时 { $minutes } 分钟
 until-days = { $days } 天 { $hours } 小时
 # The limits of a subscription plan.
 limit-weekly = 每周限额
+limit-monthly = 每月限额
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = 月度
+status-limit-weekly = 每周
+status-limit-daily = 每日
+status-limit-hours = { $hours } 小时
+status-usage-context = 上下文 { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = 本地
+status-usage-tooltip = 点击查看详情
 limit-daily = 每日限额
 limit-hours = { $hours } 小时限额
 limit-minutes = { $minutes } 分钟限额

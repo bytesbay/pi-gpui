@@ -670,6 +670,10 @@ settings-file-tabs = ファイルタブ
 settings-file-tabs-about = ファイルパネルから開いたファイルを表示する場所です。
 settings-file-tabs-tabs = タブ
 settings-file-tabs-pane = サイドペイン
+settings-status-bar = ステータスバー
+settings-status-bar-about = ウインドウ下部のバー。モデル、コンテキスト、プランの上限を表示します。
+settings-status-bar-show = 表示
+settings-status-bar-hide = 非表示
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
@@ -860,6 +864,16 @@ until-hours = { $hours }時間 { $minutes }分
 until-days = { $days }日 { $hours }時間
 # サブスクリプションプランの制限。
 limit-weekly = 週間制限
+limit-monthly = 月間制限
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = 月間
+status-limit-weekly = 週間
+status-limit-daily = 日間
+status-limit-hours = { $hours }時間
+status-usage-context = コンテキスト { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = ローカル
+status-usage-tooltip = クリックして詳細を表示
 limit-daily = 1日の制限
 limit-hours = { $hours }時間の制限
 limit-minutes = { $minutes }分の制限

@@ -700,6 +700,10 @@ settings-file-tabs = Вкладки файлов
 settings-file-tabs-about = Где открываются файлы из панели файлов.
 settings-file-tabs-tabs = Вкладки
 settings-file-tabs-pane = Боковая панель
+settings-status-bar = Нижняя строка
+settings-status-bar-about = Строка внизу окна: модель, её контекст и лимиты подписки.
+settings-status-bar-show = Показывать
+settings-status-bar-hide = Скрыть
 settings-fonts = Шрифты
 settings-interface-font = Шрифт интерфейса
 settings-interface-font-about = Шрифт всего интерфейса. ".SystemUIFont" означает системный шрифт.
@@ -893,6 +897,16 @@ until-hours = { $hours } ч { $minutes } мин
 until-days = { $days } д { $hours } ч
 # The limits of a subscription plan.
 limit-weekly = недельный лимит
+limit-monthly = месячный лимит
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Месяц
+status-limit-weekly = Неделя
+status-limit-daily = День
+status-limit-hours = { $hours } ч
+status-usage-context = Контекст { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Локальная
+status-usage-tooltip = Нажмите, чтобы увидеть подробности
 limit-daily = дневной лимит
 limit-hours = лимит на { $hours } ч
 limit-minutes = лимит на { $minutes } мин

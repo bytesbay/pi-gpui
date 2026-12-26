@@ -268,17 +268,24 @@ struct ModelInfo {
     id: SharedString,
     name: SharedString,
     context_window: Option<u64>,
+    /// Runs on this computer or in its network; there is nothing to pay.
+    is_local: bool,
 }
 
 impl ModelInfo {
     fn from_value(value: &Value) -> Option<Self> {
         let provider = value["provider"].as_str()?;
         let id = value["id"].as_str()?;
+        let is_local = value["baseUrl"]
+            .as_str()
+            .is_some_and(usage::is_local_endpoint)
+            || usage::is_local_provider_name(provider);
         Some(Self {
             provider: SharedString::from(provider.to_string()),
             id: SharedString::from(id.to_string()),
             name: SharedString::from(value["name"].as_str().unwrap_or(id).to_string()),
             context_window: value["contextWindow"].as_u64(),
+            is_local,
         })
     }
 
@@ -311,10 +318,27 @@ pub enum ChatStatus {
     Stopped,
 }
 
+/// What the bar at the bottom of the window shows about a session.
+pub struct UsageSnapshot {
+    pub model: SharedString,
+    pub provider: SharedString,
+    pub is_local: bool,
+    pub subscription: bool,
+    /// Share of the context window in use, once pi knows it.
+    pub context: Option<f32>,
+    /// pi compacts soon, or the window is almost full.
+    pub context_is_short: bool,
+    /// Name and used percent.
+    pub limits: Vec<(String, f32)>,
+    pub cost: f64,
+}
+
 /// Semantic changes the sidebar cares about. Streaming text does not emit.
 pub enum ChatEvent {
     /// Title, session file or running state changed.
     Changed,
+    /// The model, its context, the plan limits or the cost changed.
+    UsageChanged,
     /// pi finished all automatic work; the session file is up to date.
     Settled,
     /// `/new`: start a new session in the same project.
@@ -783,6 +807,8 @@ pub struct ChatView {
     last_speed: Option<Speed>,
     usage_stats: Option<usage::Stats>,
     usage_extra: Option<usage::Extra>,
+    /// Plan limits from an extension the person installed.
+    reported_limits: Option<usage::Reported>,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     _reserve_task: Task<()>,
@@ -997,6 +1023,7 @@ impl ChatView {
             last_speed: None,
             usage_stats: None,
             usage_extra: None,
+            reported_limits: None,
             compaction_reserve: None,
             _reserve_task: Task::ready(()),
             usage_open: false,
@@ -1866,6 +1893,12 @@ impl ChatView {
     fn apply_batch(&mut self, batch: Vec<JsonlMessage>, cx: &mut Context<Self>) {
         let previous_len = self.rows.len();
         let summary_before = (self.is_running(), self.title(), self.session_file.clone());
+        let usage_before = (
+            self.model.clone(),
+            self.usage_stats.clone(),
+            self.usage_extra.clone(),
+            self.reported_limits.clone(),
+        );
         let mut changed = Vec::new();
         let mut settled = false;
         self.forward_to_plugins(&batch, cx);
@@ -1916,6 +1949,16 @@ impl ChatView {
         }
         if summary_before != (self.is_running(), self.title(), self.session_file.clone()) {
             cx.emit(ChatEvent::Changed);
+        }
+        if usage_before
+            != (
+                self.model.clone(),
+                self.usage_stats.clone(),
+                self.usage_extra.clone(),
+                self.reported_limits.clone(),
+            )
+        {
+            cx.emit(ChatEvent::UsageChanged);
         }
         if settled || std::mem::take(&mut self.forked) || std::mem::take(&mut self.bash_settled) {
             cx.emit(ChatEvent::Settled);
@@ -2543,7 +2586,54 @@ impl ChatView {
         }
     }
 
-    fn toggle_usage(&mut self, cx: &mut Context<Self>) {
+    pub fn usage_snapshot(&self) -> Option<UsageSnapshot> {
+        let model = self.model.as_ref()?;
+        let stats = self.usage_stats.as_ref();
+        let context = stats.and_then(usage::Stats::context_fraction);
+        let now = usage::now_ms();
+        Some(UsageSnapshot {
+            model: model.name.clone(),
+            provider: model.provider.clone(),
+            is_local: model.is_local,
+            subscription: self
+                .usage_extra
+                .as_ref()
+                .is_some_and(|extra| extra.subscription),
+            context,
+            context_is_short: context.is_some_and(|used| self.context_is_short(used)),
+            limits: self
+                .plan_limits()
+                .iter()
+                // A window that has started again: how much is used is unknown.
+                .filter(|limit| limit.resets_at.is_none_or(|at| at > now))
+                .map(|limit| (limit.short_name(), limit.used_percent))
+                .collect(),
+            cost: stats.map_or(0., |stats| stats.cost),
+        })
+    }
+
+    /// The plan limits of the model in use. An extension that asks the
+    /// provider knows more than the headers of the last answer.
+    fn plan_limits(&self) -> &[usage::PlanLimit] {
+        let reported = self
+            .reported_limits
+            .as_ref()
+            .filter(|reported| {
+                self.model
+                    .as_ref()
+                    .is_some_and(|model| model.provider.as_ref() == reported.provider)
+            })
+            .map(|reported| reported.limits.as_slice())
+            .filter(|limits| !limits.is_empty());
+        let from_headers = || {
+            self.usage_extra
+                .as_ref()
+                .map_or(&[][..], |extra| &extra.limits)
+        };
+        reported.unwrap_or_else(from_headers)
+    }
+
+    pub fn toggle_usage(&mut self, cx: &mut Context<Self>) {
         if self.usage_open {
             self.close_usage(cx);
             return;
@@ -3610,7 +3700,7 @@ impl ChatView {
         }
     }
 
-    fn toggle_model_picker(
+    pub fn toggle_model_picker(
         &mut self,
         _: &ToggleModelPicker,
         window: &mut Window,
@@ -3841,6 +3931,11 @@ impl ChatView {
                 if let Some(extra) = record["statusText"].as_str().and_then(usage::Extra::parse) {
                     self.usage_extra = Some(extra);
                 }
+            }
+            "setStatus" if record["statusKey"] == usage::LIMITS_KEY => {
+                self.reported_limits = record["statusText"]
+                    .as_str()
+                    .and_then(usage::Reported::parse);
             }
             // Other statuses, setWidget, setTitle: no UI for them yet.
             _ => {}

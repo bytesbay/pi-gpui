@@ -704,6 +704,10 @@ settings-file-tabs = Karty plików
 settings-file-tabs-about = Gdzie otwierają się pliki z panelu plików.
 settings-file-tabs-tabs = Karty
 settings-file-tabs-pane = Panel boczny
+settings-status-bar = Pasek stanu
+settings-status-bar-about = Pasek na dole okna: model, jego kontekst i limity abonamentu.
+settings-status-bar-show = Pokaż
+settings-status-bar-hide = Ukryj
 settings-fonts = Czcionki
 settings-interface-font = Czcionka interfejsu
 settings-interface-font-about = Krój czcionki całego interfejsu. ".SystemUIFont" to czcionka systemowa.
@@ -897,6 +901,16 @@ until-hours = { $hours } godz. { $minutes } min
 until-days = { $days } d { $hours } godz.
 # The limits of a subscription plan.
 limit-weekly = limit tygodniowy
+limit-monthly = limit miesięczny
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Miesiąc
+status-limit-weekly = Tydzień
+status-limit-daily = Dzień
+status-limit-hours = { $hours } godz.
+status-usage-context = Kontekst { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Lokalny
+status-usage-tooltip = Kliknij, aby zobaczyć szczegóły
 limit-daily = limit dzienny
 limit-hours = limit { $hours }-godzinny
 limit-minutes = limit { $minutes }-minutowy
