@@ -1,10 +1,12 @@
-//! A read-only file tab: the file read in the background, shown as text with
-//! syntax highlighting in a virtualized list, or as Markdown or an image.
-//! SVG files also preview as an image, rendered from their source.
+//! A file tab: the file read in the background, shown as text with syntax
+//! highlighting in a virtualized list, or as Markdown or an image. SVG files
+//! also preview as an image, rendered from their source. Text files up to
+//! `MAX_HIGHLIGHTED_BYTES` can be edited in place and saved again.
 
-use std::io::Cursor;
+use std::io::{Cursor, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime};
 
@@ -25,7 +27,10 @@ use crate::text_input::{self, TextInput};
 use crate::ui::prelude::*;
 use crate::ui::{AnimationTicker, SyntaxColors};
 
-actions!(file_view, [CopySelection, NextChange, PreviousChange]);
+actions!(
+    file_view,
+    [CopySelection, NextChange, PreviousChange, SaveFile]
+);
 
 const KEY_CONTEXT: &str = "FileView";
 const FILE_FIND_CONTEXT: &str = "FileFind";
@@ -56,6 +61,10 @@ const GUTTER_GAP: f32 = 10.;
 const CHANGE_STRIP_WIDTH: f32 = 3.;
 /// Extra room beside the widest row when lines scroll sideways.
 const UNWRAPPED_WIDTH_SLACK: f32 = 24.;
+/// Typing pauses longer than this before the editor is highlighted again.
+const EDIT_HIGHLIGHT_DELAY: Duration = Duration::from_millis(150);
+/// Temp files of atomic saves get a fresh number each time.
+static SAVE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -85,6 +94,12 @@ pub fn bind_keys(cx: &mut gpui::App) {
             PreviousChange,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new(&crate::keys::binding("cmd-s"), SaveFile, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            "enter",
+            text_input::Newline,
+            Some(text_input::FILE_EDITOR_CONTEXT),
+        ),
         KeyBinding::new("escape", CloseFind, Some(FILE_FIND_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
     ]);
@@ -106,7 +121,7 @@ struct Dimensions {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Preview {
-    Text(String),
+    Text(String, bool),
     Binary,
     TooLarge {
         bytes: u64,
@@ -373,6 +388,14 @@ enum Step {
     Previous,
 }
 
+/// What the editor shows above the text when editing cannot simply go on.
+#[derive(Clone, Debug, PartialEq)]
+enum FileNotice {
+    DiskChanged { disk: Vec<u8> },
+    DiskGone,
+    SaveFailed(String),
+}
+
 pub struct FileView {
     path: PathBuf,
     state: State,
@@ -387,6 +410,18 @@ pub struct FileView {
     /// The log of HEAD and its stamp when the marks were read. The marks are
     /// read again when it moves, for a commit made outside the app.
     head: Option<(PathBuf, Option<FileStamp>)>,
+    editing: bool,
+    editor: Option<Entity<TextInput>>,
+    /// The bytes the editor's text is compared against before saving.
+    baseline: Vec<u8>,
+    valid_utf8: bool,
+    notice: Option<FileNotice>,
+    /// The user chose to keep their text after the file was deleted.
+    baseline_gone: bool,
+    dirty: bool,
+    highlighted_editor_text: Option<SharedString>,
+    edit_revision: u64,
+    _editor_subscription: Option<Subscription>,
     focus_handle: FocusHandle,
     generation: u64,
     /// Monotonic id of the newest file read; older reads are ignored.
@@ -417,6 +452,7 @@ pub struct FileView {
     _markdown: Task<()>,
     _changes: Task<()>,
     _watch: Task<()>,
+    _edit_highlight: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -452,6 +488,16 @@ impl FileView {
             find: None,
             changes: None,
             head: None,
+            editing: false,
+            editor: None,
+            baseline: Vec::new(),
+            valid_utf8: false,
+            notice: None,
+            baseline_gone: false,
+            dirty: false,
+            highlighted_editor_text: None,
+            edit_revision: 0,
+            _editor_subscription: None,
             focus_handle,
             generation: 0,
             load_id: 0,
@@ -473,6 +519,7 @@ impl FileView {
             _markdown: Task::ready(()),
             _changes: Task::ready(()),
             _watch: Task::ready(()),
+            _edit_highlight: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.request_read(true, cx);
@@ -491,7 +538,7 @@ impl FileView {
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
             let (text_rows, stats) = match &preview {
-                Preview::Text(text) => (
+                Preview::Text(text, _) => (
                     TextRows::new(text, language(&path), &colors),
                     Some(TextStats::new(text)),
                 ),
@@ -587,7 +634,9 @@ impl FileView {
         let path = self.path.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(head) = this.read_with(cx, |this, _| this.head.clone()) else {
+                let Ok((head, guarding)) = this.read_with(cx, |this, _| {
+                    (this.head.clone(), this.editing || this.dirty)
+                }) else {
                     return;
                 };
                 let check = cx.background_spawn({
@@ -597,12 +646,20 @@ impl FileView {
                             let now = FileStamp::check(&log).ok()?;
                             (now != stamp).then_some((log, now))
                         });
-                        (FileStamp::check(&path), moved)
+                        let disk = guarding.then(|| std::fs::read(&path));
+                        (FileStamp::check(&path), moved, disk)
                     }
                 });
-                let (stamp, head_moved) = check.await;
+                let (stamp, head_moved, disk) = check.await;
                 let watched = this.update(cx, |this, cx| {
                     if this.reading {
+                        return;
+                    }
+                    if this.editing || this.dirty {
+                        // Never reload over unsaved text; offer the disk copy instead.
+                        if let Some(disk) = disk {
+                            this.check_disk(disk, cx);
+                        }
                         return;
                     }
                     // Without a connection the text on screen stays.
@@ -623,6 +680,235 @@ impl FileView {
                 cx.background_executor().timer(WATCH_INTERVAL).await;
             }
         })
+    }
+
+    /// Compares a disk read made while editing with the baseline.
+    fn check_disk(&mut self, disk: std::io::Result<Vec<u8>>, cx: &mut Context<Self>) {
+        let next = match disk {
+            Ok(bytes) if bytes == self.baseline => match &self.notice {
+                Some(FileNotice::DiskChanged { .. } | FileNotice::DiskGone) => None,
+                _ => return,
+            },
+            Ok(bytes) => Some(FileNotice::DiskChanged { disk: bytes }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if self.baseline_gone || matches!(self.notice, Some(FileNotice::DiskGone)) {
+                    return;
+                }
+                Some(FileNotice::DiskGone)
+            }
+            Err(_) => return,
+        };
+        if self.notice != next {
+            self.notice = next;
+            cx.notify();
+        }
+    }
+
+    /// File bytes the viewer can edit: text, valid UTF-8, small enough to highlight.
+    fn can_edit(&self) -> bool {
+        matches!(self.state, State::Text)
+            && self.valid_utf8
+            && !crate::remote_path::is_remote(&self.path)
+            && !(self.preview && (is_markdown(&self.path) || is_svg(&self.path)))
+            && self.text.len() <= crate::highlight::MAX_HIGHLIGHTED_BYTES
+    }
+
+    /// Whether the tab has changes that are not saved yet.
+    pub fn is_dirty(&self) -> bool {
+        self.editing && self.dirty
+    }
+
+    fn begin_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing || !self.can_edit() {
+            return;
+        }
+        self.editing = true;
+        self.dirty = false;
+        self.notice = None;
+        self.baseline_gone = false;
+        self.stop_find(cx);
+        self.selection
+            .update(cx, |selection, cx| selection.clear(cx));
+        let text = self.text.clone();
+        let wrap = self.wrap;
+        let editor = cx.new(|cx| {
+            let mut input = TextInput::new("", cx).with_editor();
+            input.set_line_numbers(true, cx);
+            input.set_soft_wrap(wrap, cx);
+            input.set_text(text, cx);
+            input
+        });
+        self._editor_subscription =
+            Some(cx.observe(&editor, |this, _, cx| this.editor_changed(cx)));
+        self.editor = Some(editor.clone());
+        let raw = editor.read(cx).raw_text();
+        self.highlighted_editor_text = Some(raw.clone());
+        self.schedule_editor_highlight(raw, false, cx);
+        window.focus(&editor.read(cx).focus_handle(cx));
+        cx.notify();
+    }
+
+    fn editor_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let (raw, text) = {
+            let editor = editor.read(cx);
+            (editor.raw_text(), editor.text())
+        };
+        let dirty = text.as_bytes() != self.baseline.as_slice();
+        if self.dirty != dirty {
+            self.dirty = dirty;
+            cx.notify();
+        }
+        if self.highlighted_editor_text.as_ref() != Some(&raw) {
+            self.schedule_editor_highlight(raw, true, cx);
+        }
+    }
+
+    fn schedule_editor_highlight(
+        &mut self,
+        text: SharedString,
+        delay: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_revision += 1;
+        let revision = self.edit_revision;
+        let path = self.path.clone();
+        let colors = cx.theme().colors.syntax;
+        self._edit_highlight = cx.spawn(async move |this, cx| {
+            if delay {
+                cx.background_executor().timer(EDIT_HIGHLIGHT_DELAY).await;
+            }
+            let spans = cx
+                .background_spawn({
+                    let text = text.clone();
+                    async move {
+                        crate::highlight::highlight_uncached(
+                            text.as_ref(),
+                            language(&path),
+                            &colors,
+                        )
+                        .unwrap_or_default()
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.edit_revision != revision || !this.editing {
+                    return;
+                }
+                let Some(editor) = this.editor.clone() else {
+                    return;
+                };
+                this.highlighted_editor_text = Some(text);
+                editor.update(cx, |editor, cx| editor.set_spans(spans, cx));
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// Saves the editor's text, unless the file changed on disk since the baseline.
+    pub fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editor.clone() else {
+            return false;
+        };
+        let text = editor.read(cx).text().to_string();
+        match std::fs::read(&self.path) {
+            Ok(disk) if disk != self.baseline => {
+                self.notice = Some(FileNotice::DiskChanged { disk });
+                cx.notify();
+                return false;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !self.baseline_gone {
+                    self.notice = Some(FileNotice::DiskGone);
+                    cx.notify();
+                    return false;
+                }
+            }
+            Err(error) => {
+                self.notice = Some(FileNotice::SaveFailed(error.to_string()));
+                cx.notify();
+                return false;
+            }
+        }
+        match write_atomic(&self.path, text.as_bytes()) {
+            Ok(()) => {
+                self.baseline = text.into_bytes();
+                self.baseline_gone = false;
+                self.notice = None;
+                self.dirty = false;
+                self.stamp = FileStamp::read(&self.path);
+                self.request_read(false, cx);
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.notice = Some(FileNotice::SaveFailed(error.to_string()));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Leaves the editor, saving first when there are unsaved changes.
+    fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing && self.dirty && !self.save_now(cx) {
+            return;
+        }
+        self.editing = false;
+        self.editor = None;
+        self._editor_subscription = None;
+        self._edit_highlight = Task::ready(());
+        self.edit_revision += 1;
+        self.notice = None;
+        self.baseline_gone = false;
+        self.dirty = false;
+        self.highlighted_editor_text = None;
+        if matches!(self.state, State::Text) {
+            self.request_read(false, cx);
+        }
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn load_disk(&mut self, disk: Vec<u8>, cx: &mut Context<Self>) {
+        self.baseline = disk.clone();
+        self.baseline_gone = false;
+        self.notice = None;
+        self.valid_utf8 = std::str::from_utf8(&disk).is_ok();
+        let text = String::from_utf8_lossy(&disk).into_owned();
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.set_text(text, cx));
+            let raw = editor.read(cx).raw_text();
+            self.highlighted_editor_text = Some(raw.clone());
+            self.schedule_editor_highlight(raw, false, cx);
+        }
+        self.dirty = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).text().as_bytes() != self.baseline.as_slice());
+        self.request_read(false, cx);
+        cx.notify();
+    }
+
+    fn keep_my_text(&mut self, cx: &mut Context<Self>) {
+        match self.notice.take() {
+            Some(FileNotice::DiskChanged { disk }) => {
+                self.baseline = disk;
+                self.baseline_gone = false;
+                self.dirty = self.editor.as_ref().is_some_and(|editor| {
+                    editor.read(cx).text().as_bytes() != self.baseline.as_slice()
+                });
+            }
+            Some(FileNotice::DiskGone) => {
+                self.baseline_gone = true;
+            }
+            other => self.notice = other,
+        }
+        cx.notify();
     }
 
     fn apply(
@@ -652,7 +938,11 @@ impl FileView {
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         match preview {
-            Preview::Text(text) => {
+            Preview::Text(text, valid_utf8) => {
+                if !self.editing {
+                    self.baseline = text.as_bytes().to_vec();
+                    self.valid_utf8 = valid_utf8;
+                }
                 self.text = SharedString::from(text);
                 self.text_rows = text_rows;
                 self.state = State::Text;
@@ -796,6 +1086,9 @@ impl FileView {
             return;
         }
         self.wrap = wrap;
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.set_soft_wrap(wrap, cx));
+        }
         let top = self.list.logical_scroll_top();
         self.h_scroll.set_offset(point(px(0.), px(0.)));
         self.list.reset(self.text_rows.rows.len());
@@ -917,6 +1210,12 @@ impl FileView {
         });
     }
 
+    fn save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
+        if self.editing {
+            self.save_now(cx);
+        }
+    }
+
     fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selection.read(cx).selected_text() {
             crate::platform::write_clipboard(cx, text);
@@ -924,7 +1223,8 @@ impl FileView {
     }
 
     fn open_find(&mut self, _: &FindInSession, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, State::Text)
+        if self.editing
+            || !matches!(self.state, State::Text)
             || self.text_rows.rows.is_empty()
             || (self.preview && (is_markdown(&self.path) || is_svg(&self.path)))
         {
@@ -1188,6 +1488,9 @@ impl FileView {
     }
 
     fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.editing {
+            return None;
+        }
         let find = self.find.as_ref()?;
         let colors = cx.theme().colors.clone();
         let label = if find.query.is_empty() {
@@ -1305,6 +1608,39 @@ impl FileView {
                     }))
                     .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx)))
             });
+        let edit_controls = if self.editing {
+            h_flex()
+                .gap(px(2.))
+                .child(
+                    Button::new("file-save", t!("file-save"))
+                        .size(ButtonSize::Compact)
+                        .tooltip(Tooltip::with_keys(t!("file-save-hint"), "⌘S"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.save_now(cx);
+                        })),
+                )
+                .child(
+                    Button::new("file-edit-done", t!("file-edit-done"))
+                        .size(ButtonSize::Compact)
+                        .on_click(cx.listener(|this, _, window, cx| this.finish_edit(window, cx))),
+                )
+                .into_any_element()
+        } else {
+            let can_edit = self.can_edit();
+            h_flex()
+                .child(
+                    Button::new("file-edit", t!("file-edit"))
+                        .size(ButtonSize::Compact)
+                        .disabled(!can_edit)
+                        .tooltip(Tooltip::text(if can_edit {
+                            t!("file-edit-hint")
+                        } else {
+                            t!("file-edit-unavailable")
+                        }))
+                        .on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx))),
+                )
+                .into_any_element()
+        };
         h_flex()
             .flex_none()
             .h(ui_px(34., cx))
@@ -1321,17 +1657,104 @@ impl FileView {
                         .truncate(),
                 ),
             )
-            .children(preview_toggle)
+            .when(!self.editing, |this| this.children(preview_toggle))
             .children(wrap_toggle)
-            .child(
-                Button::new("file-open-in-editor", t!("files-open-in-editor"))
-                    .icon(IconName::File)
-                    .on_click(move |_, _, _| crate::platform::open_in_editor(&path)),
-            )
+            .child(edit_controls)
+            .when(!self.editing, |this| {
+                this.child(
+                    Button::new("file-open-in-editor", t!("files-open-in-editor"))
+                        .icon(IconName::File)
+                        .on_click(move |_, _, _| crate::platform::open_in_editor(&path)),
+                )
+            })
             .into_any_element()
     }
 
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notice = self.notice.clone()?;
+        let colors = cx.theme().colors.clone();
+        let text = match &notice {
+            FileNotice::DiskChanged { .. } => t!("file-disk-changed"),
+            FileNotice::DiskGone => t!("file-disk-gone"),
+            FileNotice::SaveFailed(error) => t!("file-save-failed", error = error),
+        };
+        let actions = match notice {
+            FileNotice::DiskChanged { disk } => {
+                let reload = disk.clone();
+                h_flex()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("file-disk-reload", t!("file-disk-reload"))
+                            .size(ButtonSize::Compact)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.load_disk(reload.clone(), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("file-disk-keep", t!("file-disk-keep"))
+                            .size(ButtonSize::Compact)
+                            .on_click(cx.listener(|this, _, _, cx| this.keep_my_text(cx))),
+                    )
+                    .into_any_element()
+            }
+            FileNotice::DiskGone => h_flex()
+                .gap(px(6.))
+                .child(
+                    Button::new("file-disk-keep", t!("file-disk-keep"))
+                        .size(ButtonSize::Compact)
+                        .on_click(cx.listener(|this, _, _, cx| this.keep_my_text(cx))),
+                )
+                .into_any_element(),
+            FileNotice::SaveFailed(_) => h_flex()
+                .child(
+                    Button::new("file-notice-ok", t!("file-notice-ok"))
+                        .size(ButtonSize::Compact)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .min_h(ui_px(30., cx))
+                .px(px(12.))
+                .gap(px(8.))
+                .items_center()
+                .border_b_1()
+                .border_color(colors.warning)
+                .bg(colors.warning.opacity(0.12))
+                .child(
+                    Icon::new(IconName::Warning)
+                        .size(IconSize::Small)
+                        .color(Color::Warning),
+                )
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        Label::new(text)
+                            .size(LabelSize::Small)
+                            .color(Color::Default)
+                            .truncate(),
+                    ),
+                )
+                .child(actions)
+                .into_any_element(),
+        )
+    }
+
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.editing
+            && let Some(editor) = self.editor.clone()
+        {
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .size_full()
+                .child(editor)
+                .into_any_element();
+        }
         let wrap = self.wrap;
         let widths = match self.state {
             State::Text => self.text_widths(window, cx),
@@ -1570,6 +1993,9 @@ impl FileView {
             }
             State::Text => {
                 let mut facts: Vec<String> = size.into_iter().collect();
+                if self.editing {
+                    facts.push(t!("file-edited"));
+                }
                 // A Markdown or SVG preview shows no text statistics.
                 if self.preview && (is_markdown(&self.path) || is_svg(&self.path)) {
                     return facts;
@@ -1676,6 +2102,7 @@ impl Render for FileView {
         v_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::save_file))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(|this, _: &NextChange, _, cx| this.change_step(Step::Next, cx)))
@@ -1690,6 +2117,7 @@ impl Render for FileView {
             .size_full()
             .text_color(colors.text)
             .child(self.render_toolbar(cx))
+            .children(self.render_notice(cx))
             .child(self.render_body(window, cx))
             .children(self.render_footer(cx))
     }
@@ -1859,7 +2287,56 @@ fn read_preview(path: &Path) -> Preview {
     if bytes.contains(&0) {
         return Preview::Binary;
     }
-    Preview::Text(String::from_utf8_lossy(&bytes).into_owned())
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => Preview::Text(text.to_string(), true),
+        Err(_) => Preview::Text(String::from_utf8_lossy(&bytes).into_owned(), false),
+    }
+}
+
+/// Writes `bytes` to `path` through a temp file in the same folder, so a crash
+/// or a full disk never leaves a half-written file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let directory = target.parent().unwrap_or(Path::new("."));
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let permissions = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    let mut attempt = 0u32;
+    loop {
+        let counter = SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = directory.join(format!(
+            ".{name}.pi-gpui-{}-{counter}-{attempt}.tmp",
+            std::process::id()
+        ));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let mut result = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if result.is_ok()
+            && let Some(permissions) = permissions.clone()
+        {
+            result = std::fs::set_permissions(&temp, permissions);
+        }
+        if result.is_ok() {
+            result = std::fs::rename(&temp, &target);
+        }
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        return result;
+    }
 }
 
 fn read_image(path: &Path, length: u64) -> Preview {
@@ -2206,7 +2683,10 @@ mod tests {
         let directory = temp_dir("preview");
         let text = directory.join("notes.txt");
         std::fs::write(&text, "hello\nworld\n").unwrap();
-        assert_eq!(read_preview(&text), Preview::Text("hello\nworld\n".into()));
+        assert_eq!(
+            read_preview(&text),
+            Preview::Text("hello\nworld\n".into(), true)
+        );
         let binary = directory.join("image.bin");
         std::fs::write(&binary, b"abc\0def").unwrap();
         assert_eq!(read_preview(&binary), Preview::Binary);
@@ -2222,7 +2702,7 @@ mod tests {
         let source =
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>\n";
         std::fs::write(&svg, source).unwrap();
-        assert_eq!(read_preview(&svg), Preview::Text(source.into()));
+        assert_eq!(read_preview(&svg), Preview::Text(source.into(), true));
         assert!(matches!(
             read_preview(&directory.join("missing.txt")),
             Preview::Failed(_)
@@ -2232,6 +2712,36 @@ mod tests {
             read_preview(&directory),
             Preview::Failed("not a regular file".into())
         );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn atomic_save_replaces_the_file_and_keeps_permissions() {
+        let directory = temp_dir("save");
+        let file = directory.join("notes.txt");
+        std::fs::write(&file, "old\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        write_atomic(&file, b"new\ntext\n").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new\ntext\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o640);
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains("pi-gpui"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let created = directory.join("created.txt");
+        write_atomic(&created, b"one\n").unwrap();
+        assert_eq!(std::fs::read(&created).unwrap(), b"one\n");
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -2247,9 +2757,10 @@ mod tests {
         for (name, bytes, rows) in cases {
             let file = directory.join(name);
             std::fs::write(&file, bytes).unwrap();
-            let Preview::Text(text) = read_preview(&file) else {
+            let Preview::Text(text, valid_utf8) = read_preview(&file) else {
                 panic!("{name} is not text");
             };
+            assert_eq!(valid_utf8, name != "latin1.txt", "{name}");
             let text_rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
             assert_eq!(text_rows.rows, rows.to_vec(), "{name}");
             assert_eq!(text_rows.spans.len(), rows.len(), "{name}");
