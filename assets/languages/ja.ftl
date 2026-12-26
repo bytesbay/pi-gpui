@@ -560,6 +560,14 @@ changes-title = HEAD に対する作業ツリー
 changes-refresh = 更新
 changes-could-not-run-git = git を実行できませんでした: { $error }
 changes-git-exited-with = git が終了しました（{ $status }）
+changes-review-add-comment = この行にレビューコメントを追加
+changes-review-clear = レビューコメントをすべて削除
+changes-review-comment-placeholder = エージェントへのレビューコメントを入力…
+changes-review-count = レビューコメント { $count } 件
+changes-review-delete = コメントを削除
+changes-review-edit = コメントを編集
+changes-review-save = 保存
+changes-review-send = エージェントに送信
 
 ## ファイルパネル
 

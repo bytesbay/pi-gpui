@@ -584,6 +584,19 @@ changes-title = Drzewo robocze względem HEAD
 changes-refresh = Odśwież
 changes-could-not-run-git = nie udało się uruchomić git: { $error }
 changes-git-exited-with = git zakończył działanie: { $status }
+changes-review-add-comment = Dodaj komentarz recenzji do tej linii
+changes-review-clear = Wyczyść wszystkie komentarze
+changes-review-comment-placeholder = Napisz komentarz recenzji dla agenta…
+changes-review-count =
+    { $count ->
+        [one] { $count } komentarz
+        [few] { $count } komentarze
+       *[many] { $count } komentarzy
+    }
+changes-review-delete = Usuń komentarz
+changes-review-edit = Edytuj komentarz
+changes-review-save = Zapisz
+changes-review-send = Wyślij do agenta
 
 ## The Files panel
 

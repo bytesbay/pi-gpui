@@ -140,6 +140,7 @@ fn main() {
         chat::bind_keys(cx);
         file_tree::bind_keys(cx);
         file_view::bind_keys(cx);
+        diff::bind_keys(cx);
         hub::bind_keys(cx);
         cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);
         // Windows users close a window with Alt+F4; the custom title bar does

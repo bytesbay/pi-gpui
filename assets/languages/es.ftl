@@ -574,6 +574,18 @@ changes-title = Árbol de trabajo respecto a HEAD
 changes-refresh = Actualizar
 changes-could-not-run-git = no se pudo ejecutar git: { $error }
 changes-git-exited-with = git terminó con { $status }
+changes-review-add-comment = Añadir comentario de revisión en esta línea
+changes-review-clear = Borrar todos los comentarios
+changes-review-comment-placeholder = Escribe un comentario de revisión para el agente…
+changes-review-count =
+    { $count ->
+        [one] 1 comentario de revisión
+       *[other] { $count } comentarios de revisión
+    }
+changes-review-delete = Eliminar comentario
+changes-review-edit = Editar comentario
+changes-review-save = Guardar
+changes-review-send = Enviar al agente
 
 ## The Files panel
 

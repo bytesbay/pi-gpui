@@ -536,6 +536,14 @@ changes-title = 工作区与 HEAD 的差异
 changes-refresh = 刷新
 changes-could-not-run-git = 无法运行 git：{ $error }
 changes-git-exited-with = git 已退出：{ $status }
+changes-review-add-comment = 在此行添加审查意见
+changes-review-clear = 清空所有审查意见
+changes-review-comment-placeholder = 输入要发送给智能体的审查意见…
+changes-review-count = { $count } 条审查意见
+changes-review-delete = 删除意见
+changes-review-edit = 编辑意见
+changes-review-save = 保存
+changes-review-send = 发送给智能体
 
 ## The Files panel
 

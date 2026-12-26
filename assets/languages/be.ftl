@@ -585,6 +585,14 @@ changes-title = Працоўнае дрэва адносна HEAD
 changes-refresh = Абнавіць
 changes-could-not-run-git = не ўдалося запусціць git: { $error }
 changes-git-exited-with = git завяршыўся: { $status }
+changes-review-add-comment = Дадаць каментарый рэўю да гэтага радка
+changes-review-clear = Ачысціць усе каментарыі
+changes-review-comment-placeholder = Напішыце каментарый рэўю для агента…
+changes-review-count = Каментарыяў: { $count }
+changes-review-delete = Выдаліць каментарый
+changes-review-edit = Рэдагаваць каментарый
+changes-review-save = Захаваць
+changes-review-send = Адправіць агенту
 
 ## The Files panel
 
