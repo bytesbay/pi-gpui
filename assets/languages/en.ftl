@@ -98,6 +98,9 @@ hub-new-session = New session
 hub-close-question = Close "{ $title }"?
 hub-close-about = pi is still working in this session. Closing it stops the run. The session itself is kept.
 hub-close = Close
+hub-stop-pi = Stop pi
+hub-stop-question = Stop pi in "{ $title }"?
+hub-stop = Stop
 hub-cancel = Cancel
 hub-projects-not-saved = Could not save the project list: { $error }
 hub-close-all-sessions = Close all sessions
@@ -289,10 +292,25 @@ chat-no-models-match = No models match
 chat-thinking-level = Thinking
 chat-change-model = Change model
 chat-to-stop = to stop
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = to queue
 chat-steer-the-run = Steer the run
+chat-queued-header = Queued ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = Queued ({ $count }), sent after your next message
+chat-queue-steer-now = Steer now
+chat-queue-send-now = Send now
+chat-queue-edit = Edit queued message
+chat-queue-remove = Remove from queue
 chat-send = Send
+chat-bash-already-running = A shell command is already running. Press Esc to stop it first.
+chat-bash-cancelled = Command cancelled.
+chat-bash-exit-code = Exited with code { $code }
+chat-run-shell-command = Run shell command
 chat-stop = Stop
 chat-compact-context = Compact context
+chat-attach-files = Attach files or folders
+chat-attach-prompt = Attach
 chat-loading-session-history = Loading session history…
 chat-ready = Ready
 chat-empty-hint = Describe a task below. Enter sends it to pi.
@@ -300,6 +318,9 @@ chat-provider-error = Provider error
 chat-response-interrupted = Response interrupted.
 chat-hide-output = Hide output
 chat-show-output = Show output
+chat-hide-details = Hide details
+chat-show-details = Show details
+chat-show-in-full = Show in full
 chat-hide-summary = Hide summary
 chat-show-summary = Show summary
 chat-hide-thought = Hide thought
@@ -446,6 +467,9 @@ log-cut-and-gone = pi cut this output, and its full log file is gone.
 log-no-output-yet = No output yet…
 log-no-output = No output.
 log-copy-the-log = Copy the log
+log-call = Call
+log-output = Output
+log-copy-the-call = Copy the call
 log-open-in-editor = Open in editor
 log-close = Close
 
@@ -666,6 +690,10 @@ settings-file-tabs = File tabs
 settings-file-tabs-about = Where files from the Files panel open.
 settings-file-tabs-tabs = Tabs
 settings-file-tabs-pane = Side pane
+settings-status-bar = Status bar
+settings-status-bar-about = The bar at the bottom with the model, its context and the limits of your plan.
+settings-status-bar-show = Show
+settings-status-bar-hide = Hide
 settings-fonts = Fonts
 settings-interface-font = Interface font
 settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.
@@ -858,6 +886,16 @@ until-hours = { $hours } hr { $minutes } min
 until-days = { $days } d { $hours } h
 # The limits of a subscription plan.
 limit-weekly = weekly limit
+limit-monthly = monthly limit
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Monthly
+status-limit-weekly = Weekly
+status-limit-daily = Daily
+status-limit-hours = { $hours }h
+status-usage-context = Context { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Local
+status-usage-tooltip = Click for the details
 limit-daily = daily limit
 limit-hours = { $hours }-hour limit
 limit-minutes = { $minutes }-minute limit
@@ -895,15 +933,83 @@ setups-projects = { $count ->
 setups-extras = Variables: { $variables }, arguments: { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Accounts of
-status-usage-unlimited = Unlimited
-status-usage-local = Local
-status-usage-unlimited-local = Unlimited (local)
-status-usage-context = Context { $percent }%
-status-usage-tokens = { $tokens } tok
-status-usage-tooltip = Click to toggle detailed usage breakdown
-limit-monthly = monthly limit
-limit-quota = quota limit
-status-limit-monthly = Monthly
-status-limit-weekly = Weekly
-status-limit-daily = Daily
-status-limit-quota = Quota
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Other machines
+remote-about = pi runs on another machine and the app connects to it with ssh. pi goes on working there when you close the app or lose the connection. Signing in with ssh must work without a password. On the first connection the app puts a small helper program into ~/.pi-gpui on that machine; deleting the folder removes it.
+remote-new = Add machine
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Address for ssh
+remote-field-pi-placeholder = pi, as found on that machine
+remote-connected = Connected to { $host }
+remote-connecting = Connecting to { $host }…
+remote-installing = Setting up { $host }…
+remote-retry = Connect again
+remote-reload = Reload pi and the open sessions on this machine
+remote-goes-on = pi goes on working on { $host }. The green dot in the sidebar shows it; you can stop it there.
+remote-add-project = Add project
+remote-no-projects = No projects yet
+remote-folder-placeholder = Folder on that machine
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Add a project on { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = no pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = Status, sessions and updates of this machine
+# Under a number: how many pi processes there do this.
+machine-panel-working = Working
+machine-panel-asking = Waiting for you
+machine-panel-idle = Idle
+machine-panel-system = System
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = Running for
+# Busy cores on average over the last minute.
+machine-panel-load = Load
+machine-panel-load-of = { $load } of { $cores } cores
+machine-panel-memory = Memory used
+machine-panel-disk-free = Disk free
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } of { $total }
+machine-panel-days = { $days } d { $hours } h
+machine-panel-hours = { $hours } h { $minutes } min
+machine-panel-minutes = { $minutes } min
+machine-panel-check = Check for updates
+machine-panel-reload = Reload pi
+machine-panel-old-helper = The helper on this machine is from an older version of the app. It is replaced when you press Reload pi while nothing is working here.
+
+remote-not-a-folder = That is not a folder.
+remote-offline-title = No connection to { $host }
+remote-chip-offline = { $host }: no connection
+remote-try-in-a-terminal = Try it in a terminal
+remote-setups-not-a-list = "remote_setups" must be a list of setups.
+remote-setups-no-host = Setup { $number } in "remote_setups" has no "host" that ssh can use, so it is left out.
+remote-upload-failed = { $file } could not be copied to { $host }: { $error }
+remote-upload-folder = { $file } is a folder. Only files can be attached to a session on another machine.
+remote-upload-too-big = { $file } is too big to attach. Files up to 100 MB can be copied to another machine.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = No connection. pi goes on working on { $host }; connecting again…
+remote-chat-sending = Sending
+remote-chat-cut-off = pi stopped while there was no connection, before it was done. Tell it to go on.
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = No connection to { $host }: { $reason }
+machine-no-answer = { $host } does not answer.
+machine-lost = The connection to { $host } was lost.
+machine-no-login = { $host } refused to sign in. ssh must work with a key, without a password.
+machine-unknown-host-key = ssh does not know the key of { $host } yet. Connect once with ssh in a terminal and confirm it.
+machine-no-ssh = ssh could not be started: { $error }
+machine-other-version = { $host } has a helper of another version of the app that is still working. Update the app on both computers.
+machine-unknown-system = { $host } runs { $system }. pi can run there for the app only on macOS and Linux (x86_64 and arm64).
+machine-program-missing = The helper for { $target } is missing from this build of the app.
+machine-install-failed = The helper could not be started on { $host }.
+machine-pi-gone = pi stopped while there was no connection, for example because the machine was restarted. The session is saved; reload it to go on.
+
+# After "pi stopped": why.
+machine-pi-taken = This session was opened in another window or on another computer.
+machine-wrong-project = This project is on a machine that no setup names any more.
+pi-not-found-there = pi was not found on { $host }. Install it there, or set its path in Settings.

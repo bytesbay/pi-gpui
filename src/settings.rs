@@ -76,6 +76,15 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   //   }
   // ],
 
+  // Setups on other machines: pi runs there, reached with "ssh <host>" (a
+  // name from ~/.ssh/config or user@address; signing in must work without a
+  // password). The folders are on that machine, and pi goes on working when
+  // the app is closed. "agent_dir", "executable", "env" and "args" work as
+  // above, with paths of that machine.
+  // "remote_setups": [
+  //   { "name": "Server", "host": "me@example.com", "projects": ["~/code/site"] }
+  // ],
+
   // Font of the interface. ".SystemUIFont" is the system font.
   "ui_font_family": ".SystemUIFont",
 
@@ -89,6 +98,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // Where files opened from the Files panel open: "tabs" in the main tab bar
   // or "pane" in a pane of their own next to the main area.
   "file_tabs": "tabs",
+
+  // The bar at the bottom of the window with the model, its context and the
+  // limits of the plan: "show" or "hide".
+  "status_bar": "show",
 
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
@@ -124,13 +137,16 @@ pub struct Settings {
     pub ui_font_scale: f32,
     pub scrollbar: ScrollbarShow,
     pub file_tabs: FileTabsPlacement,
+    pub status_bar: StatusBar,
     pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
     pub plugin_values: serde_json::Map<String, Value>,
     /// How pi runs for the projects that do not use the default pi.
     pub pi_setups: Vec<PiSetup>,
-    /// What is wrong with entries of `pi_setups`.
+    /// Setups on other machines; their projects are paths there.
+    pub remote_setups: Vec<PiSetup>,
+    /// What is wrong with entries of `pi_setups` and `remote_setups`.
     pub pi_setup_problems: Vec<String>,
 }
 
@@ -147,9 +163,11 @@ impl Default for Settings {
             ui_font_scale: 1.,
             scrollbar: ScrollbarShow::System,
             file_tabs: FileTabsPlacement::Tabs,
+            status_bar: StatusBar::Show,
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
+            remote_setups: Vec::new(),
             pi_setup_problems: Vec::new(),
         }
     }
@@ -166,7 +184,10 @@ impl Settings {
     /// in one setting does not reset the others.
     fn from_json(value: &Value) -> Self {
         let defaults = Self::default();
-        let (pi_setups, pi_setup_problems) = crate::setups::parse(&value["pi_setups"]);
+        let (pi_setups, mut pi_setup_problems) = crate::setups::parse(&value["pi_setups"]);
+        let (remote_setups, problems) =
+            crate::setups::parse_remote(&value["remote_setups"], &pi_setups);
+        pi_setup_problems.extend(problems);
         let text = |key: &str, fallback: SharedString| {
             value[key]
                 .as_str()
@@ -214,6 +235,10 @@ impl Settings {
                 .as_str()
                 .and_then(FileTabsPlacement::from_setting)
                 .unwrap_or(defaults.file_tabs),
+            status_bar: value["status_bar"]
+                .as_str()
+                .and_then(StatusBar::from_setting)
+                .unwrap_or(defaults.status_bar),
             auto_update: value["auto_update"]
                 .as_str()
                 .and_then(AutoUpdate::from_setting)
@@ -226,19 +251,31 @@ impl Settings {
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
             pi_setups,
+            remote_setups,
             pi_setup_problems,
         }
     }
 
     /// The setup `project` runs on: its name, or `None` for the default one.
     pub fn setup_key(&self, project: &Path) -> SetupKey {
-        crate::setups::of_project(&self.pi_setups, project).map(|setup| setup.name.clone())
+        let setups = if crate::remote_path::is_remote(project) {
+            &self.remote_setups
+        } else {
+            &self.pi_setups
+        };
+        crate::setups::of_project(setups, project).map(|setup| setup.name.clone())
+    }
+
+    /// Every setup of `settings.json`, the local ones first.
+    pub fn all_setups(&self) -> impl Iterator<Item = &PiSetup> {
+        self.pi_setups.iter().chain(&self.remote_setups)
     }
 
     /// How the setup `key` runs pi. A setup that is gone from the file runs
     /// as the default one.
     pub fn launch(&self, key: &SetupKey) -> Launch {
         crate::setups::named(&self.pi_setups, key)
+            .or_else(|| crate::setups::named(&self.remote_setups, key))
             .map(|setup| setup.launch.clone())
             .unwrap_or_default()
     }
@@ -454,6 +491,13 @@ pub fn init(cx: &mut App) {
     apply_theme(cx);
 }
 
+/// Reads the file again although it did not change: what it means did (the
+/// home folder of another machine became known).
+pub fn reload(cx: &mut App) {
+    cx.global_mut::<SettingsFile>().modified = None;
+    reload_if_changed(cx);
+}
+
 fn reload_if_changed(cx: &mut App) {
     // A changed theme file shows at once when it is the theme in use.
     if cx.global_mut::<UserThemes>().refresh() {
@@ -506,11 +550,16 @@ fn reload_if_changed(cx: &mut App) {
                 // Sessions are also looked for where each setup keeps them.
                 crate::sessions::set_setup_launches(
                     settings
-                        .pi_setups
-                        .iter()
+                        .all_setups()
                         .map(|setup| setup.launch.clone())
                         .collect(),
                 );
+                let hosts: Vec<String> = settings
+                    .remote_setups
+                    .iter()
+                    .filter_map(|setup| setup.launch.host.clone())
+                    .collect();
+                crate::machine::keep_only(&hosts);
                 cx.set_global(settings);
                 if theme_changed {
                     apply_theme(cx);
@@ -590,6 +639,37 @@ impl FileTabsPlacement {
         match self {
             Self::Tabs => t!("settings-file-tabs-tabs"),
             Self::Pane => t!("settings-file-tabs-pane"),
+        }
+    }
+}
+
+/// The bar at the bottom of the window (`"status_bar"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusBar {
+    Show,
+    Hide,
+}
+
+impl StatusBar {
+    pub const OPTIONS: [Self; 2] = [Self::Show, Self::Hide];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::Hide => "hide",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Show => t!("settings-status-bar-show"),
+            Self::Hide => t!("settings-status-bar-hide"),
         }
     }
 }
@@ -1270,6 +1350,7 @@ mod tests {
         assert_eq!(
             Settings {
                 pi_setups: Vec::new(),
+                remote_setups: Vec::new(),
                 ..parsed
             },
             Settings::default()

@@ -89,6 +89,9 @@ hub-new-session = 新規セッション
 hub-close-question = 「{ $title }」を閉じますか？
 hub-close-about = pi はまだこのセッションで作業中です。閉じると実行が止まります。セッション自体は保持されます。
 hub-close = 閉じる
+hub-stop-pi = pi を停止
+hub-stop-question = 「{ $title }」の pi を停止しますか？
+hub-stop = 停止
 hub-cancel = キャンセル
 hub-projects-not-saved = プロジェクト一覧を保存できませんでした: { $error }
 hub-close-all-sessions = すべてのセッションを閉じる
@@ -276,10 +279,25 @@ chat-no-models-match = 一致するモデルがありません
 chat-thinking-level = 思考
 chat-change-model = モデルを変更
 chat-to-stop = で停止
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = でキューに追加
 chat-steer-the-run = 実行を操作
+chat-queued-header = キュー ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = キュー ({ $count })、次のメッセージの後に送信されます
+chat-queue-steer-now = 今すぐ割り込み送信
+chat-queue-send-now = 今すぐ送信
+chat-queue-edit = キュー内のメッセージを編集
+chat-queue-remove = キューから削除
 chat-send = 送信
+chat-bash-already-running = シェルコマンドが実行中です。先に Esc で停止してください。
+chat-bash-cancelled = コマンドをキャンセルしました。
+chat-bash-exit-code = 終了コード { $code } で終了
+chat-run-shell-command = シェルコマンドを実行
 chat-stop = 停止
 chat-compact-context = コンテキストを圧縮
+chat-attach-files = ファイルまたはフォルダを添付
+chat-attach-prompt = 添付
 chat-loading-session-history = セッション履歴を読み込み中…
 chat-ready = 準備完了
 chat-empty-hint = 下にタスクを書いてください。Enter で pi に送信します。
@@ -287,6 +305,9 @@ chat-provider-error = プロバイダーエラー
 chat-response-interrupted = 応答が中断されました。
 chat-hide-output = 出力を隠す
 chat-show-output = 出力を表示
+chat-hide-details = 詳細を隠す
+chat-show-details = 詳細を表示
+chat-show-in-full = 全体を表示
 chat-hide-summary = 要約を隠す
 chat-show-summary = 要約を表示
 chat-hide-thought = 思考を隠す
@@ -427,6 +448,9 @@ log-cut-and-gone = pi がこの出力を切り詰め、全体ログファイル�
 log-no-output-yet = まだ出力はありません…
 log-no-output = 出力はありません。
 log-copy-the-log = ログをコピー
+log-call = 呼び出し
+log-output = 出力
+log-copy-the-call = 呼び出しをコピー
 log-open-in-editor = エディターで開く
 log-close = 閉じる
 
@@ -638,6 +662,10 @@ settings-file-tabs = ファイルタブ
 settings-file-tabs-about = ファイルパネルから開いたファイルを表示する場所です。
 settings-file-tabs-tabs = タブ
 settings-file-tabs-pane = サイドペイン
+settings-status-bar = ステータスバー
+settings-status-bar-about = ウインドウ下部のバー。モデル、コンテキスト、プランの上限を表示します。
+settings-status-bar-show = 表示
+settings-status-bar-hide = 非表示
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
@@ -828,6 +856,16 @@ until-hours = { $hours }時間 { $minutes }分
 until-days = { $days }日 { $hours }時間
 # サブスクリプションプランの制限。
 limit-weekly = 週間制限
+limit-monthly = 月間制限
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = 月間
+status-limit-weekly = 週間
+status-limit-daily = 日間
+status-limit-hours = { $hours }時間
+status-usage-context = コンテキスト { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = ローカル
+status-usage-tooltip = クリックして詳細を表示
 limit-daily = 1日の制限
 limit-hours = { $hours }時間の制限
 limit-minutes = { $minutes }分の制限
@@ -864,15 +902,83 @@ setups-projects = { $count ->
 setups-extras = 変数: { $variables }、引数: { $arguments }
 # モデルプロバイダーの一覧の上: 誰のアカウントか。
 setups-providers-of = アカウントの持ち主:
-status-usage-unlimited = 無制限
-status-usage-local = ローカル
-status-usage-unlimited-local = 無制限（ローカル）
-status-usage-context = コンテキスト { $percent }%
-status-usage-tokens = { $tokens } tok
-status-usage-tooltip = クリックして使用量の詳細を表示
-limit-monthly = 月間制限
-limit-quota = クォータ制限
-status-limit-monthly = 月間
-status-limit-weekly = 週間
-status-limit-daily = 日間
-status-limit-quota = 枠
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = ほかのマシン
+remote-about = pi は別のマシンで動き、アプリは ssh で接続します。アプリを閉じたり接続が切れたりしても、pi はそこで作業を続けます。ssh はパスワードなしでログインできる必要があります。初回接続時に、アプリはそのマシンの ~/.pi-gpui に小さな補助プログラムを置きます。削除するにはこのフォルダーを消してください。
+remote-new = マシンを追加
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = ssh のアドレス
+remote-field-pi-placeholder = そのマシンで見つかった pi
+remote-connected = { $host } に接続済み
+remote-connecting = { $host } に接続中…
+remote-installing = { $host } を準備中…
+remote-retry = 再接続
+remote-reload = このマシンの pi と開いているセッションを再読み込み
+remote-goes-on = pi は { $host } で作業を続けます。サイドバーの緑の点が目印で、そこから停止もできます。
+remote-add-project = プロジェクトを追加
+remote-no-projects = プロジェクトはまだありません
+remote-folder-placeholder = そのマシンのフォルダー
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = { $name } にプロジェクトを追加
+# In place of the version in the sidebar; very little room.
+remote-no-pi = pi なし
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = このマシンの状態、セッション、アップデート
+# Under a number: how many pi processes there do this.
+machine-panel-working = 作業中
+machine-panel-asking = 返答待ち
+machine-panel-idle = 待機中
+machine-panel-system = システム
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = 稼働時間
+# Busy cores on average over the last minute.
+machine-panel-load = 負荷
+machine-panel-load-of = { $cores } コア中 { $load }
+machine-panel-memory = 使用中のメモリ
+machine-panel-disk-free = ディスクの空き
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $total } 中 { $part }
+machine-panel-days = { $days } 日 { $hours } 時間
+machine-panel-hours = { $hours } 時間 { $minutes } 分
+machine-panel-minutes = { $minutes } 分
+machine-panel-check = アップデートを確認
+machine-panel-reload = pi を再読み込み
+machine-panel-old-helper = このマシンの補助プログラムは古いバージョンのアプリのものです。何も作業していないときに「pi を再読み込み」を押すと置き換えられます。
+
+remote-not-a-folder = フォルダーではありません。
+remote-offline-title = { $host } に接続していません
+remote-chip-offline = { $host }: 未接続
+remote-try-in-a-terminal = ターミナルで試す
+remote-setups-not-a-list = "remote_setups" はセットアップのリストにしてください。
+remote-setups-no-host = "remote_setups" の { $number } 番目のセットアップには ssh で使える "host" がないため、無視しました。
+remote-upload-failed = { $file } を { $host } にコピーできませんでした: { $error }
+remote-upload-folder = { $file } はフォルダーです。別のマシンのセッションに添付できるのはファイルだけです。
+remote-upload-too-big = { $file } は大きすぎます。別のマシンにコピーできるのは 100 MB までです。
+
+# Above the message field while the connection is lost.
+remote-chat-offline = 接続が切れました。pi は { $host } で作業を続けています。再接続中…
+remote-chat-sending = 送信中
+remote-chat-cut-off = 接続が切れている間に、pi は作業を終える前に停止しました。続けるように伝えてください。
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = { $host } に接続していません: { $reason }
+machine-no-answer = { $host } が応答しません。
+machine-lost = { $host } との接続が切れました。
+machine-no-login = { $host } にログインできませんでした。ssh は鍵を使い、パスワードなしで動く必要があります。
+machine-unknown-host-key = ssh はまだ { $host } の鍵を知りません。ターミナルで一度 ssh 接続して確認してください。
+machine-no-ssh = ssh を起動できませんでした: { $error }
+machine-other-version = { $host } では別バージョンのアプリの補助プログラムがまだ動いています。両方のコンピューターでアプリを更新してください。
+machine-unknown-system = { $host } は { $system } です。アプリが pi を動かせるのは macOS と Linux（x86_64 と arm64）だけです。
+machine-program-missing = このビルドには { $target } 用の補助プログラムが含まれていません。
+machine-install-failed = { $host } で補助プログラムを起動できませんでした。
+machine-pi-gone = 接続がない間に pi が終了しました。マシンの再起動などが考えられます。セッションは保存されています。続けるには再読み込みしてください。
+
+# After "pi stopped": why.
+machine-pi-taken = このセッションは別のウインドウまたは別のコンピューターで開かれました。
+machine-wrong-project = このプロジェクトのマシンは、どのセットアップにもありません。
+pi-not-found-there = { $host } に pi が見つかりません。そこにインストールするか、設定でパスを指定してください。

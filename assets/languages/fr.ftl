@@ -87,6 +87,9 @@ hub-new-session = Nouvelle session
 hub-close-question = Fermer « { $title } » ?
 hub-close-about = pi travaille encore dans cette session. La fermer arrête le travail. La session elle-même est conservée.
 hub-close = Fermer
+hub-stop-pi = Arrêter pi
+hub-stop-question = Arrêter pi dans « { $title } » ?
+hub-stop = Arrêter
 hub-cancel = Annuler
 hub-projects-not-saved = Impossible d’enregistrer la liste des projets : { $error }
 hub-close-all-sessions = Fermer toutes les sessions
@@ -278,10 +281,25 @@ chat-no-models-match = Aucun modèle ne correspond
 chat-thinking-level = Réflexion
 chat-change-model = Changer de modèle
 chat-to-stop = pour arrêter
+# Next to the keys, like "to stop": the message waits until pi is done.
+chat-to-queue = pour mettre en file
 chat-steer-the-run = Guider le travail
+chat-queued-header = En file d’attente ({ $count })
+# After a run was stopped or failed: nothing is sent by itself until then.
+chat-queue-held = En file d’attente ({ $count }), envoi après votre prochain message
+chat-queue-steer-now = Réorienter maintenant
+chat-queue-send-now = Envoyer maintenant
+chat-queue-edit = Modifier le message en file
+chat-queue-remove = Retirer de la file
 chat-send = Envoyer
+chat-bash-already-running = Une commande shell est déjà en cours. Appuyez d’abord sur Échap pour l’arrêter.
+chat-bash-cancelled = Commande annulée.
+chat-bash-exit-code = Terminé avec le code { $code }
+chat-run-shell-command = Exécuter la commande shell
 chat-stop = Arrêter
 chat-compact-context = Compacter le contexte
+chat-attach-files = Joindre des fichiers ou dossiers
+chat-attach-prompt = Joindre
 chat-loading-session-history = Chargement de l’historique de la session…
 chat-ready = Prêt
 chat-empty-hint = Décrivez une tâche ci-dessous. Entrée l’envoie à pi.
@@ -289,6 +307,9 @@ chat-provider-error = Erreur du fournisseur
 chat-response-interrupted = Réponse interrompue.
 chat-hide-output = Masquer la sortie
 chat-show-output = Afficher la sortie
+chat-hide-details = Masquer les détails
+chat-show-details = Afficher les détails
+chat-show-in-full = Afficher en entier
 chat-hide-summary = Masquer le résumé
 chat-show-summary = Afficher le résumé
 chat-hide-thought = Masquer la réflexion
@@ -435,6 +456,9 @@ log-cut-and-gone = pi a tronqué cette sortie, et son fichier journal complet n�
 log-no-output-yet = Pas encore de sortie…
 log-no-output = Aucune sortie.
 log-copy-the-log = Copier le journal
+log-call = Appel
+log-output = Sortie
+log-copy-the-call = Copier l'appel
 log-open-in-editor = Ouvrir dans l’éditeur
 log-close = Fermer
 
@@ -655,6 +679,10 @@ settings-file-tabs = Onglets de fichiers
 settings-file-tabs-about = Où s’ouvrent les fichiers du panneau Fichiers.
 settings-file-tabs-tabs = Onglets
 settings-file-tabs-pane = Panneau latéral
+settings-status-bar = Barre d’état
+settings-status-bar-about = La barre du bas avec le modèle, son contexte et les limites de votre abonnement.
+settings-status-bar-show = Afficher
+settings-status-bar-hide = Masquer
 settings-fonts = Polices
 settings-interface-font = Police de l’interface
 settings-interface-font-about = Famille de police de toute l’interface. ".SystemUIFont" est la police du système.
@@ -847,6 +875,16 @@ until-hours = { $hours } h { $minutes } min
 until-days = { $days } j { $hours } h
 # The limits of a subscription plan.
 limit-weekly = limite hebdomadaire
+limit-monthly = limite mensuelle
+# In the bar at the bottom of the window; very little room.
+status-limit-monthly = Mensuel
+status-limit-weekly = Hebdo
+status-limit-daily = Jour
+status-limit-hours = { $hours } h
+status-usage-context = Contexte { $percent }%
+# In place of the cost: the model runs on this computer.
+status-usage-local = Local
+status-usage-tooltip = Cliquez pour voir les détails
 limit-daily = limite quotidienne
 limit-hours = limite de { $hours } heures
 limit-minutes = limite de { $minutes } minutes
@@ -884,15 +922,83 @@ setups-projects = { $count ->
 setups-extras = Variables : { $variables }, arguments : { $arguments }
 # Above the list of model providers: whose accounts they are.
 setups-providers-of = Comptes de
-status-usage-unlimited = Illimité
-status-usage-local = Local
-status-usage-unlimited-local = Illimité (local)
-status-usage-context = Contexte { $percent }%
-status-usage-tokens = { $tokens } tok
-status-usage-tooltip = Cliquer pour afficher le détail d'utilisation
-limit-monthly = limite mensuelle
-limit-quota = limite de quota
-status-limit-monthly = Mensuel
-status-limit-weekly = Hebdo
-status-limit-daily = Jour
-status-limit-quota = Quota
+
+## Setups on other machines
+
+# Section on the Settings page: machines that run pi for the app, reached with ssh.
+remote-title = Autres machines
+remote-about = pi s’exécute sur une autre machine et l’application s’y connecte par ssh. Si vous fermez l’application ou perdez la connexion, pi continue d’y travailler. La connexion ssh doit fonctionner sans mot de passe. À la première connexion, l’application place un petit programme auxiliaire dans ~/.pi-gpui sur cette machine ; pour le retirer, supprimez ce dossier.
+remote-new = Ajouter une machine
+
+# What comes after "ssh": a name from ~/.ssh/config or user@address.
+remote-field-host = Adresse pour ssh
+remote-field-pi-placeholder = le pi trouvé sur cette machine
+remote-connected = Connecté à { $host }
+remote-connecting = Connexion à { $host }…
+remote-installing = Préparation de { $host }…
+remote-retry = Se reconnecter
+remote-reload = Recharger pi et les sessions ouvertes sur cette machine
+remote-goes-on = pi continue de travailler sur { $host }. Le point vert dans la barre latérale l'indique ; vous pouvez aussi l'y arrêter.
+remote-add-project = Ajouter un projet
+remote-no-projects = Aucun projet pour l’instant
+remote-folder-placeholder = Dossier sur cette machine
+# The dialog that chooses a folder there. $name is the name of the setup.
+remote-folder-title = Ajouter un projet sur { $name }
+# In place of the version in the sidebar; very little room.
+remote-no-pi = pas de pi
+
+# The panel of a machine, opened from its row in the sidebar.
+machine-panel-open = État, sessions et mises à jour de cette machine
+# Under a number: how many pi processes there do this.
+machine-panel-working = En cours
+machine-panel-asking = Vous attendent
+machine-panel-idle = Inactives
+machine-panel-system = Système
+# Since when the machine is on; the value is one of the three times below.
+machine-panel-uptime = Allumée depuis
+# Busy cores on average over the last minute.
+machine-panel-load = Charge
+machine-panel-load-of = { $load } sur { $cores } cœurs
+machine-panel-memory = Mémoire utilisée
+machine-panel-disk-free = Libre sur le disque
+# An amount of memory or disk, like "8 GB of 16 GB".
+machine-panel-of = { $part } sur { $total }
+machine-panel-days = { $days } j { $hours } h
+machine-panel-hours = { $hours } h { $minutes } min
+machine-panel-minutes = { $minutes } min
+machine-panel-check = Rechercher des mises à jour
+machine-panel-reload = Recharger pi
+machine-panel-old-helper = Le programme auxiliaire de cette machine vient d'une version plus ancienne de l'application. Il est remplacé quand vous cliquez sur « Recharger pi » et que rien n'est en cours ici.
+
+remote-not-a-folder = Ce n’est pas un dossier.
+remote-offline-title = Pas de connexion à { $host }
+remote-chip-offline = { $host } : pas de connexion
+remote-try-in-a-terminal = Essayez dans un terminal
+remote-setups-not-a-list = "remote_setups" doit être une liste de configurations.
+remote-setups-no-host = La configuration { $number } de "remote_setups" n’a pas de "host" utilisable par ssh, elle est ignorée.
+remote-upload-failed = Impossible de copier { $file } sur { $host } : { $error }
+remote-upload-folder = { $file } est un dossier. Seuls des fichiers peuvent être joints à une session sur une autre machine.
+remote-upload-too-big = { $file } est trop volumineux. Les fichiers jusqu’à 100 Mo peuvent être copiés sur une autre machine.
+
+# Above the message field while the connection is lost.
+remote-chat-offline = Pas de connexion. pi continue de travailler sur { $host } ; reconnexion…
+remote-chat-sending = Envoi
+remote-chat-cut-off = pi s'est arrêté pendant l'absence de connexion, avant d'avoir fini. Dites-lui de continuer.
+
+# $reason is a sentence from below or ssh's own words.
+machine-not-connected = Pas de connexion à { $host } : { $reason }
+machine-no-answer = { $host } ne répond pas.
+machine-lost = La connexion à { $host } est perdue.
+machine-no-login = { $host } a refusé la connexion. ssh doit fonctionner avec une clé, sans mot de passe.
+machine-unknown-host-key = ssh ne connaît pas encore la clé de { $host }. Connectez-vous une fois par ssh dans un terminal et confirmez-la.
+machine-no-ssh = Impossible de lancer ssh : { $error }
+machine-other-version = Sur { $host }, le programme auxiliaire d’une autre version travaille encore. Mettez l’application à jour sur les deux ordinateurs.
+machine-unknown-system = { $host } utilise { $system }. L’application ne peut y exécuter pi que sous macOS et Linux (x86_64 et arm64).
+machine-program-missing = Le programme auxiliaire pour { $target } manque dans cette version de l’application.
+machine-install-failed = Impossible de lancer le programme auxiliaire sur { $host }.
+machine-pi-gone = pi s’est arrêté pendant l’absence de connexion, par exemple à cause d’un redémarrage de la machine. La session est enregistrée ; rechargez-la pour continuer.
+
+# After "pi stopped": why.
+machine-pi-taken = Cette session a été ouverte dans une autre fenêtre ou sur un autre ordinateur.
+machine-wrong-project = Ce projet est sur une machine qu’aucune configuration ne mentionne plus.
+pi-not-found-there = pi est introuvable sur { $host }. Installez-le là-bas ou indiquez son chemin dans les réglages.
