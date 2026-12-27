@@ -5330,7 +5330,10 @@ impl ChatView {
                 .size(ButtonSize::Medium)
                 .disabled(!has_text || !ready)
                 .loading(self.pending_prompt && !self.running)
-                .tooltip(Tooltip::with_keys(send_tooltip, "Enter"))
+                .tooltip(Tooltip::with_keys(
+                    send_tooltip,
+                    composer_keys::send_label(cx),
+                ))
                 .on_click(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx))),
             );
 
