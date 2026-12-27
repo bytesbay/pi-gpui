@@ -70,17 +70,18 @@ async function askProvider(model: any, ctx: any): Promise<PlanLimit[] | undefine
 	// An API key of Anthropic has no plan.
 	if (model.provider === "anthropic" && !ctx.modelRegistry.isUsingOAuth(model)) return undefined;
 	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
-	if (!auth?.ok || !auth.apiKey) return undefined;
+	const token = auth?.ok ? auth.apiKey || extractBearerToken(auth.headers) : undefined;
+	if (!token) return undefined;
 	// Only where pi sends this key anyway: behind a proxy it is not the provider's.
 	if (new URL(auth.baseUrl ?? model.baseUrl).host !== new URL(provider.url).host) return undefined;
 
 	const headers: Record<string, string> = {};
 	if (model.provider === "anthropic") headers["anthropic-beta"] = "oauth-2025-04-20";
 	if (model.provider === "openai-codex") {
-		const account = extractJwtAccountId(auth.apiKey);
+		const account = extractJwtAccountId(token);
 		if (account) headers["chatgpt-account-id"] = account;
 	}
-	return provider.parse(await get(provider.url, auth.apiKey, headers), model.id);
+	return provider.parse(await get(provider.url, token, headers), model.id);
 }
 
 async function get(url: string, token: string, headers: Record<string, string>): Promise<any> {
@@ -269,6 +270,16 @@ function parseOpenRouterUsage(json: any): PlanLimit[] {
 	const usage = parseNumber(data?.usage);
 	if (!limit || limit <= 0 || usage === undefined) return [];
 	return [{ windowMinutes: 0, label: "Key limit", usedPercent: clampPercent((usage / limit) * 100) }];
+}
+
+function extractBearerToken(headers: Record<string, string> | undefined): string | undefined {
+	if (!headers || typeof headers !== "object") return undefined;
+	for (const [key, value] of Object.entries(headers)) {
+		if (key.toLowerCase() !== "authorization" || typeof value !== "string") continue;
+		const match = value.trim().match(/^Bearer\s+(.+)$/i);
+		if (match?.[1]) return match[1].trim();
+	}
+	return undefined;
 }
 
 function extractJwtAccountId(token: string): string | undefined {
