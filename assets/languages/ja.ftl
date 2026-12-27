@@ -561,6 +561,7 @@ changes-title = HEAD に対する作業ツリー
 changes-refresh = 更新
 changes-unified = 統合
 changes-split = 分割
+changes-split-needs-room = 2 列で表示するにはパネルの幅が足りません
 changes-could-not-run-git = git を実行できませんでした: { $error }
 changes-git-exited-with = git が終了しました（{ $status }）
 changes-review-add-comment = この行にレビューコメントを追加

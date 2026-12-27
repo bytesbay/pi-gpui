@@ -19,7 +19,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::chat::{ChatEvent, ChatStatus, ChatView, DetailsExpanded, TreePreviewHeight};
-use crate::diff::{DiffEvent, DiffPanel};
+use crate::diff::{DiffEvent, DiffPanel, SplitChanges, widened};
 use crate::dock::{DockSide, Docks, PanelKind};
 use crate::drafts;
 use crate::file_tree::{FilesEvent, FilesPanel};
@@ -701,6 +701,11 @@ impl HubView {
         cx.set_global(TreePreviewHeight(
             state_path.as_deref().and_then(load_tree_preview_height),
         ));
+        cx.set_global(SplitChanges(
+            state_path.as_deref().is_some_and(load_split_changes),
+        ));
+        cx.observe_global::<SplitChanges>(|this: &mut Self, cx| this.save(cx))
+            .detach();
         // Set when a drag of the preview in a session tree ends.
         cx.observe_global::<TreePreviewHeight>(|this: &mut Self, cx| this.save(cx))
             .detach();
@@ -766,6 +771,21 @@ impl HubView {
                         panel.update(cx, |panel, cx| panel.review_sent(cx));
                         this.activate(chat, cx);
                     }
+                }
+                DiffEvent::Widen { window_width } => {
+                    let side = this.docks.side_of(PanelKind::Diff);
+                    let other = match side {
+                        DockSide::Left => DockSide::Right,
+                        DockSide::Right => DockSide::Left,
+                    };
+                    let has_pane = this.file_tabs_placement == FileTabsPlacement::Pane
+                        && !this.file_tabs.is_empty();
+                    let pane = if has_pane { FILE_PANE_MIN_WIDTH } else { 0. };
+                    let room = window_width - this.shown_dock_width(other) - MAIN_MIN_WIDTH - pane;
+                    let dock = this.docks.dock_mut(side);
+                    dock.width = widened(dock.width, room.min(side.max_width()));
+                    // The choice of two columns saves the state right after.
+                    cx.notify();
                 }
             },
         )
@@ -2687,6 +2707,7 @@ impl HubView {
         let state = json!({
             "version": 1,
             "expandDetails": cx.global::<DetailsExpanded>().expanded,
+            "splitChanges": cx.global::<SplitChanges>().0,
             "treePreviewHeight": cx.global::<TreePreviewHeight>().0,
             "docks": self.docks.to_json(),
             "filePaneWidth": self.file_pane_width,
@@ -7051,6 +7072,9 @@ impl Render for HubView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let corners = crate::window_frame::content_corners(window);
         let viewport_width = f32::from(window.viewport_size().width);
+        let diff_width = self.docks.dock(self.docks.side_of(PanelKind::Diff)).width;
+        self.diff_panel
+            .update(cx, |panel, _| panel.set_width(diff_width));
         if let Some(provider) = self.pending_login.take() {
             self.show_providers(provider, window, cx);
         }
@@ -7534,6 +7558,14 @@ fn load_expand_details(path: &Path) -> bool {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|state| state["expandDetails"].as_bool())
+        .unwrap_or(false)
+}
+
+fn load_split_changes(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|state| state["splitChanges"].as_bool())
         .unwrap_or(false)
 }
 

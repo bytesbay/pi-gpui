@@ -585,6 +585,7 @@ changes-title = Drzewo robocze względem HEAD
 changes-refresh = Odśwież
 changes-unified = Zintegrowany
 changes-split = Podzielony
+changes-split-needs-room = Panel jest za wąski na dwie kolumny
 changes-could-not-run-git = nie udało się uruchomić git: { $error }
 changes-git-exited-with = git zakończył działanie: { $status }
 changes-review-add-comment = Dodaj komentarz recenzji do tej linii

@@ -575,6 +575,7 @@ changes-title = Working Tree gegen HEAD
 changes-refresh = Aktualisieren
 changes-unified = Einheitlich
 changes-split = Geteilt
+changes-split-needs-room = Für zwei Spalten ist das Panel zu schmal
 changes-could-not-run-git = git konnte nicht ausgeführt werden: { $error }
 changes-git-exited-with = git wurde beendet mit { $status }
 changes-review-add-comment = Review-Kommentar zu dieser Zeile hinzufügen

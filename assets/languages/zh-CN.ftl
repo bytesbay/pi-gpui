@@ -537,6 +537,7 @@ changes-title = 工作区与 HEAD 的差异
 changes-refresh = 刷新
 changes-unified = 统一
 changes-split = 分栏
+changes-split-needs-room = 面板太窄，无法分两栏显示
 changes-could-not-run-git = 无法运行 git：{ $error }
 changes-git-exited-with = git 已退出：{ $status }
 changes-review-add-comment = 在此行添加审查意见

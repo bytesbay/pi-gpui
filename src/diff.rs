@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight,
+    AnyElement, App, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight, Global,
     HighlightStyle, Hsla, KeyBinding, ScrollHandle, SharedString, StyledText, Subscription, Task,
     Window, div, px,
 };
@@ -42,7 +42,21 @@ pub enum DiffEvent {
     /// Send the comments to the active chat; `review_sent` follows when it
     /// took them.
     SendReview(String),
+    /// Two columns were chosen in a panel too narrow for them.
+    Widen { window_width: f32 },
 }
+
+/// Whether the changes show in two columns when there is room, for the whole
+/// app. Remembered by the hub.
+pub struct SplitChanges(pub bool);
+
+impl Global for SplitChanges {}
+
+/// Narrower than this, both columns would be mostly wrapped lines. Zed does
+/// the same (`minimum_split_diff_width`). The left dock gets no wider.
+const SPLIT_MIN_WIDTH: f32 = 480.;
+/// What a narrower panel is widened to, when there is room.
+const SPLIT_WIDTH: f32 = 640.;
 
 /// Lines drawn per file; the rest is summarized. Keeps a huge generated
 /// file from building thousands of elements.
@@ -233,7 +247,8 @@ pub struct DiffPanel {
     next_comment_id: u64,
     active_comment: Option<ActiveComment>,
     expanded: HashSet<String>,
-    layout: DiffLayout,
+    /// Width of the dock the panel is in, set by the hub before it draws.
+    width: f32,
     scroll: ScrollHandle,
     _task: Task<()>,
     animation: AnimationTicker,
@@ -264,7 +279,7 @@ impl DiffPanel {
             next_comment_id: 0,
             active_comment: None,
             expanded: HashSet::new(),
-            layout: DiffLayout::Unified,
+            width: 0.,
             scroll: ScrollHandle::new(),
             _task: Task::ready(()),
             animation: AnimationTicker::default(),
@@ -365,11 +380,32 @@ impl DiffPanel {
         cx.notify();
     }
 
-    fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
-        if self.layout != layout {
-            self.layout = layout;
-            cx.notify();
+    /// The hub draws again when a dock is resized, and this panel with it.
+    pub fn set_width(&mut self, width: f32) {
+        self.width = width;
+    }
+
+    fn is_too_narrow(&self) -> bool {
+        self.width < SPLIT_MIN_WIDTH
+    }
+
+    /// Two columns, if they were chosen and there is room.
+    fn layout(&self, cx: &App) -> DiffLayout {
+        if split_chosen(cx) && !self.is_too_narrow() {
+            DiffLayout::Split
+        } else {
+            DiffLayout::Unified
         }
+    }
+
+    fn choose_split(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.is_too_narrow() {
+            cx.emit(DiffEvent::Widen {
+                window_width: f32::from(window.viewport_size().width),
+            });
+        }
+        cx.set_global(SplitChanges(true));
+        cx.notify();
     }
 
     /// Opens the box under a line. What was typed for another line is kept.
@@ -809,7 +845,7 @@ impl DiffPanel {
             .map(|comment| &comment.place)
             .chain(self.active_comment.iter().map(|active| &active.place))
             .any(|place| place.path == file.path);
-        match self.layout {
+        match self.layout(cx) {
             DiffLayout::Unified => {
                 for (line_ix, ((line, text), spans)) in
                     shown.iter().zip(texts).zip(highlights).enumerate()
@@ -1106,6 +1142,20 @@ impl DiffPanel {
     }
 }
 
+fn split_chosen(cx: &App) -> bool {
+    cx.try_global::<SplitChanges>()
+        .is_some_and(|chosen| chosen.0)
+}
+
+/// The width a dock gets for two columns when it can take `room` at most.
+/// It stays as it is when even that is too narrow.
+pub fn widened(now: f32, room: f32) -> f32 {
+    if room < SPLIT_MIN_WIDTH {
+        return now;
+    }
+    now.max(SPLIT_WIDTH.min(room))
+}
+
 fn render_code_text(text: String, spans: Vec<(Range<usize>, Hsla)>) -> StyledText {
     if text.is_empty() {
         StyledText::new(" ")
@@ -1120,6 +1170,7 @@ fn render_code_text(text: String, spans: Vec<(Range<usize>, Hsla)>) -> StyledTex
     }
 }
 
+/// Lines side by side: a removed block next to the added one after it.
 fn pair_split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
     let mut rows = Vec::with_capacity(lines.len());
     let mut index = 0;
@@ -1216,60 +1267,65 @@ impl Render for DiffPanel {
                     .into_any_element()
             }
         };
-        let toolbar = self.workspace.is_some().then(|| {
-            h_flex()
-                .flex_none()
-                .h(ui_px(30., cx))
-                .pl(px(12.))
-                .pr(px(6.))
-                .gap(px(6.))
-                .border_b_1()
-                .border_color(colors.border_variant)
-                .child(
-                    div().flex_1().min_w(px(0.)).child(
-                        Label::new(self.summary().unwrap_or_else(|| t!("changes-title")))
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(2.))
-                        .child(
-                            Button::new("diff-layout-unified", t!("changes-unified"))
-                                .size(ButtonSize::Compact)
-                                .style(if self.layout == DiffLayout::Unified {
-                                    ButtonStyle::Tinted(TintColor::Accent)
-                                } else {
-                                    ButtonStyle::Subtle
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_layout(DiffLayout::Unified, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("diff-layout-split", t!("changes-split"))
-                                .size(ButtonSize::Compact)
-                                .style(if self.layout == DiffLayout::Split {
-                                    ButtonStyle::Tinted(TintColor::Accent)
-                                } else {
-                                    ButtonStyle::Subtle
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_layout(DiffLayout::Split, cx);
-                                })),
+        let split = split_chosen(cx);
+        let style = |chosen: bool| {
+            if chosen {
+                ButtonStyle::Tinted(TintColor::Accent)
+            } else {
+                ButtonStyle::Subtle
+            }
+        };
+        let toolbar =
+            self.workspace.is_some().then(|| {
+                h_flex()
+                    .flex_none()
+                    .h(ui_px(30., cx))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .gap(px(6.))
+                    .border_b_1()
+                    .border_color(colors.border_variant)
+                    .child(
+                        div().flex_1().min_w(px(0.)).child(
+                            Label::new(self.summary().unwrap_or_else(|| t!("changes-title")))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted)
+                                .truncate(),
                         ),
-                )
-                .child(
-                    IconButton::new("refresh-diff", IconName::Refresh)
-                        .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        .loading(self.refreshing)
-                        .tooltip(Tooltip::text(t!("changes-refresh")))
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                )
-        });
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(2.))
+                            .child(
+                                Button::new("diff-layout-unified", t!("changes-unified"))
+                                    .size(ButtonSize::Compact)
+                                    .style(style(!split))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.set_global(SplitChanges(false));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("diff-layout-split", t!("changes-split"))
+                                    .size(ButtonSize::Compact)
+                                    .style(style(split))
+                                    .when(self.is_too_narrow(), |this| {
+                                        this.tooltip(Tooltip::text(t!("changes-split-needs-room")))
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_split(window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        IconButton::new("refresh-diff", IconName::Refresh)
+                            .size(ButtonSize::Compact)
+                            .icon_size(IconSize::XSmall)
+                            .loading(self.refreshing)
+                            .tooltip(Tooltip::text(t!("changes-refresh")))
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    )
+            });
         let review_tray = self.render_review_tray(cx);
         v_flex()
             .size_full()
@@ -2187,6 +2243,14 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!((place.line, place.lost), (1, false));
         place.follow(&[]);
         assert!(place.lost);
+    }
+
+    #[test]
+    fn a_panel_widens_only_when_there_is_room() {
+        assert_eq!(widened(360., 900.), SPLIT_WIDTH);
+        assert_eq!(widened(360., 500.), 500.);
+        assert_eq!(widened(360., 400.), 360.);
+        assert_eq!(widened(700., 760.), 700.);
     }
 
     #[test]

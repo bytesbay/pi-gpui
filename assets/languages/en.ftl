@@ -586,6 +586,7 @@ changes-title = Working tree against HEAD
 changes-refresh = Refresh
 changes-unified = Unified
 changes-split = Split
+changes-split-needs-room = Two columns need a wider panel
 changes-could-not-run-git = could not run git: { $error }
 changes-git-exited-with = git exited with { $status }
 changes-review-add-comment = Add review comment on this line
