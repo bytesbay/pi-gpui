@@ -26,6 +26,8 @@ gpui::actions!(pi_gpui, [CancelComment]);
 /// The box where a comment on a line is written.
 const COMMENT_CONTEXT: &str = "ReviewComment";
 const LINE_GROUP: &str = "diff-line";
+const SPLIT_LEFT_GROUP: &str = "diff-split-left";
+const SPLIT_RIGHT_GROUP: &str = "diff-split-right";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(
@@ -189,6 +191,25 @@ pub struct Changes {
     pub files: Vec<FileDiff>,
 }
 
+type HighlightSpan = (Range<usize>, Hsla);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DiffLayout {
+    #[default]
+    Unified,
+    Split,
+}
+
+/// One visual row in the side-by-side diff view, indexing into `FileDiff::lines`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SplitRow {
+    Hunk(usize),
+    Pair {
+        left: Option<usize>,
+        right: Option<usize>,
+    },
+}
+
 enum State {
     /// No session is open, so there is no project to look at.
     NoProject,
@@ -212,6 +233,7 @@ pub struct DiffPanel {
     next_comment_id: u64,
     active_comment: Option<ActiveComment>,
     expanded: HashSet<String>,
+    layout: DiffLayout,
     scroll: ScrollHandle,
     _task: Task<()>,
     animation: AnimationTicker,
@@ -242,6 +264,7 @@ impl DiffPanel {
             next_comment_id: 0,
             active_comment: None,
             expanded: HashSet::new(),
+            layout: DiffLayout::Unified,
             scroll: ScrollHandle::new(),
             _task: Task::ready(()),
             animation: AnimationTicker::default(),
@@ -340,6 +363,13 @@ impl DiffPanel {
             self.expanded.insert(path.to_string());
         }
         cx.notify();
+    }
+
+    fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
+        if self.layout != layout {
+            self.layout = layout;
+            cx.notify();
+        }
     }
 
     /// Opens the box under a line. What was typed for another line is kept.
@@ -779,105 +809,156 @@ impl DiffPanel {
             .map(|comment| &comment.place)
             .chain(self.active_comment.iter().map(|active| &active.place))
             .any(|place| place.path == file.path);
-        for (line_ix, ((line, text), spans)) in shown.iter().zip(texts).zip(highlights).enumerate()
-        {
-            let comment_target = line.comment_target();
-            let (sign, background, text_color) = match line.kind {
-                LineKind::Hunk => (
-                    "",
-                    Some(colors.info_background.opacity(0.5)),
-                    colors.text_muted,
-                ),
-                LineKind::Context => (" ", None, colors.text_muted),
-                LineKind::Added => ("+", Some(colors.success.opacity(0.14)), colors.text),
-                LineKind::Removed => ("−", Some(colors.error.opacity(0.14)), colors.text),
-            };
-            let row = h_flex()
-                .group(LINE_GROUP)
-                .items_start()
-                .when_some(background, |this, background| this.bg(background))
-                .child(
-                    div()
-                        .id(("diff-line-number", line_ix))
-                        .relative()
-                        .flex_none()
-                        .w(ui_px(34., cx))
-                        .pr(px(2.))
-                        .text_right()
-                        .text_color(colors.text_placeholder)
-                        .when_some(comment_target, |this, (number, side)| {
-                            let path = path.clone();
-                            let text = line.text.clone();
-                            this.child(number.to_string())
-                                .cursor_pointer()
-                                .tooltip(Tooltip::text(t!("changes-review-add-comment")))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let place = CommentPlace {
-                                        path: path.to_string(),
-                                        line: number,
-                                        side,
-                                        text: text.clone(),
-                                        lost: false,
-                                    };
-                                    this.start_comment(place, window, cx);
-                                }))
-                                // Takes the place of the number under the pointer.
-                                .child(
-                                    h_flex()
-                                        .absolute()
-                                        .inset_0()
-                                        .justify_center()
-                                        .rounded(px(3.))
-                                        .bg(colors.element_background)
-                                        .opacity(0.)
-                                        .group_hover(LINE_GROUP, |style| style.opacity(1.))
-                                        .child(
-                                            Icon::new(IconName::Plus)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Accent),
-                                        ),
-                                )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        // One character of the diff's scaled font.
-                        .w(ui_px(16., cx))
-                        .text_center()
-                        .text_color(colors.text_placeholder)
-                        .child(sign),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .pr(px(6.))
-                        .text_color(text_color)
-                        // Keeps empty lines one line tall.
-                        .child(if text.is_empty() {
-                            StyledText::new(" ")
-                        } else {
-                            StyledText::new(text).with_highlights(spans.into_iter().map(
-                                |(range, color)| {
-                                    let style = HighlightStyle {
-                                        color: Some(color),
-                                        ..HighlightStyle::default()
-                                    };
-                                    (range, style)
-                                },
-                            ))
-                        }),
-                )
-                .into_any_element();
-            lines.push(row);
-            if commented && let Some(target) = comment_target {
-                lines.extend(self.render_comments(
-                    |place| {
-                        !place.lost && place.path == file.path && (place.line, place.side) == target
-                    },
-                    cx,
-                ));
+        match self.layout {
+            DiffLayout::Unified => {
+                for (line_ix, ((line, text), spans)) in
+                    shown.iter().zip(texts).zip(highlights).enumerate()
+                {
+                    let comment_target = line.comment_target();
+                    let (sign, background, text_color) = match line.kind {
+                        LineKind::Hunk => (
+                            "",
+                            Some(colors.info_background.opacity(0.5)),
+                            colors.text_muted,
+                        ),
+                        LineKind::Context => (" ", None, colors.text_muted),
+                        LineKind::Added => ("+", Some(colors.success.opacity(0.14)), colors.text),
+                        LineKind::Removed => ("−", Some(colors.error.opacity(0.14)), colors.text),
+                    };
+                    let comment_place = comment_target.map(|(line_no, side)| CommentPlace {
+                        path: path.to_string(),
+                        line: line_no,
+                        side,
+                        text: line.text.clone(),
+                        lost: false,
+                    });
+                    let row = h_flex()
+                        .group(LINE_GROUP)
+                        .items_start()
+                        .when_some(background, |this, background| this.bg(background))
+                        .child(self.render_line_gutter(
+                            ("diff-line-number", line_ix).into(),
+                            LINE_GROUP,
+                            ui_px(34., cx),
+                            comment_target.map(|(n, _)| n),
+                            comment_place,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_none()
+                                // One character of the diff's scaled font.
+                                .w(ui_px(16., cx))
+                                .text_center()
+                                .text_color(colors.text_placeholder)
+                                .child(sign),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .pr(px(6.))
+                                .text_color(text_color)
+                                // Keeps empty lines one line tall.
+                                .child(render_code_text(text, spans)),
+                        )
+                        .into_any_element();
+                    lines.push(row);
+                    if commented && let Some(target) = comment_target {
+                        lines.extend(self.render_comments(
+                            |place| {
+                                !place.lost
+                                    && place.path == file.path
+                                    && (place.line, place.side) == target
+                            },
+                            cx,
+                        ));
+                    }
+                }
+            }
+            DiffLayout::Split => {
+                for (row_ix, split_row) in pair_split_rows(shown).into_iter().enumerate() {
+                    match split_row {
+                        SplitRow::Hunk(line_ix) => {
+                            lines.push(
+                                h_flex()
+                                    .items_start()
+                                    .bg(colors.info_background.opacity(0.5))
+                                    .px(px(8.))
+                                    .text_color(colors.text_muted)
+                                    .child(render_code_text(
+                                        texts[line_ix].clone(),
+                                        highlights[line_ix].clone(),
+                                    ))
+                                    .into_any_element(),
+                            );
+                        }
+                        SplitRow::Pair { left, right } => {
+                            let left_cell = self.render_split_cell(
+                                ("diff-split-left", row_ix).into(),
+                                SPLIT_LEFT_GROUP,
+                                true,
+                                left.map(|ix| {
+                                    (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
+                                }),
+                                &path,
+                                cx,
+                            );
+                            let right_cell = self.render_split_cell(
+                                ("diff-split-right", row_ix).into(),
+                                SPLIT_RIGHT_GROUP,
+                                false,
+                                right.map(|ix| {
+                                    (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
+                                }),
+                                &path,
+                                cx,
+                            );
+                            lines.push(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .border_r_1()
+                                            .border_color(colors.border_variant)
+                                            .child(left_cell),
+                                    )
+                                    .child(div().flex_1().min_w(px(0.)).child(right_cell))
+                                    .into_any_element(),
+                            );
+                            if commented {
+                                if let Some(ix) = left
+                                    && shown[ix].kind == LineKind::Removed
+                                    && let Some(target) = shown[ix].comment_target()
+                                {
+                                    lines.extend(self.render_comments(
+                                        |place| {
+                                            !place.lost
+                                                && place.path == file.path
+                                                && (place.line, place.side) == target
+                                        },
+                                        cx,
+                                    ));
+                                }
+                                if let Some(ix) = right
+                                    && let Some(target) = shown[ix].comment_target()
+                                {
+                                    lines.extend(self.render_comments(
+                                        |place| {
+                                            !place.lost
+                                                && place.path == file.path
+                                                && (place.line, place.side) == target
+                                        },
+                                        cx,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         v_flex()
@@ -904,6 +985,185 @@ impl DiffPanel {
             })
             .into_any_element()
     }
+
+    fn render_line_gutter(
+        &self,
+        id: ElementId,
+        group: &'static str,
+        width: gpui::Pixels,
+        display_number: Option<u32>,
+        comment_place: Option<CommentPlace>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .w(width)
+            .pr(px(2.))
+            .text_right()
+            .text_color(colors.text_placeholder)
+            .when_some(display_number, |this, number| {
+                this.child(number.to_string())
+            })
+            .when_some(comment_place, |this, place| {
+                this.cursor_pointer()
+                    .tooltip(Tooltip::text(t!("changes-review-add-comment")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_comment(place.clone(), window, cx);
+                    }))
+                    // Takes the place of the number under the pointer.
+                    .child(
+                        h_flex()
+                            .absolute()
+                            .inset_0()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .bg(colors.element_background)
+                            .opacity(0.)
+                            .group_hover(group, |style| style.opacity(1.))
+                            .child(
+                                Icon::new(IconName::Plus)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Accent),
+                            ),
+                    )
+            })
+            .into_any_element()
+    }
+
+    fn render_split_cell(
+        &self,
+        id: ElementId,
+        group: &'static str,
+        is_left: bool,
+        cell: Option<(&DiffLine, &str, &[HighlightSpan])>,
+        path: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let Some((line, text, spans)) = cell else {
+            return h_flex()
+                .size_full()
+                .items_start()
+                .bg(colors.panel_background.opacity(0.45))
+                .child(div().flex_none().w(ui_px(30., cx)))
+                .child(div().flex_1().min_w(px(0.)).child(StyledText::new(" ")))
+                .into_any_element();
+        };
+        let (display_number, comment_target, background, text_color) = match (is_left, line.kind) {
+            (true, LineKind::Removed) => (
+                line.old_line,
+                line.comment_target(),
+                Some(colors.error.opacity(0.14)),
+                colors.text,
+            ),
+            (true, _) => (line.old_line, None, None, colors.text_muted),
+            (false, LineKind::Added) => (
+                line.new_line,
+                line.comment_target(),
+                Some(colors.success.opacity(0.14)),
+                colors.text,
+            ),
+            (false, _) => (
+                line.new_line,
+                line.comment_target(),
+                None,
+                colors.text_muted,
+            ),
+        };
+        let comment_place = comment_target.map(|(line_no, side)| CommentPlace {
+            path: path.to_string(),
+            line: line_no,
+            side,
+            text: line.text.clone(),
+            lost: false,
+        });
+        h_flex()
+            .group(group)
+            .size_full()
+            .items_start()
+            .when_some(background, |this, background| this.bg(background))
+            .child(self.render_line_gutter(
+                id,
+                group,
+                ui_px(30., cx),
+                display_number,
+                comment_place,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .pl(px(4.))
+                    .pr(px(6.))
+                    .text_color(text_color)
+                    .child(render_code_text(text.to_string(), spans.to_vec())),
+            )
+            .into_any_element()
+    }
+}
+
+fn render_code_text(text: String, spans: Vec<(Range<usize>, Hsla)>) -> StyledText {
+    if text.is_empty() {
+        StyledText::new(" ")
+    } else {
+        StyledText::new(text).with_highlights(spans.into_iter().map(|(range, color)| {
+            let style = HighlightStyle {
+                color: Some(color),
+                ..HighlightStyle::default()
+            };
+            (range, style)
+        }))
+    }
+}
+
+fn pair_split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
+    let mut rows = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        match lines[index].kind {
+            LineKind::Hunk => {
+                rows.push(SplitRow::Hunk(index));
+                index += 1;
+            }
+            LineKind::Context => {
+                rows.push(SplitRow::Pair {
+                    left: Some(index),
+                    right: Some(index),
+                });
+                index += 1;
+            }
+            LineKind::Removed => {
+                let removed_start = index;
+                while index < lines.len() && lines[index].kind == LineKind::Removed {
+                    index += 1;
+                }
+                let added_start = index;
+                while index < lines.len() && lines[index].kind == LineKind::Added {
+                    index += 1;
+                }
+                let removed_len = added_start - removed_start;
+                let added_len = index - added_start;
+                for offset in 0..removed_len.max(added_len) {
+                    rows.push(SplitRow::Pair {
+                        left: (offset < removed_len).then_some(removed_start + offset),
+                        right: (offset < added_len).then_some(added_start + offset),
+                    });
+                }
+            }
+            LineKind::Added => {
+                rows.push(SplitRow::Pair {
+                    left: None,
+                    right: Some(index),
+                });
+                index += 1;
+            }
+        }
+    }
+    rows
 }
 
 impl Render for DiffPanel {
@@ -972,6 +1232,34 @@ impl Render for DiffPanel {
                             .color(Color::Muted)
                             .truncate(),
                     ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(2.))
+                        .child(
+                            Button::new("diff-layout-unified", t!("changes-unified"))
+                                .size(ButtonSize::Compact)
+                                .style(if self.layout == DiffLayout::Unified {
+                                    ButtonStyle::Tinted(TintColor::Accent)
+                                } else {
+                                    ButtonStyle::Subtle
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_layout(DiffLayout::Unified, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("diff-layout-split", t!("changes-split"))
+                                .size(ButtonSize::Compact)
+                                .style(if self.layout == DiffLayout::Split {
+                                    ButtonStyle::Tinted(TintColor::Accent)
+                                } else {
+                                    ButtonStyle::Subtle
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_layout(DiffLayout::Split, cx);
+                                })),
+                        ),
                 )
                 .child(
                     IconButton::new("refresh-diff", IconName::Refresh)
@@ -1899,5 +2187,53 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!((place.line, place.lost), (1, false));
         place.follow(&[]);
         assert!(place.lost);
+    }
+
+    #[test]
+    fn split_rows_pair_removed_and_added_blocks() {
+        let diff = parse_diff(
+            "diff --git a/a.rs b/a.rs\n\
+             --- a/a.rs\n\
+             +++ b/a.rs\n\
+             @@ -1,4 +1,5 @@\n\
+             \x20keep\n\
+             -old_a\n\
+             -old_b\n\
+             +new_a\n\
+             \x20mid\n\
+             +tail_a\n\
+             +tail_b\n",
+        );
+        let rows = pair_split_rows(&diff[0].lines);
+        assert_eq!(
+            rows,
+            vec![
+                SplitRow::Hunk(0),
+                SplitRow::Pair {
+                    left: Some(1),
+                    right: Some(1),
+                },
+                SplitRow::Pair {
+                    left: Some(2),
+                    right: Some(4),
+                },
+                SplitRow::Pair {
+                    left: Some(3),
+                    right: None,
+                },
+                SplitRow::Pair {
+                    left: Some(5),
+                    right: Some(5),
+                },
+                SplitRow::Pair {
+                    left: None,
+                    right: Some(6),
+                },
+                SplitRow::Pair {
+                    left: None,
+                    right: Some(7),
+                },
+            ]
+        );
     }
 }
