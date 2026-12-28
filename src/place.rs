@@ -6,7 +6,7 @@
 //! the same meaning and errors either way. Everything blocks: call it from a
 //! background task.
 
-use std::io::{Error, ErrorKind, Read as _, Result, Seek as _, SeekFrom};
+use std::io::{Error, ErrorKind, Read as _, Result, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -216,6 +216,47 @@ pub fn git(directory: &Path, arguments: &[&str]) -> Result<Output> {
     run(
         host,
         json!({ "program": "git", "args": arguments, "cwd": there, "timeout": 30_000 }),
+    )
+}
+
+/// Runs `git apply` in `directory` with `patch` as input. Works locally via
+/// stdin and over ssh by uploading the patch first and removing it afterwards.
+pub fn git_apply(directory: &Path, arguments: &[&str], patch: &[u8]) -> Result<Output> {
+    let Some((host, there)) = remote_path::split(directory) else {
+        let mut command = Command::new("git");
+        command
+            .arg("-C")
+            .arg(directory)
+            .arg("apply")
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        crate::platform::hide_console(&mut command);
+        let mut child = command.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(patch)?;
+        }
+        let output = child.wait_with_output()?;
+        return Ok(Output {
+            success: output.status.success(),
+            status: output.status.to_string(),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        });
+    };
+    let copy = machine::get(host).upload("patch", patch)?;
+    let mut args = vec![
+        "-c".to_string(),
+        "patch=\"$1\"; shift; git apply \"$@\" < \"$patch\"; status=$?; rm -f \"$patch\"; exit $status"
+            .to_string(),
+        "sh".to_string(),
+        copy,
+    ];
+    args.extend(arguments.iter().map(|arg| (*arg).to_string()));
+    run(
+        host,
+        json!({ "program": "/bin/sh", "args": args, "cwd": there, "timeout": 30_000 }),
     )
 }
 
