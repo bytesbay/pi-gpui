@@ -9,7 +9,9 @@ section with what is not a limit:
 - Claude: Opus and Sonnet by themselves when the plan counts them, and extra
   usage (`$12.40 of $50.00`);
 - ChatGPT: the plan and the credits left;
-- OpenRouter: spent today and this month, and what is left on the key.
+- OpenRouter: spent today and this month, and what is left on the key;
+- Kimi Code: monthly coding usage (when separate from total monthly usage) and
+  booster wallet balance and monthly spend.
 
 The app shows the limits of ChatGPT and Claude plans without this plugin, but
 only after an answer, because it reads them from the headers of the answer.

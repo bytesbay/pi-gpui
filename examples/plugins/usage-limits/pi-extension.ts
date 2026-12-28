@@ -83,7 +83,12 @@ type Provider = {
 };
 
 const PROVIDERS: Record<string, Provider> = {
-	"kimi-coding": { url: "https://api.kimi.com/coding/v1/usages", parse: parseKimiUsages },
+	"kimi-coding": {
+		url: "https://api.kimi.com/coding/v1/usages",
+		parse: parseKimiUsages,
+		title: "Kimi Code",
+		rows: kimiRows,
+	},
 	anthropic: {
 		url: "https://api.anthropic.com/api/oauth/usage",
 		parse: parseAnthropicUsage,
@@ -214,6 +219,33 @@ function parseKimiUsages(json: any): PlanLimit[] {
 	}
 
 	return limits;
+}
+
+function kimiRows(json: any): Row[] {
+	const rows: Row[] = [];
+	const usages = json?.usages;
+	// Show the code-only monthly share when `limit_month_total` already took the monthly limit slot.
+	if (usages?.limit_month_total && usages?.limit_month_code) {
+		const ratio = parseNumber(usages.limit_month_code.used_ratio ?? usages.limit_month_code.usedRatio);
+		if (ratio !== undefined) {
+			const pct = clampPercent(ratio <= 1 ? ratio * 100 : ratio);
+			rows.push({ label: "Code, monthly", value: `${Math.round(pct)}%` });
+		}
+	}
+	const wallet = json?.booster_wallet;
+	if (wallet && typeof wallet === "object" && (!wallet.status || wallet.status === "STATUS_ACTIVE")) {
+		const left = formatMoney(wallet.combinedMoneyLeft);
+		if (left) rows.push({ label: "Booster balance", value: left });
+		const usedCents = parseNumber(wallet.monthlyUsed?.priceInCents);
+		if (usedCents !== undefined) {
+			const currency = wallet.monthlyUsed?.currency ?? wallet.monthlyChargeLimit?.currency;
+			const limitCents = parseNumber(wallet.monthlyChargeLimit?.priceInCents);
+			const usedText = formatCents(usedCents, currency);
+			const limitText = limitCents && limitCents > 0 ? ` of ${formatCents(limitCents, currency)}` : "";
+			rows.push({ label: "Booster this month", value: `${usedText}${limitText}` });
+		}
+	}
+	return rows;
 }
 
 function parseAnthropicUsage(json: any): PlanLimit[] {
@@ -369,6 +401,28 @@ function openRouterRows(json: any): Row[] {
 
 function dollars(amount: number): string {
 	return `$${amount.toFixed(2)}`;
+}
+
+function formatMoney(money: any): string | undefined {
+	const cents = parseNumber(money?.priceInCents);
+	return cents !== undefined ? formatCents(cents, money?.currency) : undefined;
+}
+
+function formatCents(cents: number, currency?: string): string {
+	const amount = (cents / 100).toFixed(2);
+	switch (String(currency ?? "").toUpperCase()) {
+		case "USD":
+			return `$${amount}`;
+		case "CNY":
+		case "RMB":
+			return `¥${amount}`;
+		case "EUR":
+			return `€${amount}`;
+		case "":
+			return amount;
+		default:
+			return `${amount} ${String(currency).toUpperCase()}`;
+	}
 }
 
 function extractBearerToken(headers: Record<string, string> | undefined): string | undefined {
