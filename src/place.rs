@@ -220,7 +220,8 @@ pub fn git(directory: &Path, arguments: &[&str]) -> Result<Output> {
 }
 
 /// Runs `git apply` in `directory` with `patch` as input. Works locally via
-/// stdin and over ssh by uploading the patch first and removing it afterwards.
+/// stdin and over ssh by uploading the patch first and removing it afterwards,
+/// with the folder it came in.
 pub fn git_apply(directory: &Path, arguments: &[&str], patch: &[u8]) -> Result<Output> {
     let Some((host, there)) = remote_path::split(directory) else {
         let mut command = Command::new("git");
@@ -248,7 +249,7 @@ pub fn git_apply(directory: &Path, arguments: &[&str], patch: &[u8]) -> Result<O
     let copy = machine::get(host).upload("patch", patch)?;
     let mut args = vec![
         "-c".to_string(),
-        "patch=\"$1\"; shift; git apply \"$@\" < \"$patch\"; status=$?; rm -f \"$patch\"; exit $status"
+        "patch=\"$1\"; shift; git apply \"$@\" < \"$patch\"; status=$?; rm -f \"$patch\"; rmdir \"${patch%/*}\"; exit $status"
             .to_string(),
         "sh".to_string(),
         copy,

@@ -155,25 +155,46 @@ pub struct CommentPlace {
     pub side: CommentSide,
     /// The line itself. Finds it again when the diff changes.
     pub text: String,
+    /// In the staged changes. The same file can be in both sections, and its
+    /// line numbers differ there.
+    pub staged: bool,
     /// The line is not in the diff any more.
     pub lost: bool,
 }
 
 impl CommentPlace {
     /// Looks the line up in a newer diff: the agent changes files while the
-    /// comments wait, and the numbers move.
+    /// comments wait, and the numbers move. A line that was staged meanwhile
+    /// takes its comment along.
     fn follow<'a>(&mut self, files: impl IntoIterator<Item = &'a FileDiff>) {
         let nearest = files
             .into_iter()
             .filter(|file| file.path == self.path)
-            .flat_map(|file| &file.lines)
-            .filter(|line| line.text == self.text)
-            .filter_map(DiffLine::comment_target)
-            .filter(|(_, side)| *side == self.side)
-            .map(|(number, _)| number)
-            .min_by_key(|number| number.abs_diff(self.line));
+            .flat_map(|file| file.lines.iter().map(move |line| (file.staged, line)))
+            .filter(|(_, line)| line.text == self.text)
+            .filter_map(|(staged, line)| Some((staged, line.kind, line.comment_target()?)))
+            .filter(|(_, _, (_, side))| *side == self.side)
+            .min_by_key(|(staged, kind, (number, _))| {
+                (
+                    *staged != self.staged,
+                    // The change itself, not the same line around another one.
+                    *staged != self.staged && *kind == LineKind::Context,
+                    number.abs_diff(self.line),
+                )
+            });
         self.lost = nearest.is_none();
-        self.line = nearest.unwrap_or(self.line);
+        if let Some((staged, _, (number, _))) = nearest {
+            self.staged = staged;
+            self.line = number;
+        }
+    }
+
+    /// Whether this is the line `target` of `file`.
+    fn is_at(&self, file: &FileDiff, target: (u32, CommentSide)) -> bool {
+        !self.lost
+            && self.staged == file.staged
+            && self.path == file.path
+            && (self.line, self.side) == target
     }
 
     fn label(&self) -> String {
@@ -208,10 +229,15 @@ pub struct FileDiff {
 }
 
 impl FileDiff {
-    /// Builds a self-contained unified patch for a single hunk.
+    /// Builds a self-contained unified patch for a single hunk. `None` when
+    /// only the whole file can be staged: a hunk would take the rename along,
+    /// and text that is not UTF-8 was already changed by reading it.
     pub fn hunk_patch(&self, hunk_ix: usize) -> Option<String> {
         let hunk = self.raw_hunks.get(hunk_ix)?;
-        if self.patch_header.is_empty() {
+        if self.patch_header.is_empty()
+            || self.old_path.is_some()
+            || hunk.contains(char::REPLACEMENT_CHARACTER)
+        {
             return None;
         }
         let mut patch = String::with_capacity(self.patch_header.len() + hunk.len() + 1);
@@ -421,22 +447,19 @@ impl DiffPanel {
         };
         let root = changes.root.clone();
         self.staging = true;
+        // This takes the place of a refresh that is still on its way.
+        self.refreshing = false;
         self.stage_error = None;
         let run = cx.background_spawn(async move {
-            action(&root)?;
-            load_changes(&workspace)
+            // Read again after a failure too: pi may have changed the file.
+            (action(&root), load_changes(&workspace))
         });
         self._task = cx.spawn(async move |this, cx| {
-            let result = run.await;
+            let (done, loaded) = run.await;
             this.update(cx, |this, cx| {
                 this.staging = false;
-                match result {
-                    Ok(loaded) => this.apply_loaded(Ok(loaded), cx),
-                    Err(error) => {
-                        this.stage_error = Some(error);
-                        cx.notify();
-                    }
-                }
+                this.stage_error = done.err();
+                this.apply_loaded(loaded, cx);
             })
             .ok();
         });
@@ -647,7 +670,9 @@ impl DiffPanel {
         let comment_count = self
             .review_comments
             .iter()
-            .filter(|comment| comment.place.path == file.path)
+            .filter(|comment| {
+                comment.place.path == file.path && comment.place.staged == file.staged
+            })
             .count();
 
         let stage_label = if staged {
@@ -655,7 +680,7 @@ impl DiffPanel {
         } else {
             t!("changes-stage")
         };
-        let always_show_stage = file.raw_hunks.is_empty();
+        let always_show_stage = file.hunk_patch(0).is_none();
 
         let header = h_flex()
             .group(FILE_GROUP)
@@ -1006,7 +1031,7 @@ impl DiffPanel {
             .iter()
             .map(|comment| &comment.place)
             .chain(self.active_comment.iter().map(|active| &active.place))
-            .any(|place| place.path == file.path);
+            .any(|place| place.path == file.path && place.staged == file.staged);
         let line_id_prefix = if file.staged {
             "diff-staged-line"
         } else {
@@ -1045,6 +1070,7 @@ impl DiffPanel {
                         line: line_no,
                         side,
                         text: line.text.clone(),
+                        staged: file.staged,
                         lost: false,
                     });
                     let row = h_flex()
@@ -1080,14 +1106,7 @@ impl DiffPanel {
                         .into_any_element();
                     lines.push(row);
                     if commented && let Some(target) = comment_target {
-                        lines.extend(self.render_comments(
-                            |place| {
-                                !place.lost
-                                    && place.path == file.path
-                                    && (place.line, place.side) == target
-                            },
-                            cx,
-                        ));
+                        lines.extend(self.render_comments(|place| place.is_at(file, target), cx));
                     }
                 }
             }
@@ -1112,7 +1131,7 @@ impl DiffPanel {
                                 left.map(|ix| {
                                     (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
                                 }),
-                                &path,
+                                file,
                                 cx,
                             );
                             let right_cell = self.render_split_cell(
@@ -1122,7 +1141,7 @@ impl DiffPanel {
                                 right.map(|ix| {
                                     (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
                                 }),
-                                &path,
+                                file,
                                 cx,
                             );
                             lines.push(
@@ -1145,26 +1164,16 @@ impl DiffPanel {
                                     && shown[ix].kind == LineKind::Removed
                                     && let Some(target) = shown[ix].comment_target()
                                 {
-                                    lines.extend(self.render_comments(
-                                        |place| {
-                                            !place.lost
-                                                && place.path == file.path
-                                                && (place.line, place.side) == target
-                                        },
-                                        cx,
-                                    ));
+                                    lines.extend(
+                                        self.render_comments(|place| place.is_at(file, target), cx),
+                                    );
                                 }
                                 if let Some(ix) = right
                                     && let Some(target) = shown[ix].comment_target()
                                 {
-                                    lines.extend(self.render_comments(
-                                        |place| {
-                                            !place.lost
-                                                && place.path == file.path
-                                                && (place.line, place.side) == target
-                                        },
-                                        cx,
-                                    ));
+                                    lines.extend(
+                                        self.render_comments(|place| place.is_at(file, target), cx),
+                                    );
                                 }
                             }
                         }
@@ -1321,7 +1330,7 @@ impl DiffPanel {
         group: &'static str,
         is_left: bool,
         cell: Option<(&DiffLine, &str, &[HighlightSpan])>,
-        path: &SharedString,
+        file: &FileDiff,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
@@ -1356,10 +1365,11 @@ impl DiffPanel {
             ),
         };
         let comment_place = comment_target.map(|(line_no, side)| CommentPlace {
-            path: path.to_string(),
+            path: file.path.clone(),
             line: line_no,
             side,
             text: line.text.clone(),
+            staged: file.staged,
             lost: false,
         });
         h_flex()
@@ -1697,44 +1707,21 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
         Err(GitError::Spawn(error)) => return Err(error),
     };
     let base = head_base(&root).map_err(GitError::message)?;
-    let staged_diff = git(
-        &root,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--cached",
-            "--no-color",
-            "--no-ext-diff",
-            "--find-renames",
-            &base,
-        ],
-    )
-    .map_err(GitError::message)?;
+    let staged_diff = patch_diff(&root, &["--cached", &base])?;
     let mut staged = parse_diff(&staged_diff);
     for file in &mut staged {
         file.staged = true;
     }
     staged.sort_by(|left, right| left.path.cmp(&right.path));
 
-    let unstaged_diff = git(
-        &root,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--find-renames",
-        ],
-    )
-    .map_err(GitError::message)?;
+    let unstaged_diff = patch_diff(&root, &[])?;
     let mut unstaged = parse_diff(&unstaged_diff);
     let untracked = git(&root, &["ls-files", "--others", "--exclude-standard", "-z"])
         .map_err(GitError::message)?;
     for path in untracked.split('\0').filter(|path| !path.is_empty()) {
         unstaged.push(untracked_file(&root, path));
     }
+    unstaged.extend(conflicts(&root, &base)?);
     unstaged.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(Some(Changes {
         root,
@@ -1743,13 +1730,53 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
     }))
 }
 
+/// Files with a merge conflict against HEAD, as they are on disk. The diffs
+/// above have them in a form of their own or not at all. Only a whole file can
+/// be staged, which is how git is told that the conflict is solved.
+fn conflicts(root: &Path, base: &str) -> Result<Vec<FileDiff>, String> {
+    let names =
+        git(root, &["diff", "--name-only", "--diff-filter=U", "-z"]).map_err(GitError::message)?;
+    let mut paths: Vec<&str> = names.split('\0').filter(|path| !path.is_empty()).collect();
+    paths.dedup();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut against = vec![base, "--"];
+    against.extend(paths);
+    let mut files = parse_diff(&patch_diff(root, &against)?);
+    for file in &mut files {
+        file.patch_header.clear();
+    }
+    Ok(files)
+}
+
+/// A diff `git apply` can take back, whatever the person's git settings are:
+/// no other prefixes, no converted text, and lines around each change.
+fn patch_diff(root: &Path, against: &[&str]) -> Result<String, String> {
+    let mut arguments = vec![
+        "--literal-pathspecs",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=3",
+        "--find-renames",
+    ];
+    arguments.extend(against);
+    git(root, &arguments).map_err(GitError::message)
+}
+
 fn apply_hunk(root: &Path, patch: &str, reverse: bool) -> Result<(), String> {
-    let args: &[&str] = if reverse {
-        &["--cached", "--reverse"]
-    } else {
-        &["--cached"]
-    };
-    let output = place::git_apply(root, args, patch.as_bytes()).map_err(|error| {
+    // `apply.whitespace` could refuse the hunk or change it.
+    let mut args = vec!["--cached", "--whitespace=nowarn"];
+    if reverse {
+        args.push("--reverse");
+    }
+    let output = place::git_apply(root, &args, patch.as_bytes()).map_err(|error| {
         if place::is_offline(&error) {
             error.to_string()
         } else {
@@ -1768,25 +1795,25 @@ fn apply_hunk(root: &Path, patch: &str, reverse: bool) -> Result<(), String> {
 }
 
 fn stage_file(root: &Path, path: &str) -> Result<(), String> {
-    git(root, &["add", "--", path])
-        .map(|_| ())
-        .map_err(GitError::message)
+    git_literal(root, &["add", "--", path])
 }
 
 fn unstage_file(root: &Path, path: &str, old_path: Option<&str>) -> Result<(), String> {
     let has_head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
-    if has_head {
-        let mut args = vec!["reset", "-q", "HEAD", "--"];
-        if let Some(old) = old_path {
-            args.push(old);
-        }
-        args.push(path);
-        git(root, &args).map(|_| ()).map_err(GitError::message)
-    } else {
-        git(root, &["rm", "--cached", "-q", "--", path])
-            .map(|_| ())
-            .map_err(GitError::message)
+    if !has_head {
+        return git_literal(root, &["rm", "--cached", "-q", "--", path]);
     }
+    let mut arguments = vec!["reset", "-q", "HEAD", "--"];
+    arguments.extend(old_path);
+    arguments.push(path);
+    git_literal(root, &arguments)
+}
+
+/// `[id].tsx` is a name, not a pattern that also takes `i.tsx`.
+fn git_literal(root: &Path, arguments: &[&str]) -> Result<(), String> {
+    let mut all = vec!["--literal-pathspecs"];
+    all.extend(arguments);
+    git(root, &all).map(|_| ()).map_err(GitError::message)
 }
 
 /// What to diff against: HEAD, or the empty tree in a fresh repository.
@@ -2024,6 +2051,7 @@ fn untracked_file(root: &Path, path: &str) -> FileDiff {
 pub fn parse_diff(output: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut in_hunk = false;
+    let mut skipping = false;
     let mut next_old_line: Option<u32> = None;
     let mut next_new_line: Option<u32> = None;
     for raw_line in output.split_inclusive('\n') {
@@ -2049,6 +2077,14 @@ pub fn parse_diff(output: &str) -> Vec<FileDiff> {
                 patch_header: raw_line.to_string(),
                 raw_hunks: Vec::new(),
             });
+            skipping = false;
+            continue;
+        }
+        // A file with a merge conflict: see `conflicts`.
+        skipping |= ["diff --cc ", "diff --combined ", "* Unmerged path "]
+            .iter()
+            .any(|start| line.starts_with(start));
+        if skipping {
             continue;
         }
         let Some(file) = files.last_mut() else {
@@ -2571,6 +2607,7 @@ Binary files a/logo.png and b/logo.png differ
                 line,
                 side,
                 text: text.into(),
+                staged: false,
                 lost: false,
             },
             body: body.into(),
@@ -2610,6 +2647,7 @@ Binary files a/logo.png and b/logo.png differ
             line: 5,
             side: CommentSide::New,
             text: "added".into(),
+            staged: false,
             lost: false,
         };
         place.follow(&diff(4, " one\n+added\n two\n"));
@@ -2701,30 +2739,32 @@ Binary files a/logo.png and b/logo.png differ
         assert!(diff[0].hunk_patch(1).is_none());
     }
 
+    /// A new repository, and git in it.
+    fn repository(name: &str) -> (PathBuf, impl Fn(&[&str]) -> String + use<>) {
+        let dir = std::env::temp_dir().join(format!("pi-gpui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let there = dir.clone();
+        let run = move |args: &[&str]| {
+            let out = place::git(&there, args).expect("git");
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(out.success, "git {args:?} failed: {error}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        run(&["init", "-q"]);
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("core.autocrlf", "false"),
+        ] {
+            run(&["config", key, value]);
+        }
+        (dir, run)
+    }
+
     #[test]
     fn stages_and_unstages_single_hunks() {
-        let dir = std::env::temp_dir().join(format!(
-            "pi-gpui-stage-hunks-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let run = |args: &[&str]| {
-            let out = place::git(&dir, args).expect("git");
-            assert!(
-                out.success,
-                "git {:?} failed: {}",
-                args,
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-        run(&["init"]);
-        run(&["config", "user.name", "Test"]);
-        run(&["config", "user.email", "test@example.com"]);
-        run(&["config", "core.autocrlf", "false"]);
+        let (dir, run) = repository("stage-hunks");
 
         // Two separated regions in a CRLF file so both LF and Windows CRLF are covered.
         let mut base = String::new();
@@ -2775,5 +2815,136 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(after_unstage.unstaged[0].raw_hunks.len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staging_a_file_takes_its_name_literally() {
+        let (dir, run) = repository("stage-names");
+        let names = ["[id].ts", "i.ts", "d.ts"];
+        let write = |text: &str| {
+            for name in names {
+                std::fs::write(dir.join(name), text).unwrap();
+            }
+        };
+        let staged = || run(&["diff", "--cached", "--name-only"]);
+        write("one\n");
+        // Before the first commit too.
+        run(&["add", "."]);
+        unstage_file(&dir, "[id].ts", None).unwrap();
+        assert_eq!(run(&["ls-files"]), "d.ts\ni.ts\n");
+        run(&["add", "."]);
+        run(&["commit", "-qm", "init"]);
+
+        write("two\n");
+        stage_file(&dir, "[id].ts").unwrap();
+        assert_eq!(staged(), "[id].ts\n");
+        run(&["add", "."]);
+        unstage_file(&dir, "[id].ts", None).unwrap();
+        assert_eq!(staged(), "d.ts\ni.ts\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hunks_stage_whatever_the_git_settings_are() {
+        let (dir, run) = repository("stage-settings");
+        for (key, value) in [
+            ("diff.noprefix", "true"),
+            ("diff.context", "0"),
+            ("apply.whitespace", "fix"),
+            ("diff.up.textconv", "false"),
+        ] {
+            run(&["config", key, value]);
+        }
+        std::fs::write(dir.join(".gitattributes"), "*.txt diff=up\n").unwrap();
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in/a.txt"), "one\ntwo\nthree\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("in/a.txt"), "one\n2  \nthree\n").unwrap();
+
+        let changes = load_changes(&dir).unwrap().unwrap();
+        let patch = changes.unstaged[0].hunk_patch(0).unwrap();
+        apply_hunk(&changes.root, &patch, false).unwrap();
+        assert_eq!(run(&["show", ":in/a.txt"]), "one\n2  \nthree\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hunk_that_would_stage_something_else_is_left_to_the_file() {
+        // Read as UTF-8, the byte of "\u{e9}" in Latin-1 is lost.
+        let (dir, run) = repository("stage-latin1");
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("a.txt"), b"one\ncaf\xe9\n").unwrap();
+        let changes = load_changes(&dir).unwrap().unwrap();
+        assert_eq!(changes.unstaged[0].raw_hunks.len(), 1);
+        assert_eq!(changes.unstaged[0].hunk_patch(0), None);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let renamed = parse_diff(
+            "diff --git a/a.txt b/b.txt\nsimilarity index 90%\nrename from a.txt\n\
+             rename to b.txt\n--- a/a.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-one\n+two\n",
+        );
+        assert_eq!(renamed[0].hunk_patch(0), None);
+    }
+
+    #[test]
+    fn files_with_a_merge_conflict_stay_in_the_list() {
+        let (dir, run) = repository("stage-conflict");
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("a.txt", "one\n");
+        write("b.txt", "one\n");
+        run(&["add", "."]);
+        run(&["commit", "-qm", "init"]);
+        run(&["branch", "-m", "ours"]);
+        run(&["checkout", "-qb", "theirs"]);
+        write("b.txt", "theirs\n");
+        run(&["commit", "-qam", "theirs"]);
+        run(&["checkout", "-q", "ours"]);
+        write("b.txt", "ours\n");
+        run(&["commit", "-qam", "ours"]);
+        assert!(!place::git(&dir, &["merge", "theirs"]).unwrap().success);
+        write("a.txt", "two\n");
+
+        let changes = load_changes(&dir).unwrap().unwrap();
+        assert!(changes.staged.is_empty());
+        let paths: Vec<_> = changes.unstaged.iter().map(|file| &file.path).collect();
+        assert_eq!(paths, ["a.txt", "b.txt"]);
+        // The other file's hunk ends where it should.
+        assert!(changes.unstaged[0].raw_hunks[0].ends_with("-one\n+two\n"));
+        assert!(changes.unstaged[1].additions > 0);
+        assert_eq!(changes.unstaged[1].hunk_patch(0), None);
+        stage_file(&changes.root, "b.txt").unwrap();
+        let solved = load_changes(&dir).unwrap().unwrap();
+        assert_eq!(solved.staged[0].path, "b.txt");
+        assert_eq!(solved.unstaged.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_comment_goes_along_when_its_line_is_staged() {
+        let diff = |staged, body: &str| {
+            let mut files = parse_diff(&format!(
+                "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,3 @@\n{body}"
+            ));
+            files[0].staged = staged;
+            files.remove(0)
+        };
+        let mut place = CommentPlace {
+            path: "a.rs".into(),
+            line: 2,
+            side: CommentSide::New,
+            text: "added".into(),
+            staged: false,
+            lost: false,
+        };
+        let staged = diff(true, " one\n+added\n");
+        let unstaged = diff(false, " one\n+other\n");
+        place.follow([&staged, &unstaged]);
+        assert!(place.staged && !place.lost);
+        // Line 2 of the other section is another line.
+        assert!(place.is_at(&staged, (2, CommentSide::New)));
+        assert!(!place.is_at(&unstaged, (2, CommentSide::New)));
     }
 }
