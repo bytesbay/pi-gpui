@@ -15,8 +15,7 @@ use gpui::{
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ScrollHandle, ShapedLine, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, rgba,
-    size,
+    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -444,7 +443,9 @@ impl TextInput {
         self
     }
 
-    /// Highlights `@` file mentions in the field.
+    /// Highlights `@` file mentions in the field in the theme's color of
+    /// strings: among its colors the one that is never that of a skill or a
+    /// command (see the test in `theme.rs`).
     pub fn with_mentions(mut self) -> Self {
         self.mentions_enabled = true;
         self
@@ -1616,15 +1617,6 @@ fn line_number(digits: usize, number: usize, color: Hsla, window: &Window) -> Op
     lines.into_iter().next()
 }
 
-/// Cyan stays separate from the app accent, including when the user changes it.
-fn mention_color(editor_background: Hsla) -> Hsla {
-    if editor_background.l > 0.5 {
-        rgba(0x006875ff).into()
-    } else {
-        rgba(0x78d7e4ff).into()
-    }
-}
-
 impl TextElement {
     /// The text to shape (content or placeholder) and its style runs.
     fn text_and_runs(&self, window: &Window, cx: &App) -> InputText {
@@ -1677,7 +1669,8 @@ impl TextElement {
             input.chips()
         };
         let colors = &cx.theme().colors;
-        let decorate = input.selected_range.is_empty() && input.marked_range.is_none();
+        // Text that an input method is still composing keeps its own look.
+        let decorate = input.marked_range.is_none();
         let mentions = if decorate {
             input.mention_ranges(&chips)
         } else {
@@ -1689,7 +1682,7 @@ impl TextElement {
             .chain(
                 mentions
                     .iter()
-                    .map(|range| (range, mention_color(colors.editor_background), false)),
+                    .map(|range| (range, colors.syntax.string, false)),
             )
             .collect();
         if decorate {
@@ -2007,22 +2000,16 @@ impl Element for TextElement {
                 chips.extend(quads.into_iter().map(|quad| (quad, *index)));
             }
             for range in mentions {
-                push_pills(
-                    range,
-                    mention_color(colors.editor_background),
-                    false,
-                    &mut mention_pills,
-                );
+                push_pills(range, colors.syntax.string, false, &mut mention_pills);
             }
         }
 
         let mut skill_labels = Vec::new();
-        let caret = input
-            .focus_handle
-            .is_focused(window)
-            .then(|| input.cursor_offset());
+        let selected = &input.selected_range;
+        let focused = input.focus_handle.is_focused(window);
         for (range, run_index) in skills {
-            if caret.is_some_and(|caret| range.start < caret && caret < range.end) {
+            // The command itself while it is edited or part of the selection.
+            if focused && range.start < selected.end && selected.start < range.end {
                 continue;
             }
             let start = layout.position_for_offset(range.start);
