@@ -1704,7 +1704,7 @@ impl TextElement {
                     let color = if command.is_skill {
                         colors.syntax.function
                     } else {
-                        colors.syntax.keyword
+                        colors.text_accent
                     };
                     (&command.range, color, command.is_skill)
                 })

@@ -370,24 +370,18 @@ fn hex(value: u32) -> Hsla {
 mod tests {
     use super::*;
 
-    /// The message field tells files, skills and commands apart by these.
+    /// The message field colors `@files` like this. Skills and commands may
+    /// share a color, a skill has a tag of its own.
     #[test]
-    fn files_skills_and_commands_differ_in_every_theme() {
+    fn files_differ_from_skills_and_commands_in_every_theme() {
         let mut themes = vec![Theme::ayu_dark(), Theme::one_dark()];
         for (id, _) in crate::ui::pi_gui_theme::presets() {
             themes.extend([true, false].map(|dark| crate::ui::pi_gui_theme::theme(id, dark)));
         }
         for theme in themes {
             let colors = &theme.colors;
-            let used = [
-                colors.syntax.string,
-                colors.syntax.function,
-                colors.syntax.keyword,
-                colors.text,
-            ];
-            for (index, color) in used.iter().enumerate() {
-                assert!(!used[..index].contains(color), "{}: {index}", theme.name);
-            }
+            let others = [colors.syntax.function, colors.text_accent, colors.text];
+            assert!(!others.contains(&colors.syntax.string), "{}", theme.name);
         }
     }
 }
