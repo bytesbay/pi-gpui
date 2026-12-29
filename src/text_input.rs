@@ -14,8 +14,9 @@ use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ScrollHandle, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    ScrollHandle, ShapedLine, SharedString, Style, Task, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, rgba,
+    size,
 };
 use unicode_segmentation::*;
 
@@ -443,7 +444,7 @@ impl TextInput {
         self
     }
 
-    /// Highlights `@` file mentions in the field in the accent color, like chips.
+    /// Highlights `@` file mentions in the field.
     pub fn with_mentions(mut self) -> Self {
         self.mentions_enabled = true;
         self
@@ -1551,7 +1552,27 @@ pub struct Commands {
     /// The `!` or `!!` of a shell command, which takes the whole text.
     pub shell: Option<Range<usize>>,
     /// `/name` words, sorted.
-    pub slash: Vec<Range<usize>>,
+    pub slash: Vec<NamedCommand>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedCommand {
+    pub range: Range<usize>,
+    pub is_skill: bool,
+}
+
+struct InputText {
+    text: SharedString,
+    runs: Vec<TextRun>,
+    mentions: Vec<Range<usize>>,
+    /// Native source range and the run containing its glyphs.
+    skills: Vec<(Range<usize>, usize)>,
+}
+
+struct SkillLabel {
+    pill: PaintQuad,
+    label: ShapedLine,
+    origin: Point<Pixels>,
 }
 
 struct PrepaintState {
@@ -1560,8 +1581,8 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
-    /// Highlight pills behind `@` file mentions and `/` commands.
     mention_pills: Vec<PaintQuad>,
+    skill_labels: Vec<SkillLabel>,
 }
 
 /// Room for the line numbers of the editor, 0 in other fields.
@@ -1595,9 +1616,18 @@ fn line_number(digits: usize, number: usize, color: Hsla, window: &Window) -> Op
     lines.into_iter().next()
 }
 
+/// Cyan stays separate from the app accent, including when the user changes it.
+fn mention_color(editor_background: Hsla) -> Hsla {
+    if editor_background.l > 0.5 {
+        rgba(0x006875ff).into()
+    } else {
+        rgba(0x78d7e4ff).into()
+    }
+}
+
 impl TextElement {
     /// The text to shape (content or placeholder) and its style runs.
-    fn text_and_runs(&self, window: &Window, cx: &App) -> (SharedString, Vec<TextRun>) {
+    fn text_and_runs(&self, window: &Window, cx: &App) -> InputText {
         let input = self.input.read(cx);
         let style = window.text_style();
         let (text, color) = if input.content.is_empty() {
@@ -1620,10 +1650,17 @@ impl TextElement {
             strikethrough: None,
         };
         if let Some(editor) = &input.editor {
-            return input.editor_text(editor, run);
+            let (text, runs) = input.editor_text(editor, run);
+            return InputText {
+                text,
+                runs,
+                mentions: Vec::new(),
+                skills: Vec::new(),
+            };
         }
-        let commands = input.commands().cloned().unwrap_or_default();
-        let run = if commands.shell.is_some() {
+        let commands = input.commands();
+        let shell = commands.and_then(|commands| commands.shell.as_ref());
+        let run = if shell.is_some() {
             let family = crate::settings::Settings::get(cx)
                 .buffer_font_family
                 .clone();
@@ -1639,30 +1676,52 @@ impl TextElement {
         } else {
             input.chips()
         };
-        let mentions = input.mention_ranges(&chips);
-        let accent = cx.theme().colors.text_accent;
-        let mut styled: Vec<(Range<usize>, Hsla)> = chips
-            .into_iter()
-            .map(|(range, _)| range)
-            .chain(mentions)
-            .chain(commands.slash)
-            .map(|range| (range, accent))
+        let colors = &cx.theme().colors;
+        let decorate = input.selected_range.is_empty() && input.marked_range.is_none();
+        let mentions = if decorate {
+            input.mention_ranges(&chips)
+        } else {
+            Vec::new()
+        };
+        let mut styled: Vec<_> = chips
+            .iter()
+            .map(|(range, _)| (range, colors.text_accent, false))
+            .chain(
+                mentions
+                    .iter()
+                    .map(|range| (range, mention_color(colors.editor_background), false)),
+            )
             .collect();
-        styled.extend(
-            commands
-                .shell
-                .map(|range| (range, cx.theme().colors.success)),
-        );
+        if decorate {
+            styled.extend(commands.into_iter().flat_map(|commands| {
+                commands.slash.iter().map(|command| {
+                    let color = if command.is_skill {
+                        colors.syntax.function
+                    } else {
+                        colors.syntax.keyword
+                    };
+                    (&command.range, color, command.is_skill)
+                })
+            }));
+            styled.extend(shell.map(|range| (range, colors.success, false)));
+        }
         if !styled.is_empty() && input.marked_range.is_none() {
-            styled.sort_by_key(|(range, _)| range.start);
+            styled.sort_by_key(|(range, _, _)| range.start);
             let mut runs = Vec::new();
+            let mut skills = Vec::new();
             let mut position = 0;
-            for (range, color) in styled {
+            for (range, color, is_skill) in styled {
+                if range.start < position {
+                    continue;
+                }
                 if range.start > position {
                     runs.push(TextRun {
                         len: range.start - position,
                         ..run.clone()
                     });
+                }
+                if is_skill {
+                    skills.push((range.clone(), runs.len()));
                 }
                 runs.push(TextRun {
                     len: range.len(),
@@ -1677,7 +1736,12 @@ impl TextElement {
                     ..run
                 });
             }
-            return (text, runs);
+            return InputText {
+                text,
+                runs,
+                mentions,
+                skills,
+            };
         }
         let runs = match input.marked_range.as_ref() {
             Some(marked) if !input.content.is_empty() && !input.masked => vec![
@@ -1704,7 +1768,12 @@ impl TextElement {
             .collect(),
             _ => vec![run],
         };
-        (text, runs)
+        InputText {
+            text,
+            runs,
+            mentions,
+            skills: Vec::new(),
+        }
     }
 }
 
@@ -1735,7 +1804,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let (text, runs) = self.text_and_runs(window, cx);
+        let InputText { text, runs, .. } = self.text_and_runs(window, cx);
         let input = self.input.read(cx);
         let wrap = input.wraps();
         let gutter = gutter_width(input, window);
@@ -1790,15 +1859,21 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let (text, runs) = self.text_and_runs(window, cx);
+        let InputText {
+            text,
+            mut runs,
+            mentions,
+            skills,
+        } = self.text_and_runs(window, cx);
         let input = self.input.read(cx);
         let bounds = text_bounds(input, bounds, window);
         let wrap_width = input.wraps().then_some(bounds.size.width);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
-        let Ok(lines) = window
-            .text_system()
-            .shape_text(text, font_size, &runs, wrap_width, None)
+        let Ok(lines) =
+            window
+                .text_system()
+                .shape_text(text.clone(), font_size, &runs, wrap_width, None)
         else {
             return PrepaintState {
                 layout: None,
@@ -1806,6 +1881,7 @@ impl Element for TextElement {
                 selections: Vec::new(),
                 chips: Vec::new(),
                 mention_pills: Vec::new(),
+                skill_labels: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
@@ -1890,53 +1966,120 @@ impl Element for TextElement {
             }
         }
 
-        // A rounded tag behind each chip and `@` mention, one per visual row it spans.
+        // Pills only paint around the native text; they never take up layout space.
         let mut chips = Vec::new();
         let mut mention_pills = Vec::new();
         if !input.content.is_empty() {
-            let push_pills = |range: Range<usize>, color: gpui::Hsla, out: &mut Vec<PaintQuad>| {
-                let start = layout.position_for_offset(range.start);
-                let end = layout.position_for_offset(range.end);
-                let mut row_top = start.y;
-                while row_top <= end.y {
-                    let left = if row_top == start.y { start.x } else { px(0.) };
-                    let right = if row_top == end.y {
-                        end.x
-                    } else {
-                        bounds.size.width
-                    };
-                    if right > left {
-                        let pill = Bounds::from_corners(
-                            bounds.origin + point(left - px(2.), row_top + px(1.)),
-                            bounds.origin + point(right + px(2.), row_top + line_height - px(1.)),
-                        );
-                        out.push(gpui::quad(
-                            pill,
-                            px(4.),
-                            color.opacity(0.12),
-                            px(1.),
-                            color.opacity(0.3),
-                            gpui::BorderStyle::Solid,
-                        ));
+            let push_pills =
+                |range: Range<usize>, color: Hsla, attachment: bool, out: &mut Vec<PaintQuad>| {
+                    let start = layout.position_for_offset(range.start);
+                    let end = layout.position_for_offset(range.end);
+                    let mut row_top = start.y;
+                    while row_top <= end.y {
+                        let left = if row_top == start.y { start.x } else { px(0.) };
+                        let right = if row_top == end.y {
+                            end.x
+                        } else {
+                            bounds.size.width
+                        };
+                        if right > left && shown.contains(&row_top) {
+                            let pill = Bounds::from_corners(
+                                bounds.origin + point(left - px(2.), row_top + px(1.)),
+                                bounds.origin
+                                    + point(right + px(2.), row_top + line_height - px(1.)),
+                            );
+                            out.push(gpui::quad(
+                                pill,
+                                px(4.),
+                                color.opacity(if attachment { 0.12 } else { 0.16 }),
+                                px(if attachment { 1. } else { 0. }),
+                                color.opacity(0.3),
+                                gpui::BorderStyle::Solid,
+                            ));
+                        }
+                        row_top += line_height;
                     }
-                    row_top += line_height;
-                }
-            };
+                };
             let input_chips = input.chips();
             for (range, index) in &input_chips {
                 let mut quads = Vec::new();
-                push_pills(range.clone(), colors.text_accent, &mut quads);
+                push_pills(range.clone(), colors.text_accent, true, &mut quads);
                 chips.extend(quads.into_iter().map(|quad| (quad, *index)));
             }
-            if input.marked_range.is_none() {
-                for range in input.mention_ranges(&input_chips) {
-                    push_pills(range, colors.text_accent, &mut mention_pills);
-                }
-                if let Some(commands) = input.commands() {
-                    for range in &commands.slash {
-                        push_pills(range.clone(), colors.text_accent, &mut mention_pills);
-                    }
-                }
+            for range in mentions {
+                push_pills(
+                    range,
+                    mention_color(colors.editor_background),
+                    false,
+                    &mut mention_pills,
+                );
+            }
+        }
+
+        let mut skill_labels = Vec::new();
+        let caret = input
+            .focus_handle
+            .is_focused(window)
+            .then(|| input.cursor_offset());
+        for (range, run_index) in skills {
+            if caret.is_some_and(|caret| range.start < caret && caret < range.end) {
+                continue;
+            }
+            let start = layout.position_for_offset(range.start);
+            let end = layout.position_for_offset(range.end);
+            if start.y != end.y || end.x <= start.x || !shown.contains(&start.y) {
+                continue;
+            }
+            let Some(name) = text[range].strip_prefix("/skill:") else {
+                continue;
+            };
+            let label: SharedString = format!("✧ {name}").into();
+            let run = &mut runs[run_index];
+            let label_run = TextRun {
+                len: label.len(),
+                ..run.clone()
+            };
+            let label = window
+                .text_system()
+                .shape_line(label, font_size, &[label_run], None);
+            if label.width + px(4.) > end.x - start.x {
+                continue;
+            }
+            let origin =
+                bounds.origin + point(start.x + (end.x - start.x - label.width) / 2., start.y);
+            let pill = gpui::quad(
+                Bounds::from_corners(
+                    bounds.origin + point(start.x, start.y + px(1.)),
+                    bounds.origin + point(end.x, start.y + line_height - px(1.)),
+                ),
+                px(4.),
+                run.color.opacity(0.16),
+                px(1.),
+                run.color.opacity(0.26),
+                gpui::BorderStyle::Solid,
+            );
+            skill_labels.push(SkillLabel {
+                pill,
+                label,
+                origin,
+            });
+            run.color = run.color.opacity(0.);
+        }
+        if !skill_labels.is_empty() {
+            // Changing decoration must not affect glyph metrics, wrapping or hit testing.
+            // Keep literal text if GPUI can't reuse the exact original line layouts.
+            if let Ok(painted) = window
+                .text_system()
+                .shape_text(text, font_size, &runs, wrap_width, None)
+                && painted.len() == layout.lines.len()
+                && painted
+                    .iter()
+                    .zip(&layout.lines)
+                    .all(|(painted, raw)| std::sync::Arc::ptr_eq(painted, raw))
+            {
+                layout.lines = painted.into_vec();
+            } else {
+                skill_labels.clear();
             }
         }
 
@@ -1946,6 +2089,7 @@ impl Element for TextElement {
             selections,
             chips,
             mention_pills,
+            skill_labels,
         }
     }
 
@@ -1982,6 +2126,9 @@ impl Element for TextElement {
         for pill in prepaint.mention_pills.drain(..) {
             window.paint_quad(pill);
         }
+        for skill in &prepaint.skill_labels {
+            window.paint_quad(skill.pill.clone());
+        }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
         }
@@ -2007,6 +2154,14 @@ impl Element for TextElement {
                 cx,
             ) {
                 eprintln!("pi-gpui: failed to paint input text: {error}");
+            }
+        }
+        for skill in prepaint.skill_labels.drain(..) {
+            if let Err(error) = skill
+                .label
+                .paint(skill.origin, layout.line_height, window, cx)
+            {
+                eprintln!("pi-gpui: failed to paint a skill label: {error}");
             }
         }
         if is_editor {

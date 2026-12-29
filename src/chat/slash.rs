@@ -10,11 +10,12 @@
 //! then does what pi does for the one at the start, and puts each skill's
 //! instructions before the message.
 
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 use serde_json::Value;
+
+use crate::text_input::NamedCommand;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Source {
@@ -224,26 +225,29 @@ pub(super) fn matching(commands: &[SlashCommand], query: &str) -> Vec<usize> {
 
 /// Where `text` names commands that will run: the word it starts with, and
 /// skills anywhere. Only whole names count, so `/tmp/x` stays plain text.
-pub(super) fn named_ranges(text: &str, commands: &[SlashCommand]) -> Vec<Range<usize>> {
+pub(super) fn named_ranges(text: &str, commands: &[SlashCommand]) -> Vec<NamedCommand> {
     let mut ranges = Vec::new();
     let mut position = 0;
+    let leading_space = text.len() - text.trim_start().len();
     for word in text.split_inclusive(char::is_whitespace) {
         let start = position;
         position += word.len();
         let Some(name) = word.trim_end().strip_prefix('/') else {
             continue;
         };
-        let is_first = text[..start].trim().is_empty();
+        let is_first = start == leading_space;
         let name = match name.strip_prefix("skill:") {
             // A comma or a bracket after it belongs to the sentence.
             Some(skill) => &name[.."skill:".len() + skill_name(skill).len()],
             None => name,
         };
-        let known = commands.iter().any(|command| {
+        if let Some(command) = commands.iter().find(|command| {
             command.name.as_ref() == name && (is_first || command.source == Source::Skill)
-        });
-        if known {
-            ranges.push(start..start + 1 + name.len());
+        }) {
+            ranges.push(NamedCommand {
+                range: start..start + 1 + name.len(),
+                is_skill: command.source == Source::Skill,
+            });
         }
     }
     ranges
@@ -410,17 +414,20 @@ mod tests {
     fn whole_command_names_are_marked() {
         let mut commands = builtin();
         commands.push(skill("commit", None));
-        let named = |text: &str| -> Vec<String> {
+        let named = |text: &str| -> Vec<(String, bool)> {
             named_ranges(text, &commands)
                 .into_iter()
-                .map(|range| text[range].to_string())
+                .map(|command| (text[command.range].to_string(), command.is_skill))
                 .collect()
         };
-        assert_eq!(named("/compact keep the API"), ["/compact"]);
-        assert_eq!(named("  /tree"), ["/tree"]);
+        assert_eq!(named("/compact keep the API"), [("/compact".into(), false)]);
+        assert_eq!(named("  /tree"), [("/tree".into(), false)]);
         assert_eq!(
             named("почини, then /skill:commit, and\n(/skill:commit) /skill:commit"),
-            ["/skill:commit", "/skill:commit"]
+            [
+                ("/skill:commit".into(), true),
+                ("/skill:commit".into(), true)
+            ]
         );
         // Half a name, a path, and an app command that is not at the start.
         assert!(named("/comp").is_empty());
