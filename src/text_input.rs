@@ -303,6 +303,19 @@ impl TextLayout {
         point(position.x, self.line_tops[index] + position.y)
     }
 
+    /// Where the text of `range` starts and ends. A word that begins a wrapped
+    /// row starts there, not at the end of the row before, where its offset is
+    /// as well.
+    fn span_of(&self, range: &Range<usize>, text: &str) -> (Point<Pixels>, Point<Pixels>) {
+        let mut start = self.position_for_offset(range.start);
+        let first = text[range.clone()].chars().next();
+        let after = self.position_for_offset(range.start + first.map_or(0, char::len_utf8));
+        if after.y > start.y {
+            start = point(px(0.), after.y);
+        }
+        (start, self.position_for_offset(range.end))
+    }
+
     pub(crate) fn offset_for_position(&self, position: Point<Pixels>) -> usize {
         if self.lines.is_empty() {
             return 0;
@@ -1965,8 +1978,7 @@ impl Element for TextElement {
         if !input.content.is_empty() {
             let push_pills =
                 |range: Range<usize>, color: Hsla, attachment: bool, out: &mut Vec<PaintQuad>| {
-                    let start = layout.position_for_offset(range.start);
-                    let end = layout.position_for_offset(range.end);
+                    let (start, end) = layout.span_of(&range, &text);
                     let mut row_top = start.y;
                     while row_top <= end.y {
                         let left = if row_top == start.y { start.x } else { px(0.) };
@@ -2012,8 +2024,7 @@ impl Element for TextElement {
             if focused && range.start < selected.end && selected.start < range.end {
                 continue;
             }
-            let start = layout.position_for_offset(range.start);
-            let end = layout.position_for_offset(range.end);
+            let (start, end) = layout.span_of(&range, &text);
             if start.y != end.y || end.x <= start.x || !shown.contains(&start.y) {
                 continue;
             }
