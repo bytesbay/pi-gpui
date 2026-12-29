@@ -894,9 +894,9 @@ pub struct ChatView {
 
 impl EventEmitter<ChatEvent> for ChatView {}
 
-// GPUI 0.2.2 resets the offset *within* a replaced item. A whole streamed
-// answer is one item, so an ordinary wheel step can otherwise disappear on
-// the very next delta. Keep the reader's offset, not an absolute document Y.
+/// Measures a row again after it changed. GPUI 0.2.2 forgets how far the list
+/// was scrolled into a replaced item, and a whole answer is one item: without
+/// this the reader is thrown back to its start by the next piece of text.
 fn remeasure_chat_row(list: &ListState, index: usize) {
     let anchor = list.logical_scroll_top();
     list.splice(index..index + 1, 1);
@@ -3302,14 +3302,14 @@ impl ChatView {
             *tokens_before = result["tokensBefore"].as_u64();
             *tokens_after = result["estimatedTokensAfter"].as_u64();
         }
-        self.list_state.splice(index..index + 1, 1);
+        remeasure_chat_row(&self.list_state, index);
         Some(index)
     }
 
     fn toggle_summary(&mut self, row: usize, cx: &mut Context<Self>) {
         if let Some(Row::Summary { expanded, .. }) = self.rows.get_mut(row) {
             *expanded = !*expanded;
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
@@ -3745,7 +3745,7 @@ impl ChatView {
         {
             let open = thought_overrides.get(&thought).copied().unwrap_or(default);
             thought_overrides.insert(thought, !open);
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
@@ -3754,7 +3754,7 @@ impl ChatView {
     fn toggle_tool(&mut self, row: usize, open: bool, cx: &mut Context<Self>) {
         if let Some(Row::Tool { expanded, .. }) = self.rows.get_mut(row) {
             *expanded = Some(!open);
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
