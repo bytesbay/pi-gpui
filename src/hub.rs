@@ -1825,6 +1825,8 @@ impl HubView {
                     // A session of a project on another setup may be in
                     // view; the steps are about this project's pi.
                     self.splits.clear(self.split_for_new(false));
+                    // Not to a tab that is gone: ⌘N and the others need it.
+                    self.focus_tab = true;
                 }
                 self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
