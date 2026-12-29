@@ -66,6 +66,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it. Click a line number in the changes to write a comment on that line, then send all comments to pi at once. **Split** shows the old and the new lines side by side. **Stage** and **Unstage** pick single hunks or whole files for the next commit.
 - A bar at the bottom with the model, how full its context is, and the limits of a ChatGPT or Claude plan. The [Usage limits plugin](examples/plugins/usage-limits) adds more providers. Plugins can also add their own section to the popover with the details, next to the model.
 - Two tabs side by side: drag a tab to the right half of the window to split it, and drag any tab (a session, a file, the search or Settings) between the two sides. New tabs and the tab shortcuts go to the side you used last, as in Zed. Drag the line between them to resize; closing the last tab of a side closes the split.
+- Terminal tabs: ``⌃` `` opens your shell in the project's folder, on another machine through ssh. Drag the tab to the side to have it next to the chat. The tab names the command that runs, so you see what is busy; closing one asks first while something runs. Select text and press `⌘>` to put it into the message to pi. `⌘`-click opens links. Closing a project closes its terminals and files.
 - File tabs from the Files panel: text with syntax colors and line numbers, Markdown with a Source/Preview toggle, and images or SVGs. Long lines wrap; switch Wrap off to scroll them sideways instead. A line under the tab shows the file size, the number of lines and characters and the line endings, or the size of an image. A tab reloads when the file changes on disk, and "Open in editor" is still there. Files named in the chat open the same way: click an `@file` mention or the path of a `read`, `write` or `edit` call, which goes to the line it read or changed; a folder is shown in the file manager. File tabs open next to the other tabs or, with "Side pane" in Settings, on the right side of the split. `⌘F` finds text in a file tab, with the same keys as find in the chat. Lines changed since the last commit are marked beside their numbers: green for added, yellow for changed, red where lines were deleted. `⌘F8` and `⌘⇧F8`, or a click on the count under the file, go from change to change. **Edit** turns a text file up to 100 KB into an editor, also on another machine: `⌘S` saves, `Tab` and `⇧Tab` indent. When pi changes the file meanwhile, the tab follows it, or asks when you have unsaved edits. Unsaved edits are still there after a restart.
 - Session tree with keyboard navigation and branch summaries.
 - Find in the open session (`⌘F`): every match is marked, `↩` and `⇧↩` (or `⌘G` and `⌘⇧G`) step through them and scroll to each one. With text selected, `⌘F` looks for that text, here and in file tabs.
@@ -102,7 +103,8 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘N` | New session |
 | `⌘,` | Settings |
 | `⌘O` | Add project |
-| `⌘1` … `⌘9` | Switch to the n-th tab: a session, a file, the search or Settings (hold `⌘` to see numbers). In a split, the side you used last. Drag tabs to reorder them |
+| ``⌃` `` | New terminal in the project of the tab in front |
+| `⌘1` … `⌘9` | Switch to the n-th tab: a session, a file, a terminal, the search or Settings (hold `⌘` to see numbers). In a split, the side you used last. Drag tabs to reorder them |
 | hold `⌘` | Every project shows its `+` (new session), and a session row deletes in one click; on Windows and Linux hold `Ctrl` |
 | `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). `⌥⌘R` does it for every project, also those on other machines |
 | `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
@@ -120,6 +122,8 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `/` | Command menu |
 
 In the tree: `↑↓` move, `←→` jump between branches, `↩` go there, `⌥↩` go there and summarize the branch you leave, `⌘↩` fork from your message. The preview of the selected message under the list grows to a third of the tree; drag its top edge to make it taller or shorter.
+
+In a terminal `⌘C` and `⌘V` copy and paste, `⌘K` clears, `⌘>` adds the selection to the message, and `⇧PageUp`, `⇧PageDown`, `⌘↑` and `⌘↓` scroll. On Linux and Windows `Ctrl` with a letter goes to the shell there; the app's keys have `Shift`: `Ctrl+Shift+C`, `Ctrl+Shift+V`, `Ctrl+Shift+W` to close, `Ctrl+Shift+L` to clear.
 
 On Linux and Windows `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: compact is `Ctrl+Alt+C`, because `Ctrl+Shift+C` copies the selection as it does in a terminal. On Windows `Alt+F4` quits.
 

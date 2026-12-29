@@ -323,9 +323,59 @@ impl Tokens {
             } else {
                 hsla(mix(self.main, self.text_strong, 0.035), 1.)
             },
+            terminal_ansi: self.terminal_ansi().map(|color| hsla(color, 1.)),
             syntax: SyntaxColors::github_dark(),
             own_chips: None,
         }
+    }
+
+    /// Red, green and yellow are the theme's own. Blue, magenta and cyan are
+    /// in no seed, so they are the same everywhere, adjusted until they can
+    /// be read on the background. pi-gui has no terminal, so this is ours.
+    fn terminal_ansi(&self) -> [Rgb; 16] {
+        let light = self.main.iter().sum::<f64>() >= 384.;
+        let [blue, magenta, cyan] = if light {
+            ["#3b6fc4", "#9a4fb8", "#1f8a99"]
+        } else {
+            ["#6ca8f0", "#c792ea", "#5fc7d4"]
+        }
+        .map(|color| deepen_for_contrast(parse(color), self.text_strong, self.main, 3.));
+        // Programs write with these two as often as they fill with them, so
+        // "white" can be read on a light background, too.
+        let (black, white) = if light {
+            (self.text_strong, self.muted_subtle)
+        } else {
+            (mix(self.main, self.text_strong, 0.16), self.text)
+        };
+        let colors = [self.error, self.success, self.warning, blue, magenta, cyan];
+        let [red, green, yellow, blue, magenta, cyan] = colors;
+        let [
+            bright_red,
+            bright_green,
+            bright_yellow,
+            bright_blue,
+            bright_magenta,
+            bright_cyan,
+        ] = colors.map(|color| mix(color, self.text_strong, 0.25));
+        let bright_white = if light { self.muted } else { self.text_strong };
+        [
+            black,
+            red,
+            green,
+            yellow,
+            blue,
+            magenta,
+            cyan,
+            white,
+            self.muted_soft,
+            bright_red,
+            bright_green,
+            bright_yellow,
+            bright_blue,
+            bright_magenta,
+            bright_cyan,
+            bright_white,
+        ]
     }
 }
 

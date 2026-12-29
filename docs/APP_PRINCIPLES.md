@@ -135,6 +135,7 @@ GPU rendering alone does not guarantee speed. We measure input latency, frames, 
 - When RPC lacks something the app needs from pi (today: moving within the session tree), the app ships its own small pi extension (`extensions/pi-gpui-bridge.ts`) and passes it to its own pi processes with `--extension`. It is not installed and does not affect pi elsewhere.
 - The interface and input (dictation, buttons, status, panels) are extended by app plugins: separate processes in any language, JSON lines over stdio. Specification: [PLUGINS.md](PLUGINS.md).
 - A new interface feature that the core (chat, sessions, projects) does not need is first attempted as a plugin. That way the API is tested by its own authors.
+- Terminal tabs are an exception, because a plugin cannot draw one: it has no surface with keyboard, mouse and text of its own. The emulator is a library (`alacritty_terminal`); we draw its screen and nothing more. A terminal belongs to the person. pi neither reads it nor types into it; text gets to pi only when the person adds it to a message.
 - A plugin never runs code inside the app: a crashed or hung plugin cannot break the window.
 - Plugins declare the plugin protocol version they speak; plugins for another protocol are not loaded.
 - Plugin commands are visible before the plugin starts: the process starts on first use.

@@ -19,6 +19,7 @@ menu-show-all = 全部显示
 menu-quit = 退出 Pi GPUI
 menu-file = 文件
 menu-new-session = 新建会话
+menu-new-terminal = 新建终端
 menu-close-session = 关闭会话
 menu-reload-sessions = 重新加载项目的会话
 menu-reload-all-sessions = 重新加载所有会话
@@ -86,6 +87,11 @@ hub-add-project = 添加项目
 hub-new-session = 新建会话
 hub-close-question = 关闭“{ $title }”？
 hub-close-about = pi 仍在这个会话中工作。关闭会话会停止运行，会话本身会保留。
+hub-close-project-question = 关闭“{ $project }”？
+hub-close-project-commands = 终端中仍在运行：{ $commands }。
+hub-close-project-edits = { $count ->
+   *[other] { $count } 个文件有未保存的更改。
+}
 hub-close = 关闭
 hub-stop-pi = 停止 pi
 hub-stop-question = 停止“{ $title }”中的 pi？
@@ -982,3 +988,12 @@ machine-pi-gone = 连接断开期间 pi 停止了，例如因为机器重启。�
 machine-pi-taken = 此会话已在另一个窗口或另一台电脑上打开。
 machine-wrong-project = 此项目所在的机器已不在任何配置中。
 pi-not-found-there = 在 { $host } 上找不到 pi。请在那里安装，或在设置中指定路径。
+
+terminal-new = 新建终端
+terminal-close = 关闭终端
+terminal-close-question = 关闭正在运行“{ $command }”的终端？
+terminal-close-about = 命令仍在运行，关闭终端后会停止。
+terminal-add-to-message = 添加到消息
+terminal-needs-session = 请先打开一个会话，文本会放入它的消息中。
+terminal-ended = Shell 已退出，代码为 { $code }。
+terminal-failed = 无法启动终端：{ $error }

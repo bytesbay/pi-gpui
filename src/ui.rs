@@ -25,7 +25,7 @@ pub use label::{Label, LabelSize, LoadingLabel};
 pub use list_item::{Indicator, KeyHint, ListItem, Tooltip, indent_step};
 pub use popup_menu::PopupMenu;
 pub use scale::ui_px;
-pub use scrollbar::Scrollbar;
+pub use scrollbar::{ScrollSource, Scrollbar};
 pub use theme::{ActiveTheme, Color, SyntaxColors, Theme, ThemeColors};
 
 use gpui::{Div, div, prelude::*};

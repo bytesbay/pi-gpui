@@ -19,6 +19,9 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 futures = "0.3"
 serde_json = "1"
 unicode-segmentation = "1"
+# The terminal tabs (src/terminal.rs): the emulator, its history and the
+# pseudo-terminal, from Alacritty and used by Zed. The drawing is ours.
+alacritty_terminal = { version = "0.26", default-features = false }
 # Both already come with gpui; used to drag the window by our own title bar.
 raw-window-handle = "0.6"
 pulldown-cmark = { version = "0.13.6", default-features = false }

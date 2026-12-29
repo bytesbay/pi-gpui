@@ -43,6 +43,7 @@ To remove everything, delete `~/.pi-gpui` on that machine. Sessions and accounts
 
 ## Not there yet
 
+- Terminals that outlive the connection: a terminal tab is a plain ssh session and ends with it. Use `tmux` there for what must go on.
 - Servers with Windows, and ssh with a password.
 - Plugins' tools for pi: plugins run on your computer, so pi elsewhere does not get them.
 - "Open in editor" opens a remote file in Zed only.

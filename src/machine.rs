@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
@@ -1321,7 +1321,6 @@ pub fn terminal(
     installation: &crate::pi::Installation,
     arguments: &[std::ffi::OsString],
 ) -> (PathBuf, Vec<std::ffi::OsString>) {
-    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let beside = installation
         .executable
         .parent()
@@ -1332,7 +1331,7 @@ pub fn terminal(
         .to_string();
     let mut script = format!(
         "exec env {}",
-        quote(&format!("PATH={}:{path}", beside.display()))
+        quoted(&format!("PATH={}:{path}", beside.display()))
     );
     // Everyone on both computers can read a command line, and a setup may
     // have keys in its variables: only what the sign-in needs.
@@ -1345,13 +1344,33 @@ pub fn terminal(
             continue;
         }
         let value = value.as_str().unwrap_or_default().to_string();
-        script += &format!(" {}", quote(&format!("{name}={value}")));
+        script += &format!(" {}", quoted(&format!("{name}={value}")));
     }
     script += " TERM=xterm-256color NO_COLOR=1 ";
-    script += &quote(&installation.executable.display().to_string());
+    script += &quoted(&installation.executable.display().to_string());
     for argument in arguments {
-        script += &format!(" {}", quote(&argument.to_string_lossy()));
+        script += &format!(" {}", quoted(&argument.to_string_lossy()));
     }
+    with_terminal(host, &script)
+}
+
+/// The local command that opens the person's shell in a folder there. It
+/// ends with the connection.
+pub fn shell(host: &str, folder: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
+    let folder = quoted(&folder.display().to_string());
+    // Without the folder, the home folder is better than no shell.
+    let script = format!(
+        "cd {folder}; export COLORTERM=truecolor; shell=${{SHELL:-/bin/sh}}; exec \"$shell\" -l"
+    );
+    with_terminal(host, &script)
+}
+
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// ssh with a terminal on the machine, for a script of `sh`.
+fn with_terminal(host: &str, script: &str) -> (PathBuf, Vec<std::ffi::OsString>) {
     let mut command = vec!["-tt".into()];
     command.extend(
         ssh(host)
@@ -1359,7 +1378,7 @@ pub fn terminal(
             .skip(1)
             .map(|argument| argument.to_os_string()),
     );
-    command.push(format!("sh -c {}", quote(&script)).into());
+    command.push(format!("sh -c {}", quoted(script)).into());
     let program = PathBuf::from(ssh_program());
     // The pseudo-terminal wants a full path.
     let program = crate::pi::find_on_path(&program.to_string_lossy()).unwrap_or(program);

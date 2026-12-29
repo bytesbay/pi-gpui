@@ -46,6 +46,7 @@ mod settings;
 mod setups;
 #[cfg(not(target_os = "macos"))]
 mod single_instance;
+mod terminal;
 mod text_input;
 mod ui;
 mod updater;
@@ -148,6 +149,7 @@ fn main() {
         composer_keys::init(cx);
         diff::bind_keys(cx);
         hub::bind_keys(cx);
+        terminal::bind_keys(cx);
         cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);
         // Windows users close a window with Alt+F4; the custom title bar does
         // not leave that to the system.
@@ -294,6 +296,7 @@ fn app_menus() -> Vec<Menu> {
             name: t!("menu-file").into(),
             items: vec![
                 MenuItem::action(t!("menu-new-session"), hub::NewChat),
+                MenuItem::action(t!("menu-new-terminal"), hub::NewTerminal),
                 MenuItem::action(t!("menu-close-session"), hub::CloseChat),
                 MenuItem::action(t!("menu-reload-sessions"), hub::ReloadSessions),
                 MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadAllSessions),

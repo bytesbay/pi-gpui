@@ -38,6 +38,9 @@ pub struct ThemeColors {
     pub info_background: Hsla,
     /// Behind fenced code in answers.
     pub code_block_background: Hsla,
+    /// The sixteen colors programs in a terminal pick by number: black, red,
+    /// green, yellow, blue, magenta, cyan and white, then the bright ones.
+    pub terminal_ansi: [Hsla; 16],
     pub syntax: SyntaxColors,
     /// For themes that have colors of their own for the tags.
     pub own_chips: Option<ChipColors>,
@@ -321,6 +324,7 @@ impl Theme {
                 info: hex(0x5ac1feff),
                 info_background: hex(0x0d2f4eff),
                 code_block_background: hex(0x0d1016ff),
+                terminal_ansi: super::pi_gui_theme::theme("ayu", true).colors.terminal_ansi,
                 syntax: SyntaxColors::github_dark(),
                 own_chips: None,
             },
@@ -366,6 +370,9 @@ impl Theme {
                 info: hex(0x74ade8ff),
                 info_background: hex(0x74ade826),
                 code_block_background: hex(0x282c33ff),
+                terminal_ansi: super::pi_gui_theme::theme("default", true)
+                    .colors
+                    .terminal_ansi,
                 syntax: SyntaxColors::github_dark(),
                 own_chips: None,
             },

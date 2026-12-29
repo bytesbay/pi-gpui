@@ -39,6 +39,7 @@ use crate::settings::{
     ThemeMode,
 };
 use crate::setups::{self, PiSetup, SetupKey};
+use crate::terminal::{TerminalEvent, TerminalView};
 use crate::text_input::TextInput;
 use crate::ui::AnimationTicker;
 use crate::ui::pi_gui_theme;
@@ -50,6 +51,7 @@ actions!(
     [
         AddWorkspace,
         NewChat,
+        NewTerminal,
         CloseChat,
         ToggleDetails,
         CancelRename,
@@ -168,6 +170,7 @@ pub fn bind_keys(cx: &mut App) {
             ResetTextSize,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new("ctrl-`", NewTerminal, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-e"),
@@ -287,6 +290,7 @@ enum SessionsState {
 enum Tab {
     Chat(gpui::EntityId),
     File(PathBuf),
+    Terminal(gpui::EntityId),
     Search,
     Settings,
 }
@@ -296,6 +300,7 @@ impl Tab {
         match self {
             Tab::Chat(id) => format!("{part}:chat:{id}"),
             Tab::File(path) => format!("{part}:file:{}", path.display()),
+            Tab::Terminal(id) => format!("{part}:terminal:{id}"),
             Tab::Search => format!("{part}:search"),
             Tab::Settings => format!("{part}:settings"),
         }
@@ -311,8 +316,15 @@ struct TabFace {
     close: String,
 }
 
+struct OpenTerminal {
+    view: Entity<TerminalView>,
+    _subscription: Subscription,
+}
+
 struct OpenFile {
     path: PathBuf,
+    /// The project it was opened from; it closes with that one.
+    project: Option<PathBuf>,
     view: Entity<FileView>,
     _subscriptions: [Subscription; 2],
 }
@@ -547,6 +559,8 @@ pub struct HubView {
     search_tab: bool,
     /// Files opened from the Files panel; each keeps its tab until closed.
     file_tabs: Vec<OpenFile>,
+    /// Shells in projects; each has a tab until it ends or is closed.
+    terminals: Vec<OpenTerminal>,
     /// Files open next to the other tabs or in the second split.
     file_tabs_placement: FileTabsPlacement,
     /// Which split each tab is in, and which one it shows.
@@ -799,7 +813,10 @@ impl HubView {
                         this.activate(chat, cx);
                     }
                 }
-                FilesEvent::OpenFile(path) => this.open_file(path.clone(), cx),
+                FilesEvent::OpenFile(path) => {
+                    let project = this.files_panel.read(cx).workspace().map(Path::to_path_buf);
+                    this.open_file(path.clone(), project, cx)
+                }
             },
         )
         .detach();
@@ -852,6 +869,7 @@ impl HubView {
             search: None,
             search_tab: false,
             file_tabs: Vec::new(),
+            terminals: Vec::new(),
             file_tabs_placement: Settings::get(cx).file_tabs,
             splits: Splits::new(),
             split_focus,
@@ -926,7 +944,8 @@ impl HubView {
         }
         // Edits that were not saved when the app quit.
         for path in drafts::edited_files(cx) {
-            this.add_file_tab(path, cx);
+            let project = this.project_of(&path);
+            this.add_file_tab(path, project, cx);
         }
         if this.file_tabs_placement == FileTabsPlacement::Pane {
             this.tabs_changed(None, cx);
@@ -1617,7 +1636,7 @@ impl HubView {
         });
     }
 
-    fn remove_workspace(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+    fn remove_workspace(&mut self, workspace: &Path, window: &mut Window, cx: &mut Context<Self>) {
         // One without a tab would go on with nothing left to show it.
         if let Some(entry) = self.workspaces.iter().find(|entry| entry.path == workspace)
             && self.activity_without_tab(entry, cx).running
@@ -1629,6 +1648,77 @@ impl HubView {
             cx.notify();
             return;
         }
+        let works = |entry: &WorkspaceEntry| entry.path == workspace && entry.has_running_chat(cx);
+        let edited: Vec<Entity<FileView>> = self
+            .file_tabs
+            .iter()
+            .filter(|file| file.project.as_deref() == Some(workspace))
+            .filter(|file| file.view.read(cx).is_dirty())
+            .map(|file| file.view.clone())
+            .collect();
+        let commands: Vec<String> = self
+            .terminals
+            .iter()
+            .map(|terminal| terminal.view.read(cx))
+            .filter(|terminal| terminal.project() == workspace)
+            .filter_map(TerminalView::running_command)
+            .collect();
+        // It does not close while pi works, so there is nothing to ask.
+        if (edited.is_empty() && commands.is_empty()) || self.workspaces.iter().any(works) {
+            self.finish_removing(workspace, cx);
+            return;
+        }
+        let name = self.project_name(workspace).unwrap_or_default();
+        let mut about = Vec::new();
+        if !commands.is_empty() {
+            about.push(t!(
+                "hub-close-project-commands",
+                commands = commands.join(", ")
+            ));
+        }
+        if !edited.is_empty() {
+            about.push(t!("hub-close-project-edits", count = edited.len()));
+        }
+        let (save, discard, close) = (t!("file-save"), t!("file-close-discard"), t!("hub-close"));
+        let cancel = t!("hub-cancel");
+        let answers: Vec<&str> = if edited.is_empty() {
+            vec![&close, &cancel]
+        } else {
+            vec![&save, &discard, &cancel]
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("hub-close-project-question", project = name),
+            Some(&about.join("\n")),
+            &answers,
+            cx,
+        );
+        let cancel = answers.len() - 1;
+        let workspace = workspace.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let Some(answer) = answer.await.ok().filter(|answer| *answer != cancel) else {
+                return;
+            };
+            for view in edited {
+                if answer == 0 {
+                    let Ok(save) = view.update(cx, |view, cx| view.save(cx)) else {
+                        return;
+                    };
+                    // The project stays with a file that cannot be written.
+                    if !save.await {
+                        return;
+                    }
+                } else {
+                    view.update(cx, |view, cx| view.discard_edits(cx)).ok();
+                }
+            }
+            this.update(cx, |this, cx| this.finish_removing(&workspace, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn finish_removing(&mut self, workspace: &Path, cx: &mut Context<Self>) {
         if self.close_workspace(workspace, cx) && remote_path::is_remote(workspace) {
             self.remove_remote_project(workspace, cx);
         }
@@ -1663,6 +1753,13 @@ impl HubView {
             chat.view
                 .update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
+        // Its files and terminals go with it. A remote project can vanish by
+        // an edit of the settings; unsaved edits stay open then.
+        self.file_tabs.retain(|file| {
+            file.project.as_deref() != Some(workspace) || file.view.read(cx).is_dirty()
+        });
+        self.terminals
+            .retain(|terminal| terminal.view.read(cx).project() != workspace);
         self.tabs_changed(None, cx);
         self.save(cx);
         cx.notify();
@@ -2501,6 +2598,9 @@ impl HubView {
                 .iter()
                 .find(|file| file.path == *path)
                 .map(|file| file.view.read(cx).focus_handle(cx)),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| terminal.read(cx).focus_handle(cx)),
             Some(Tab::Search) => self.search.as_ref().map(|page| page.input_focus_handle(cx)),
             Some(Tab::Settings) | None => None,
         };
@@ -2513,7 +2613,24 @@ impl HubView {
         self.show_tab(&Tab::Chat(view.entity_id()), cx);
     }
 
-    fn add_file_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// The project a file is in, the innermost one of several.
+    fn project_of(&self, path: &Path) -> Option<PathBuf> {
+        self.workspaces
+            .iter()
+            .map(|entry| &entry.path)
+            .filter(|project| path.starts_with(project))
+            .max_by_key(|project| project.components().count())
+            .cloned()
+    }
+
+    fn project_name(&self, project: &Path) -> Option<SharedString> {
+        self.workspaces
+            .iter()
+            .find(|entry| entry.path == project)
+            .map(|entry| entry.name.clone())
+    }
+
+    fn add_file_tab(&mut self, path: PathBuf, project: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.file_tabs.iter().any(|tab| tab.path == path) {
             return;
         }
@@ -2530,14 +2647,116 @@ impl HubView {
             .place(&Tab::File(path.clone()), self.split_for_new(true));
         self.file_tabs.push(OpenFile {
             path,
+            project,
             view,
             _subscriptions: subscriptions,
         });
     }
 
-    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.add_file_tab(path.clone(), cx);
+    fn open_file(&mut self, path: PathBuf, project: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.add_file_tab(path.clone(), project, cx);
         self.activate_file(path, cx);
+    }
+
+    /// The project of the tab on screen, else the one in view.
+    fn project_for_terminal(&self, cx: &App) -> Option<PathBuf> {
+        let of_tab = match self.splits.front(self.splits.focused()) {
+            Some(Tab::File(path)) => self
+                .file_tabs
+                .iter()
+                .find(|file| file.path == *path)
+                .and_then(|file| file.project.clone()),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| terminal.read(cx).project().to_path_buf()),
+            _ => None,
+        };
+        of_tab
+            .or_else(|| self.viewed_project(cx))
+            .filter(|project| self.project_name(project).is_some())
+            .or_else(|| self.workspaces.first().map(|entry| entry.path.clone()))
+    }
+
+    fn terminal(&self, id: gpui::EntityId) -> Option<&Entity<TerminalView>> {
+        self.terminals
+            .iter()
+            .map(|terminal| &terminal.view)
+            .find(|view| view.entity_id() == id)
+    }
+
+    fn new_terminal(&mut self, _: &NewTerminal, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project_for_terminal(cx) else {
+            self.notice = Some((t!("hub-add-a-project-first"), Color::Warning));
+            cx.notify();
+            return;
+        };
+        let view = cx.new(|cx| TerminalView::new(project, cx));
+        let tab = Tab::Terminal(view.entity_id());
+        self.splits.place(&tab, self.split_for_new(false));
+        self.terminals.push(OpenTerminal {
+            _subscription: cx.subscribe(&view, Self::on_terminal_event),
+            view,
+        });
+        self.notice = None;
+        self.show_tab(&tab, cx);
+    }
+
+    fn on_terminal_event(
+        &mut self,
+        terminal: Entity<TerminalView>,
+        event: &TerminalEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalEvent::Changed => cx.notify(),
+            TerminalEvent::Closed => self.remove_terminal(terminal.entity_id(), cx),
+            TerminalEvent::AddToMessage(text) => {
+                let Some(chat) = self.active_chat() else {
+                    self.notice = Some((t!("terminal-needs-session"), Color::Warning));
+                    cx.notify();
+                    return;
+                };
+                let edit = PluginEvent::ComposerInsert {
+                    text: text.clone(),
+                    replace_last: false,
+                    space_before: false,
+                };
+                chat.update(cx, |chat, cx| chat.apply_plugin_edit(&edit, cx));
+                self.activate(chat, cx);
+            }
+        }
+    }
+
+    /// Closes a terminal, asking first while a command runs in it.
+    fn close_terminal(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let command = self
+            .terminal(id)
+            .and_then(|terminal| terminal.read(cx).running_command());
+        let Some(command) = command else {
+            self.remove_terminal(id, cx);
+            return;
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("terminal-close-question", command = command),
+            Some(&t!("terminal-close-about")),
+            &[t!("hub-close").as_str(), t!("hub-cancel").as_str()],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() == Some(0) {
+                this.update(cx, |this, cx| this.remove_terminal(id, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Dropping the view ends the shell and what runs in it.
+    fn remove_terminal(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        self.terminals
+            .retain(|terminal| terminal.view.entity_id() != id);
+        self.tabs_changed(None, cx);
     }
 
     fn activate_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -2633,7 +2852,8 @@ impl HubView {
                 self.open_session(&workspace, file, cx);
             }
             ChatEvent::OpenFile { path, line } => {
-                self.open_file(path.clone(), cx);
+                let project = chat.read(cx).workspace().to_path_buf();
+                self.open_file(path.clone(), Some(project), cx);
                 if let Some(line) = *line
                     && let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == *path)
                 {
@@ -3103,6 +3323,7 @@ impl HubView {
                 .iter()
                 .find(|file| file.path == path)
                 .map(|file| cached(file.view.clone().into())),
+            Some(Tab::Terminal(id)) => self.terminal(id).map(|view| cached(view.clone().into())),
             Some(Tab::Search) => self.render_search_page(cx),
             Some(Tab::Settings) => self
                 .settings_page
@@ -3154,7 +3375,7 @@ impl HubView {
     }
 
     /// Every open tab, in order: as dragged, else sessions as in the
-    /// sidebar, then files, search and Settings.
+    /// sidebar, then files, terminals, search and Settings.
     fn all_tabs(&self) -> Vec<Tab> {
         let chats = self
             .workspaces
@@ -3165,8 +3386,13 @@ impl HubView {
             .file_tabs
             .iter()
             .map(|file| Tab::File(file.path.clone()));
+        let terminals = self
+            .terminals
+            .iter()
+            .map(|terminal| Tab::Terminal(terminal.view.entity_id()));
         let mut tabs: Vec<Tab> = chats
             .chain(files)
+            .chain(terminals)
             .chain(self.search_tab.then_some(Tab::Search))
             .chain(self.settings_page.is_some().then_some(Tab::Settings))
             .collect();
@@ -3232,6 +3458,7 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.activate_file(path.clone(), cx),
+            Tab::Terminal(_) => self.show_tab(tab, cx),
             Tab::Search => self.open_session_search(&SearchSessions, window, cx),
             Tab::Settings => self.open_settings(&OpenSettings, window, cx),
         }
@@ -3245,8 +3472,17 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.close_file_tab(path, window, cx),
+            Tab::Terminal(id) => self.close_terminal(*id, window, cx),
             Tab::Search => self.close_session_search(cx),
             Tab::Settings => self.close_settings(cx),
+        }
+    }
+
+    /// `my-app › cargo test`.
+    fn terminal_title(&self, terminal: &TerminalView) -> String {
+        match self.project_name(terminal.project()) {
+            Some(project) => format!("{project} › {}", terminal.title()),
+            None => terminal.title(),
         }
     }
 
@@ -3294,16 +3530,44 @@ impl HubView {
                     (_, true) => Indicator::dot(Color::Accent).into_any_element(),
                     _ => icon(IconName::File),
                 };
+                let project = view
+                    .and_then(|file| self.project_name(file.project.as_deref()?))
+                    .map(|name| format!("{name} › "))
+                    .unwrap_or_default();
+                let place = format!("{project}{}", sessions::display_path(path));
                 let tooltip = if dirty {
-                    format!("{} · {}", sessions::display_path(path), t!("file-unsaved"))
+                    format!("{place} · {}", t!("file-unsaved"))
                 } else {
-                    sessions::display_path(path)
+                    place
                 };
                 TabFace {
                     title: file_tab_title(path, &open),
                     tooltip: Some(tooltip),
                     marker,
                     close: t!("hub-close-file"),
+                }
+            }
+            Tab::Terminal(id) => {
+                let terminal = self.terminal(*id)?.read(cx);
+                let title = self.terminal_title(terminal);
+                TabFace {
+                    tooltip: Some(title.clone()),
+                    title,
+                    marker: if terminal.has_ended() {
+                        Indicator::dot(Color::Error).into_any_element()
+                    } else if terminal.has_bell() {
+                        Indicator::dot(Color::Warning).into_any_element()
+                    } else {
+                        Icon::new(IconName::Terminal)
+                            .size(IconSize::XSmall)
+                            .color(if terminal.is_running() {
+                                Color::Success
+                            } else {
+                                Color::Muted
+                            })
+                            .into_any_element()
+                    },
+                    close: t!("terminal-close"),
                 }
             }
             Tab::Search => TabFace {
@@ -3882,7 +4146,7 @@ impl HubView {
                     }))
                     .on_click(cx.listener({
                         let path = path.clone();
-                        move |this, _, _, cx| this.remove_workspace(&path, cx)
+                        move |this, _, window, cx| this.remove_workspace(&path, window, cx)
                     })),
             );
 
@@ -6219,7 +6483,7 @@ impl HubView {
                 .iter()
                 .find(|file| file.path == *path)
                 .is_some_and(|file| file.view.update(cx, |view, cx| view.close_popup(cx))),
-            Tab::Search | Tab::Settings => false,
+            Tab::Terminal(_) | Tab::Search | Tab::Settings => false,
         })
     }
 
@@ -6855,9 +7119,12 @@ impl HubView {
             Some(Tab::Settings) => Some(t!("titlebar-settings")),
             Some(Tab::Search) => Some(t!("titlebar-search")),
             Some(Tab::File(path)) => Some(sessions::display_path(path)),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| self.terminal_title(terminal.read(cx))),
             Some(Tab::Chat(_)) | None => None,
         };
-        let file_shown = matches!(page, Some(Tab::File(_)));
+        let file_shown = matches!(page, Some(Tab::File(_) | Tab::Terminal(_)));
         let (breadcrumb, status) = if let Some(title) = page_title {
             (
                 Label::new(title)
@@ -6987,6 +7254,15 @@ impl HubView {
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_chip(cx))
+                    .when(!self.workspaces.is_empty(), |this| {
+                        this.child(
+                            IconButton::new("new-terminal", IconName::Terminal)
+                                .tooltip(Tooltip::with_keys(t!("terminal-new"), "⌃`"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.new_terminal(&NewTerminal, window, cx)
+                                })),
+                        )
+                    })
                     .when_some(active_chat.filter(|_| !file_shown), |this, chat| {
                         this.child(
                             IconButton::new("session-tree", IconName::ListTree)
@@ -7171,6 +7447,11 @@ impl Render for HubView {
         }
         if std::mem::take(&mut self.focus_tab) {
             self.focus_shown_tab(window, cx);
+            // The one that had the keyboard draws its cursor as an outline
+            // now; its last frame would be reused.
+            for terminal in &self.terminals {
+                terminal.view.update(cx, |_, cx| cx.notify());
+            }
         } else {
             // A click or a dialog may have moved the keyboard. This looks at
             // the last frame, so not while a tab is about to get it: it may
@@ -7248,6 +7529,7 @@ impl Render for HubView {
                 .track_focus(&self.focus_handle)
                 .on_action(cx.listener(Self::prompt_add_workspace))
                 .on_action(cx.listener(Self::new_chat))
+                .on_action(cx.listener(Self::new_terminal))
                 .on_action(cx.listener(Self::close_active_tab))
                 .on_action(cx.listener(Self::run_plugin_command))
                 .on_action(cx.listener(Self::toggle_details))

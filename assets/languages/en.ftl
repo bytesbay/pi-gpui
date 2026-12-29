@@ -30,6 +30,7 @@ menu-show-all = Show All
 menu-quit = Quit Pi GPUI
 menu-file = File
 menu-new-session = New Session
+menu-new-terminal = New Terminal
 menu-close-session = Close Session
 menu-reload-sessions = Reload Project Sessions
 menu-reload-all-sessions = Reload All Sessions
@@ -97,6 +98,12 @@ hub-add-project = Add project
 hub-new-session = New session
 hub-close-question = Close "{ $title }"?
 hub-close-about = pi is still working in this session. Closing it stops the run. The session itself is kept.
+hub-close-project-question = Close "{ $project }"?
+hub-close-project-commands = Still running in its terminals: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] { $count } file has unsaved changes.
+   *[other] { $count } files have unsaved changes.
+}
 hub-close = Close
 hub-stop-pi = Stop pi
 hub-stop-question = Stop pi in "{ $title }"?
@@ -1063,3 +1070,12 @@ machine-pi-gone = pi stopped while there was no connection, for example because 
 machine-pi-taken = This session was opened in another window or on another computer.
 machine-wrong-project = This project is on a machine that no setup names any more.
 pi-not-found-there = pi was not found on { $host }. Install it there, or set its path in Settings.
+
+terminal-new = New terminal
+terminal-close = Close terminal
+terminal-close-question = Close the terminal with "{ $command }"?
+terminal-close-about = The command is still running. It stops when its terminal closes.
+terminal-add-to-message = Add to message
+terminal-needs-session = Open a session first. The text goes into its message.
+terminal-ended = The shell ended with code { $code }.
+terminal-failed = Could not start the terminal: { $error }

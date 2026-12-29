@@ -19,6 +19,7 @@ menu-show-all = Показать все
 menu-quit = Завершить Pi GPUI
 menu-file = Файл
 menu-new-session = Новая сессия
+menu-new-terminal = Новый терминал
 menu-close-session = Закрыть сессию
 menu-reload-sessions = Перезагрузить сессии проекта
 menu-reload-all-sessions = Перезагрузить все сессии
@@ -86,6 +87,14 @@ hub-add-project = Добавить проект
 hub-new-session = Новая сессия
 hub-close-question = Закрыть «{ $title }»?
 hub-close-about = pi ещё работает в этой сессии. Если закрыть её, работа остановится. Сама сессия сохранится.
+hub-close-project-question = Закрыть «{ $project }»?
+hub-close-project-commands = В его терминалах ещё выполняется: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] Несохранённые изменения в { $count } файле.
+    [few] Несохранённые изменения в { $count } файлах.
+    [many] Несохранённые изменения в { $count } файлах.
+   *[other] Несохранённые изменения в { $count } файлах.
+}
 hub-close = Закрыть
 hub-stop-pi = Остановить pi
 hub-stop-question = Остановить pi в «{ $title }»?
@@ -1063,3 +1072,12 @@ machine-pi-gone = pi остановился, пока не было связи, 
 machine-pi-taken = Эта сессия открыта в другом окне или на другом компьютере.
 machine-wrong-project = Этот проект на машине, которой больше нет ни в одном сетапе.
 pi-not-found-there = На { $host } не найден pi. Установите его там или укажите путь в настройках.
+
+terminal-new = Новый терминал
+terminal-close = Закрыть терминал
+terminal-close-question = Закрыть терминал с «{ $command }»?
+terminal-close-about = Команда ещё выполняется. Вместе с терминалом она остановится.
+terminal-add-to-message = Добавить в сообщение
+terminal-needs-session = Сначала откройте сессию. Текст попадёт в её сообщение.
+terminal-ended = Оболочка завершилась с кодом { $code }.
+terminal-failed = Не удалось запустить терминал: { $error }

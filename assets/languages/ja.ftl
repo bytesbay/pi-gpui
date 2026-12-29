@@ -21,6 +21,7 @@ menu-show-all = すべてを表示
 menu-quit = Pi GPUI を終了
 menu-file = ファイル
 menu-new-session = 新規セッション
+menu-new-terminal = 新規ターミナル
 menu-close-session = セッションを閉じる
 menu-reload-sessions = プロジェクトのセッションを再読み込み
 menu-reload-all-sessions = すべてのセッションを再読み込み
@@ -88,6 +89,11 @@ hub-add-project = プロジェクトを追加
 hub-new-session = 新規セッション
 hub-close-question = 「{ $title }」を閉じますか？
 hub-close-about = pi はまだこのセッションで作業中です。閉じると実行が止まります。セッション自体は保持されます。
+hub-close-project-question = 「{ $project }」を閉じますか？
+hub-close-project-commands = ターミナルで実行中: { $commands }。
+hub-close-project-edits = { $count ->
+   *[other] { $count } 個のファイルに未保存の変更があります。
+}
 hub-close = 閉じる
 hub-stop-pi = pi を停止
 hub-stop-question = 「{ $title }」の pi を停止しますか？
@@ -1028,3 +1034,12 @@ machine-pi-gone = 接続がない間に pi が終了しました。マシンの�
 machine-pi-taken = このセッションは別のウインドウまたは別のコンピューターで開かれました。
 machine-wrong-project = このプロジェクトのマシンは、どのセットアップにもありません。
 pi-not-found-there = { $host } に pi が見つかりません。そこにインストールするか、設定でパスを指定してください。
+
+terminal-new = 新規ターミナル
+terminal-close = ターミナルを閉じる
+terminal-close-question = 「{ $command }」を実行中のターミナルを閉じますか？
+terminal-close-about = コマンドはまだ実行中です。ターミナルを閉じると停止します。
+terminal-add-to-message = メッセージに追加
+terminal-needs-session = 先にセッションを開いてください。テキストはそのメッセージに入ります。
+terminal-ended = シェルがコード { $code } で終了しました。
+terminal-failed = ターミナルを起動できませんでした: { $error }

@@ -255,13 +255,30 @@ fn apply_style(colors: &mut ThemeColors, style: &Map<String, Value>) {
             "info" => &mut colors.info,
             "info.background" => &mut colors.info_background,
             "code_block.background" => &mut colors.code_block_background,
-            _ => continue,
+            key => {
+                let Some(index) = key.strip_prefix("terminal.ansi.").and_then(ansi_index) else {
+                    continue;
+                };
+                &mut colors.terminal_ansi[index]
+            }
         };
         *slot = color;
     }
     if let Some(syntax) = style.get("syntax").and_then(Value::as_object) {
         apply_syntax(&mut colors.syntax, syntax);
     }
+}
+
+/// `red` is 1 and `bright_red` is 9.
+fn ansi_index(name: &str) -> Option<usize> {
+    const NAMES: [&str; 8] = [
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    ];
+    let (name, first) = match name.strip_prefix("bright_") {
+        Some(name) => (name, 8),
+        None => (name, 0),
+    };
+    Some(NAMES.iter().position(|known| *known == name)? + first)
 }
 
 /// Zed writes `"keyword": {"color": "#…"}`; a plain color works too.
@@ -329,6 +346,8 @@ mod tests {
                 { "name": "Z Light", "appearance": "light",
                   "style": { "editor.background": "#fafafa", "text": "#222222",
                              "panel.background": "#eeeeeeff",
+                             "terminal.ansi.red": "#aa0000",
+                             "terminal.ansi.bright_white": "#eeeeee",
                              "syntax": { "keyword": { "color": "#ff0000" } } } } ] }"##,
         );
         let directory = write("broken.json", "{ \"name\": \"No background\" }");
@@ -343,6 +362,9 @@ mod tests {
         assert!(!zed.is_dark());
         assert_eq!(zed.colors.panel_background, Hsla::from(gpui::rgb(0xeeeeee)));
         assert_eq!(zed.colors.syntax.keyword, Hsla::from(gpui::rgb(0xff0000)));
+        let ansi = zed.colors.terminal_ansi;
+        assert_eq!(ansi[1], Hsla::from(gpui::rgb(0xaa0000)));
+        assert_eq!(ansi[15], Hsla::from(gpui::rgb(0xeeeeee)));
         std::fs::remove_dir_all(&directory).ok();
     }
 

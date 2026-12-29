@@ -19,6 +19,7 @@ menu-show-all = Alle einblenden
 menu-quit = Pi GPUI beenden
 menu-file = Datei
 menu-new-session = Neue Sitzung
+menu-new-terminal = Neues Terminal
 menu-close-session = Sitzung schließen
 menu-reload-sessions = Sitzungen des Projekts neu laden
 menu-reload-all-sessions = Alle Sitzungen neu laden
@@ -86,6 +87,12 @@ hub-add-project = Projekt hinzufügen
 hub-new-session = Neue Sitzung
 hub-close-question = „{ $title }“ schließen?
 hub-close-about = pi arbeitet noch in dieser Sitzung. Schließen beendet den Lauf. Die Sitzung selbst bleibt erhalten.
+hub-close-project-question = „{ $project }“ schließen?
+hub-close-project-commands = In seinen Terminals läuft noch: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] { $count } Datei hat ungespeicherte Änderungen.
+   *[other] { $count } Dateien haben ungespeicherte Änderungen.
+}
 hub-close = Schließen
 hub-stop-pi = pi stoppen
 hub-stop-question = pi in „{ $title }“ stoppen?
@@ -1052,3 +1059,12 @@ machine-pi-gone = pi wurde beendet, während keine Verbindung bestand, zum Beisp
 machine-pi-taken = Diese Sitzung wurde in einem anderen Fenster oder auf einem anderen Rechner geöffnet.
 machine-wrong-project = Dieses Projekt liegt auf einem Rechner, den kein Setup mehr nennt.
 pi-not-found-there = pi wurde auf { $host } nicht gefunden. Installiere es dort oder gib den Pfad in den Einstellungen an.
+
+terminal-new = Neues Terminal
+terminal-close = Terminal schließen
+terminal-close-question = Terminal mit „{ $command }“ schließen?
+terminal-close-about = Der Befehl läuft noch. Er endet, wenn sein Terminal geschlossen wird.
+terminal-add-to-message = Zur Nachricht hinzufügen
+terminal-needs-session = Öffne zuerst eine Sitzung. Der Text kommt in ihre Nachricht.
+terminal-ended = Die Shell wurde mit Code { $code } beendet.
+terminal-failed = Das Terminal konnte nicht gestartet werden: { $error }

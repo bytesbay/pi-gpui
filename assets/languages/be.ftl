@@ -19,6 +19,7 @@ menu-show-all = Паказаць усе
 menu-quit = Выйсці з Pi GPUI
 menu-file = Файл
 menu-new-session = Новая сесія
+menu-new-terminal = Новы тэрмінал
 menu-close-session = Закрыць сесію
 menu-reload-sessions = Перазагрузіць сесіі праекта
 menu-reload-all-sessions = Перазагрузіць усе сесіі
@@ -86,6 +87,14 @@ hub-add-project = Дадаць праект
 hub-new-session = Новая сесія
 hub-close-question = Закрыць «{ $title }»?
 hub-close-about = pi яшчэ працуе ў гэтай сесіі. Калі яе закрыць, праца спыніцца. Сама сесія захаваецца.
+hub-close-project-question = Закрыць «{ $project }»?
+hub-close-project-commands = У яго тэрміналах яшчэ выконваецца: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] Незахаваныя змены ў { $count } файле.
+    [few] Незахаваныя змены ў { $count } файлах.
+    [many] Незахаваныя змены ў { $count } файлах.
+   *[other] Незахаваныя змены ў { $count } файлах.
+}
 hub-close = Закрыць
 hub-stop-pi = Спыніць pi
 hub-stop-question = Спыніць pi у «{ $title }»?
@@ -1063,3 +1072,12 @@ machine-pi-gone = pi спыніўся, пакуль не было сувязі, 
 machine-pi-taken = Гэтая сесія адкрыта ў іншым акне або на іншым камп’ютары.
 machine-wrong-project = Гэты праект на машыне, якой больш няма ні ў адным сетапе.
 pi-not-found-there = На { $host } не знойдзены pi. Усталюйце яго там або пазначце шлях у наладах.
+
+terminal-new = Новы тэрмінал
+terminal-close = Закрыць тэрмінал
+terminal-close-question = Закрыць тэрмінал з «{ $command }»?
+terminal-close-about = Каманда яшчэ выконваецца. Разам з тэрміналам яна спыніцца.
+terminal-add-to-message = Дадаць у паведамленне
+terminal-needs-session = Спачатку адкрыйце сесію. Тэкст трапіць у яе паведамленне.
+terminal-ended = Абалонка завяршылася з кодам { $code }.
+terminal-failed = Не ўдалося запусціць тэрмінал: { $error }
