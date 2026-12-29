@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, HighlightStyle, Pixels,
-    ScrollHandle, SharedString, StyledText, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, Pixels, ScrollHandle, SharedString, StyledText, Subscription, Task, Window,
+    div, px,
 };
 
 use super::{
-    CloseSessionSearch, HubView, SearchSessions, ShownTab, Tab, ToggleSearchCase,
-    ToggleSearchRegex, ToggleSearchWord,
+    CloseSessionSearch, HubView, SearchSessions, Tab, ToggleSearchCase, ToggleSearchRegex,
+    ToggleSearchWord,
 };
 use crate::session_search::{self, Query, Results, Role};
 use crate::sessions;
@@ -74,6 +75,10 @@ impl SearchPage {
         }
     }
 
+    pub(super) fn input_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+
     /// What is searched for, on the tab.
     pub(super) fn tab_title(&self) -> Option<String> {
         let text = self.query.text.trim();
@@ -94,7 +99,7 @@ impl HubView {
     pub(super) fn open_session_search(
         &mut self,
         _: &SearchSessions,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.search.is_none() {
@@ -117,28 +122,18 @@ impl HubView {
                 _input_subscription: subscription,
             });
         }
-        self.settings_active = false;
-        self.search_tab = true;
-        self.search_open = true;
-        if let Some(page) = &self.search {
-            let input = page.input.clone();
-            input.update(cx, |input, cx| input.select_all_text(cx));
-            window.focus(&input.read(cx).focus_handle(cx));
+        if !std::mem::replace(&mut self.search_tab, true) {
+            self.splits.place(&Tab::Search, self.split_for_new(false));
         }
-        cx.notify();
+        if let Some(page) = &self.search {
+            page.input.update(cx, |input, cx| input.select_all_text(cx));
+        }
+        self.show_tab(&Tab::Search, cx);
     }
 
     pub(super) fn close_session_search(&mut self, cx: &mut Context<Self>) {
         self.search_tab = false;
-        self.tab_order.retain(|tab| *tab != Tab::Search);
-        // Closed from its tab while another one is on screen: the keyboard
-        // stays there.
-        if std::mem::take(&mut self.search_open) {
-            let file_behind = matches!(self.shown_tab(), ShownTab::File(_));
-            self.focus_active_file = file_behind;
-            self.focus_active_chat = !file_behind;
-        }
-        cx.notify();
+        self.tabs_changed(None, cx);
     }
 
     fn toggle_search_option(&mut self, option: fn(&mut SearchPage), cx: &mut Context<Self>) {
@@ -263,7 +258,6 @@ impl HubView {
                 .position(|position| *position == (session, hit))
                 .unwrap_or(page.selected);
         }
-        self.search_open = false;
 
         let open = self
             .workspaces

@@ -15,7 +15,7 @@ impl HubView {
         corners: Corners<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let chat = self.active_chat.clone()?;
+        let chat = self.active_chat()?;
         if Settings::get(cx).status_bar == StatusBar::Hide {
             return None;
         }

@@ -95,8 +95,8 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // Windows and Linux always), "always" or "never".
   "scrollbar": "system",
 
-  // Where files opened from the Files panel open: "tabs" in the main tab bar
-  // or "pane" in a pane of their own next to the main area.
+  // Where files opened from the Files panel open: "tabs" next to the other
+  // tabs or "pane" on the right side of a split.
   "file_tabs": "tabs",
 
   // What sends a message: "enter", "cmd-enter" ("ctrl-enter" works too and is
@@ -624,9 +624,9 @@ impl ScrollbarShow {
 /// Where files opened from the Files panel go (`"file_tabs"` in settings.json).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileTabsPlacement {
-    /// In the main tab bar, next to the sessions.
+    /// Next to the other tabs, in the split that was used last.
     Tabs,
-    /// In a pane of their own, to the right of the main area.
+    /// In the second split; everything else opens in the first.
     Pane,
 }
 
