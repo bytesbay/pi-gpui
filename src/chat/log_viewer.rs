@@ -216,6 +216,11 @@ impl ChatView {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
+                    // The generation guard again: a read that outlived its
+                    // pane must not land on the next one's lines.
+                    if this.subagent_tick != tick_gen {
+                        return;
+                    }
                     let Some(viewer) = this
                         .log_viewer
                         .as_mut()
@@ -398,8 +403,8 @@ impl ChatView {
         let Some(viewer) = &mut self.log_viewer else {
             return;
         };
-        // A child's transcript is a snapshot of its file, read once when the
-        // row is clicked; the tool's own log never overwrites it.
+        // The tool row's own log must never overwrite a child's view: the
+        // tick rewrites that pane from the child's session every second.
         if viewer.subagent {
             return;
         }
@@ -485,11 +490,17 @@ impl ChatView {
     }
 
     pub(super) fn render_log_viewer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(row) = self.log_finished.take()
-            && self
-                .log_viewer
-                .as_ref()
-                .is_some_and(|viewer| viewer.row == row && viewer.part == LogPart::Output)
+        // Only a viewer the event is for may consume it: a subagent pane
+        // open on its own story must not swallow a tool row's finish.
+        if self
+            .log_finished
+            .as_ref()
+            .is_some_and(|row| {
+                self.log_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.row == *row && viewer.part == LogPart::Output
+                })
+            })
+            && self.log_finished.take().is_some()
         {
             self.load_log_file(cx);
         }
@@ -896,11 +907,18 @@ fn subagent_full_text(
         out.push_str(&format!("== {agent} ==\n"));
         let mut transcript = String::new();
         let mut cut = 0;
-        if let Some(file) = file
-            && let Ok((text, head_cut)) = read_head(file)
-        {
-            cut = head_cut;
-            transcript = crate::subagents::format_transcript(&text);
+        if let Some(file) = file {
+            match read_head(file) {
+                Ok((text, head_cut)) => {
+                    cut = head_cut;
+                    transcript = crate::subagents::format_transcript(&text);
+                }
+                // A missing or unreadable session must not pass for an
+                // empty child: say so in the pane.
+                Err(error) => {
+                    out.push_str(&format!("{}\n", t!("log-file-gone", error = error)));
+                }
+            }
         }
         // The child's own session opens with the task it was given, so the
         // call's copy of it would only repeat it; it stands in when the
@@ -1033,13 +1051,23 @@ mod tests {
         assert!(text.starts_with("== scout ==\n"));
         assert_eq!(text.matches("> do it").count(), 1);
         assert!(text.ends_with("receipt"));
-        // Without a readable session, the task stands in, once.
+        // Without a readable session, the pane says the session is gone and
+        // the task stands in, once.
         let missing = subagent_full_text(
             &[("scout".into(), Some(dir.join("gone.jsonl")))],
             &["do it".to_string()],
             "",
         );
-        assert_eq!(missing, "== scout ==\n> do it\n\n");
+        let Err(error) = read_head(&dir.join("gone.jsonl")) else {
+            panic!("the gone session reads?");
+        };
+        assert_eq!(
+            missing,
+            format!(
+                "== scout ==\n{}\n> do it\n\n",
+                t!("log-file-gone", error = error)
+            )
+        );
         // A receipt without children falls back to the tasks alone.
         assert_eq!(
             subagent_full_text(&[], &["do it".to_string()], "receipt"),
