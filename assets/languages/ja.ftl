@@ -1043,3 +1043,17 @@ terminal-add-to-message = メッセージに追加
 terminal-needs-session = 先にセッションを開いてください。テキストはそのメッセージに入ります。
 terminal-ended = シェルがコード { $code } で終了しました。
 terminal-failed = ターミナルを起動できませんでした: { $error }
+# pi-subagents 実行の委譲カード：子エージェントを1行ずつ表示。
+subagent-status-pending = 待機中
+subagent-status-running = 実行中
+subagent-status-completed = 完了
+subagent-status-failed = 失敗
+subagent-status-paused = 一時停止
+subagent-status-stopped = 停止済み
+subagent-status-detached = 切り離し
+subagent-tool-count = { $count ->
+   *[other] ツール { $count } 個
+}
+subagent-run-total = { $count ->
+   *[other] 子エージェント { $count } 件 · { $tokens } トークン
+}

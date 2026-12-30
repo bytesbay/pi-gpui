@@ -1069,3 +1069,19 @@ terminal-add-to-message = Ajouter au message
 terminal-needs-session = Ouvrez d’abord une session. Le texte ira dans son message.
 terminal-ended = Le shell s’est terminé avec le code { $code }.
 terminal-failed = Impossible de démarrer le terminal : { $error }
+# La carte de délégation d'une exécution pi-subagents : une ligne par agent enfant.
+subagent-status-pending = en attente
+subagent-status-running = en cours
+subagent-status-completed = terminé
+subagent-status-failed = échoué
+subagent-status-paused = en pause
+subagent-status-stopped = arrêté
+subagent-status-detached = détaché
+subagent-tool-count = { $count ->
+    [one] { $count } outil
+   *[other] { $count } outils
+}
+subagent-run-total = { $count ->
+    [one] { $count } agent enfant · { $tokens } tokens
+   *[other] { $count } agents enfants · { $tokens } tokens
+}

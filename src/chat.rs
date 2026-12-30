@@ -43,6 +43,7 @@ use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::session_refs::{self, KnownSessions};
 use crate::sessions;
+use crate::subagents;
 use crate::text_input::chips::Chip;
 use crate::text_input::{self, Commands, TextInput};
 use crate::ui::AnimationTicker;
@@ -470,6 +471,9 @@ struct ToolCall {
     preview: SharedString,
     /// Of the text, for its colors.
     language: Option<String>,
+    /// The call's input, kept only for the delegation tools: the subagent
+    /// card reads the tasks from it (the payload redacts its own copy).
+    args: Value,
 }
 
 impl ToolCall {
@@ -487,6 +491,11 @@ impl ToolCall {
             preview: first_lines(&text, Self::PREVIEW_LINES, Self::PREVIEW_CHARS).into(),
             text: text.into(),
             language,
+            args: if crate::subagents::is_subagent_tool(tool) {
+                args.clone()
+            } else {
+                Value::Null
+            },
         }
     }
 
@@ -650,6 +659,9 @@ enum Row {
         log: ToolLog,
         /// Other pi sessions this call points to (see `session_links`).
         links: Vec<LinkSpec>,
+        /// The children of a pi-subagents delegation (see `subagents`), as
+        /// much as the call's `details` payload reports.
+        subagent: Option<subagents::SubagentRun>,
     },
     Notice {
         tone: Tone,
@@ -1933,6 +1945,7 @@ impl ChatView {
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
+                    subagent: None,
                 });
                 self.running_bash = Some(RunningBash {
                     id,
@@ -2242,6 +2255,7 @@ impl ChatView {
                         &Value::Null,
                         &self.workspace,
                     ),
+                    subagent: None,
                 });
                 if let Some(call_id) = record["toolCallId"].as_str() {
                     self.tool_rows
@@ -2288,6 +2302,8 @@ impl ChatView {
                         images,
                         log,
                         links,
+                        call,
+                        subagent,
                         ..
                     }) = self.rows.get_mut(index)
                 {
@@ -2341,6 +2357,15 @@ impl ChatView {
                         } else {
                             ToolStatus::Done
                         };
+                    }
+                    // A delegation keeps its latest snapshot: the card reads
+                    // the run as pi-subagents reports it, event by event. The
+                    // tasks come from the row's own copy of the call's args —
+                    // the update and end events do not carry them.
+                    if subagents::is_subagent_tool(name)
+                        && let Some(run) = subagents::parse(&result["details"], &call.args)
+                    {
+                        *subagent = Some(run);
                     }
                     changed.push(index);
                 }
@@ -3970,6 +3995,150 @@ impl ChatView {
         }
     }
 
+    /// The card inside a delegation's row: every child on one line — who it
+    /// is, what it is doing or was asked to do, and its counts — plus a
+    /// footer with the run's total when there is more than one. Display only:
+    /// the child's own transcript lives in its session file.
+    fn render_subagent_card(
+        &self,
+        run: &subagents::SubagentRun,
+        colors: &crate::ui::ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut card = v_flex()
+            .px(px(8.))
+            .py(px(4.))
+            .gap(px(2.))
+            .border_t_1()
+            .border_color(colors.border_variant);
+        for child in run.children.iter() {
+            card = card.child(self.render_subagent_child(child, cx));
+        }
+        if run.children.len() > 1 {
+            card = card.child(
+                h_flex()
+                    .justify_end()
+                    .pt(px(2.))
+                    .child(
+                        Label::new(t!(
+                            "subagent-run-total",
+                            count = run.children.len(),
+                            tokens = format_tokens(run.total_tokens())
+                        ))
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                    ),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// One child's line in the card. The mark's shape says the state, so the
+    /// colour is never the only signal; the middle gives way to the counts on
+    /// the right, which never move.
+    fn render_subagent_child(
+        &self,
+        child: &subagents::SubagentChild,
+        cx: &App,
+    ) -> AnyElement {
+        let mark: AnyElement = match child.status {
+            subagents::Status::Running => Spinner::new()
+                .size(IconSize::XSmall)
+                .color(Color::Accent)
+                .into_any_element(),
+            subagents::Status::Completed => Icon::new(IconName::Check)
+                .size(IconSize::XSmall)
+                .color(Color::Success)
+                .into_any_element(),
+            subagents::Status::Failed => Icon::new(IconName::Close)
+                .size(IconSize::XSmall)
+                .color(Color::Error)
+                .into_any_element(),
+            _ => Icon::new(IconName::Dash)
+                .size(IconSize::XSmall)
+                .color(Color::Muted)
+                .into_any_element(),
+        };
+        // A running child says what it is doing now; a settled one says what
+        // it was asked to do, or why it ended.
+        let center = if child.status == subagents::Status::Running {
+            match (&child.current_tool, &child.current_tool_args) {
+                (Some(tool), Some(args)) => format!("{tool} {args}"),
+                (Some(tool), None) => tool.clone(),
+                (None, _) => t!("subagent-status-running"),
+            }
+        } else if child.status.is_live() {
+            t!("subagent-status-pending")
+        } else {
+            child
+                .task
+                .as_deref()
+                .map(str::trim)
+                .filter(|task| !task.is_empty())
+                .map(|task| truncate_chars(task, 120))
+                .unwrap_or_else(|| match child.status {
+                    subagents::Status::Completed => t!("subagent-status-completed"),
+                    subagents::Status::Failed => child
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| t!("subagent-status-failed")),
+                    subagents::Status::Paused => t!("subagent-status-paused"),
+                    subagents::Status::Stopped => t!("subagent-status-stopped"),
+                    subagents::Status::Detached => t!("subagent-status-detached"),
+                    _ => t!("subagent-status-pending"),
+                })
+        };
+        let mut metrics = h_flex().gap(px(8.)).flex_none();
+        if child.tool_count > 0 {
+            metrics = metrics.child(
+                Label::new(t!("subagent-tool-count", count = child.tool_count))
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            );
+        }
+        if child.tokens > 0 {
+            metrics = metrics.child(
+                Label::new(format_tokens(child.tokens))
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            );
+        }
+        if child.duration_ms > 0 {
+            metrics = metrics.child(
+                Label::new(format_duration(child.duration_ms))
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            );
+        }
+        h_flex()
+            .gap(px(6.))
+            .h(ui_px(20., cx))
+            .child(mark)
+            .child(
+                div()
+                    .max_w(px(160.))
+                    .child(
+                        Label::new(child.agent.clone())
+                            .size(LabelSize::XSmall)
+                            .weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        Label::new(center)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+            .child(metrics)
+            .into_any_element()
+    }
+
     pub fn toggle_model_picker(
         &mut self,
         _: &ToggleModelPicker,
@@ -4669,8 +4838,16 @@ impl ChatView {
                 view,
                 log,
                 links,
+                subagent,
             } => {
                 let session_links = self.render_session_links(index, links, cx);
+                // The delegation card: one row per child, while pi-subagents
+                // reports the run. A payload the parser does not know leaves
+                // it out, and the row stays an ordinary tool row.
+                let subagent_card = subagent
+                    .as_ref()
+                    .filter(|run| !run.children.is_empty())
+                    .map(|run| self.render_subagent_card(run, &colors, cx));
                 let plugin_view = view
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));
@@ -4803,6 +4980,7 @@ impl ChatView {
                                 ))
                             }),
                     )
+                    .children(subagent_card)
                     .when(open && has_call, |this| {
                         this.child(self.render_tool_call(index, call, &colors, cx))
                     })
@@ -6153,6 +6331,7 @@ fn history_rows(
                         expanded: None,
                         view: None,
                         log: ToolLog::default(),
+                        subagent: None,
                     });
                     if let Some(id) = block["id"].as_str() {
                         tool_rows.insert(id.to_string(), rows.len() - 1);
@@ -6172,6 +6351,8 @@ fn history_rows(
                         images,
                         log,
                         links,
+                        call,
+                        subagent,
                         ..
                     }) = rows.get_mut(index)
                 {
@@ -6205,6 +6386,12 @@ fn history_rows(
                     } else {
                         ToolStatus::Done
                     };
+                    // A saved delegation result carries the run's last state.
+                    if subagents::is_subagent_tool(name)
+                        && let Some(run) = subagents::parse(&message["details"], &call.args)
+                    {
+                        *subagent = Some(run);
+                    }
                 }
             }
             "bashExecution" => {
@@ -6231,6 +6418,7 @@ fn history_rows(
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
+                    subagent: None,
                 })
             }
             "compactionSummary" => rows.push(Row::Summary {
@@ -6801,6 +6989,48 @@ mod tests {
         assert_eq!(interrupt_tools(&mut rows), [tool_rows["b"]]);
         assert!(status(&rows, "b") == ToolStatus::Failed);
         assert!(interrupt_tools(&mut rows).is_empty());
+    }
+
+    #[test]
+    fn a_saved_delegation_result_fills_the_cards_run() {
+        let call = json!({
+            "type": "toolCall",
+            "id": "s1",
+            "name": "subagent",
+            "arguments": { "agent": "scout", "task": "find where auth is wired" },
+        });
+        let result = json!({
+            "role": "toolResult",
+            "toolCallId": "s1",
+            "content": [],
+            "details": {
+                "mode": "single",
+                "results": [{
+                    "index": 0,
+                    "agent": "scout",
+                    "exitCode": 0,
+                    "usage": { "input": 800, "output": 200, "cacheRead": 0, "cacheWrite": 0 },
+                }],
+            },
+        });
+        let (rows, tool_rows) = history_rows(
+            &[json!({ "role": "assistant", "content": [call] }), result],
+            &[],
+            Path::new("/w"),
+        );
+        let Row::Tool { subagent, .. } = &rows[tool_rows["s1"]] else {
+            panic!("not a tool");
+        };
+        let run = subagent.as_ref().expect("the card's run");
+        assert_eq!(run.children.len(), 1);
+        assert_eq!(run.children[0].agent, "scout");
+        // The task comes from the call's args: the payload redacts its own.
+        assert_eq!(
+            run.children[0].task.as_deref(),
+            Some("find where auth is wired")
+        );
+        assert_eq!(run.children[0].status, subagents::Status::Completed);
+        assert_eq!(run.children[0].tokens, 1000);
     }
 
     #[test]

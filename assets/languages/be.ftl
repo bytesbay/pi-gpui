@@ -1081,3 +1081,21 @@ terminal-add-to-message = Дадаць у паведамленне
 terminal-needs-session = Спачатку адкрыйце сесію. Тэкст трапіць у яе паведамленне.
 terminal-ended = Абалонка завяршылася з кодам { $code }.
 terminal-failed = Не ўдалося запусціць тэрмінал: { $error }
+# Картка дарэгіравання запуску pi-subagents: па адным радку на кожнага даччынага агента.
+subagent-status-pending = чакае
+subagent-status-running = выконваецца
+subagent-status-completed = выканана
+subagent-status-failed = не ўдалося
+subagent-status-paused = прыпынена
+subagent-status-stopped = спынена
+subagent-status-detached = аддзялёна
+subagent-tool-count = { $count ->
+    [one] { $count } інструмент
+    [few] { $count } інструменты
+   *[many] { $count } інструментаў
+}
+subagent-run-total = { $count ->
+    [one] { $count } даччыны агент · { $tokens } токенаў
+    [few] { $count } даччыныя агенты · { $tokens } токенаў
+   *[many] { $count } даччыных агентаў · { $tokens } токенаў
+}

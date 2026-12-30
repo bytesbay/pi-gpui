@@ -1,0 +1,556 @@
+//! The subagent delegation card's data: a lenient parser for the `details`
+//! payload the `pi-subagents` package attaches to its `subagent` and
+//! `subagent_workflow` tool calls, both while a run streams
+//! (`tool_execution_update`) and once it ended (the saved tool result).
+//!
+//! Pure and I/O-free, like [`crate::session_links`]: the payload is the
+//! contract (pi-subagents' `Details`, `AgentProgress` and `SingleResult`
+//! types), and anything this module does not recognise must degrade — a
+//! foreign or newer payload returns `None`, so the call renders as the
+//! ordinary tool row, never as a broken card.
+//!
+//! The task text is redacted in the payload (`"[prompt redacted]"`), so the
+//! tasks come from the tool call's own `args`, which the caller passes in.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+/// Whether `name` is one of pi-subagents' delegation tools.
+pub fn is_subagent_tool(name: &str) -> bool {
+    matches!(name, "subagent" | "subagent_workflow")
+}
+
+/// How a run dispatched its children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Single,
+    Parallel,
+    Chain,
+    Workflow,
+}
+
+impl Mode {
+    fn parse(raw: Option<&str>) -> Self {
+        match raw {
+            Some("parallel") => Self::Parallel,
+            Some("chain") => Self::Chain,
+            Some("workflow") => Self::Workflow,
+            _ => Self::Single,
+        }
+    }
+}
+
+/// Where a child is in its run. The words map to pi-subagents'
+/// `AgentProgress.status` and the workflow children's `state`; an unknown
+/// word in a live row reads as [`Status::Running`], a finished one is judged
+/// from the result's own evidence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Paused,
+    Stopped,
+    Detached,
+}
+
+impl Status {
+    fn parse(raw: Option<&str>) -> Option<Self> {
+        match raw {
+            Some("pending") => Some(Self::Pending),
+            Some("running") => Some(Self::Running),
+            Some("completed") => Some(Self::Completed),
+            Some("failed") => Some(Self::Failed),
+            Some("paused") => Some(Self::Paused),
+            Some("stopped") => Some(Self::Stopped),
+            Some("rejected") => Some(Self::Failed),
+            Some("detached") => Some(Self::Detached),
+            _ => None,
+        }
+    }
+
+    /// Whether the child is still part of a live run.
+    pub fn is_live(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+/// One child of a delegation, as much as the card shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubagentChild {
+    /// pi-subagents' stable per-run child identity; the row's place in its
+    /// array when the payload said none.
+    pub index: u64,
+    pub agent: String,
+    /// The task from the tool call's `args`; the payload redacts its own copy.
+    pub task: Option<String>,
+    pub status: Status,
+    /// The tool the child is running now, and enough of its arguments to tell
+    /// two `read` calls apart. Absent when the child thinks or has ended.
+    pub current_tool: Option<String>,
+    pub current_tool_args: Option<String>,
+    /// The child's last few output lines, oldest first.
+    pub recent_output: Vec<String>,
+    pub tool_count: u64,
+    /// Input, output and cache tokens together, as pi counts them.
+    pub tokens: u64,
+    pub model: Option<String>,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+    /// The child's own session file, for following its transcript live.
+    pub session_file: Option<String>,
+}
+
+impl SubagentChild {
+    fn usage_tokens(usage: &Value) -> u64 {
+        let part = |key: &str| usage[key].as_u64().unwrap_or_default();
+        part("input") + part("output") + part("cacheRead") + part("cacheWrite")
+    }
+}
+
+/// One delegation run: what the card renders.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubagentRun {
+    pub mode: Mode,
+    pub children: Vec<SubagentChild>,
+}
+
+impl SubagentRun {
+    /// Tokens across every child, for the footer of a multi-child run.
+    pub fn total_tokens(&self) -> u64 {
+        self.children.iter().map(|child| child.tokens).sum()
+    }
+}
+
+/// How much of `currentToolArgs` the card keeps; the rest is one glance too
+/// many characters.
+const ARGS_LIMIT: usize = 120;
+/// How many of a child's recent output lines the card keeps.
+const OUTPUT_LINES: usize = 5;
+
+/// Parse a delegation's `details` payload. `args` is the tool call's own
+/// input, which carries the tasks the payload redacts. `None` when the
+/// payload is not a delegation the card knows: an unknown shape degrades to
+/// the ordinary tool row.
+pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
+    let object = details.as_object()?;
+    let mode = Mode::parse(object.get("mode").and_then(Value::as_str));
+    let tasks = tasks_from_args(args);
+
+    let mut children: BTreeMap<u64, SubagentChild> = BTreeMap::new();
+    // A row's place in its array, for merging a result with the progress row
+    // of the same child.
+    let mut live: BTreeMap<usize, SubagentChild> = BTreeMap::new();
+
+    for (position, row) in object
+        .get("progress")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(child) = progress_child(row, position) else {
+            continue;
+        };
+        live.insert(position, child.clone());
+        children.insert(child.index, child);
+    }
+    for (position, row) in object
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(mut child) = result_child(row, position) else {
+            continue;
+        };
+        // A live row keeps its streaming facts; the result only settles it.
+        if let Some(live) = live.get(&position) {
+            child.current_tool = live.current_tool.clone();
+            child.current_tool_args = live.current_tool_args.clone();
+            child.recent_output = live.recent_output.clone();
+            child.tool_count = live.tool_count.max(child.tool_count);
+            child.duration_ms = live.duration_ms.max(child.duration_ms);
+            if child.status == Status::Completed && live.status.is_live() {
+                child.status = live.status;
+            }
+        }
+        let index = child.index;
+        children.insert(index, child);
+    }
+
+    // A workflow run lists its lanes up front, before any of them reports.
+    let mut mode = mode;
+    if children.is_empty()
+        && let Some(workflow) = object.get("workflowChildren")
+    {
+        for (position, row) in workflow
+            .get("children")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(child) = workflow_child(row, position) else {
+                continue;
+            };
+            children.insert(child.index, child);
+        }
+        mode = Mode::Workflow;
+    }
+
+    if children.is_empty() {
+        return None;
+    }
+    // The tasks ride on the call's args, in launch order, because the payload
+    // redacts them. Only where the order can be trusted: a single child, a
+    // parallel list, or a chain.
+    let mut ordered: Vec<SubagentChild> = children.into_values().collect();
+    if let Some(tasks) = tasks {
+        for (position, child) in ordered.iter_mut().enumerate() {
+            if child.task.is_none() {
+                child.task = tasks.get(position).cloned();
+            }
+        }
+    }
+    Some(SubagentRun { mode, children: ordered })
+}
+
+/// A child's row from `details.progress[]` (`AgentProgress`).
+fn progress_child(row: &Value, position: usize) -> Option<SubagentChild> {
+    let agent = row.get("agent").and_then(Value::as_str)?.to_string();
+    Some(SubagentChild {
+        index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
+        agent,
+        task: None,
+        status: Status::parse(row.get("status").and_then(Value::as_str))
+            .unwrap_or(Status::Running),
+        current_tool: text(row, "currentTool"),
+        current_tool_args: text(row, "currentToolArgs").map(|args| truncate(&args, ARGS_LIMIT)),
+        recent_output: row
+            .get("recentOutput")
+            .and_then(Value::as_array)
+            .map(|lines| {
+                let texts: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+                let start = texts.len().saturating_sub(OUTPUT_LINES);
+                texts[start..]
+                    .iter()
+                    .map(|line| (*line).to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        tool_count: row.get("toolCount").and_then(Value::as_u64).unwrap_or_default(),
+        tokens: row.get("tokens").and_then(Value::as_u64).unwrap_or_default(),
+        model: text(row, "model"),
+        duration_ms: row.get("durationMs").and_then(Value::as_u64).unwrap_or_default(),
+        error: text(row, "error"),
+        session_file: text(row, "sessionFile"),
+    })
+}
+
+/// A child's row from `details.results[]` (`SingleResult`). The row is a
+/// snapshot of a child that may still run, so a terminal status is only
+/// claimed by the result's own evidence, never by its shape.
+fn result_child(row: &Value, position: usize) -> Option<SubagentChild> {
+    let agent = row.get("agent").and_then(Value::as_str)?.to_string();
+    let error = text(row, "error");
+    let exit_code = row.get("exitCode").and_then(Value::as_i64);
+    let status = if row.get("detached").and_then(Value::as_bool) == Some(true) {
+        Status::Detached
+    } else if row
+        .get("stopped")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || row
+            .get("timedOut")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || row
+            .get("interrupted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        Status::Stopped
+    } else if error.is_some() || exit_code.is_some_and(|code| code != 0) {
+        Status::Failed
+    } else {
+        Status::Completed
+    };
+    Some(SubagentChild {
+        index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
+        agent,
+        task: None,
+        status,
+        current_tool: None,
+        current_tool_args: None,
+        recent_output: Vec::new(),
+        tool_count: row
+            .get("progressSummary")
+            .and_then(|summary| summary.get("toolCount"))
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        tokens: row
+            .get("usage")
+            .map(SubagentChild::usage_tokens)
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or_else(|| {
+                row.get("tokens").and_then(Value::as_u64).unwrap_or_default()
+            }),
+        model: text(row, "model"),
+        duration_ms: row
+            .get("progressSummary")
+            .and_then(|summary| summary.get("durationMs"))
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        error,
+        session_file: text(row, "sessionFile"),
+    })
+}
+
+/// A lane's row from `details.workflowChildren.children[]`.
+fn workflow_child(row: &Value, position: usize) -> Option<SubagentChild> {
+    let agent = row
+        .get("agent")
+        .and_then(Value::as_str)
+        .or_else(|| row.get("sessionName").and_then(Value::as_str))
+        .unwrap_or("child")
+        .to_string();
+    let activity = row.get("activity");
+    Some(SubagentChild {
+        index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
+        agent,
+        task: None,
+        status: Status::parse(row.get("state").and_then(Value::as_str))
+            .unwrap_or(Status::Pending),
+        current_tool: activity.and_then(|activity| text(activity, "currentTool")),
+        current_tool_args: None,
+        recent_output: Vec::new(),
+        tool_count: activity
+            .and_then(|activity| activity.get("toolCount"))
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        tokens: activity
+            .and_then(|activity| activity.get("tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        model: text(row, "model"),
+        duration_ms: activity
+            .and_then(|activity| activity.get("durationMs"))
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        error: None,
+        session_file: text(row, "sessionFile"),
+    })
+}
+
+/// The tasks the call asked for, in launch order: one for `agent`+`task`,
+/// one per entry of `tasks` or `chain`. `None` when the args do not say
+/// (a workflow script, a foreign shape); the card then shows what the
+/// payload has.
+fn tasks_from_args(args: &Value) -> Option<Vec<String>> {
+    let object = args.as_object()?;
+    if let Some(task) = object.get("task").and_then(Value::as_str) {
+        return Some(vec![task.to_string()]);
+    }
+    let list = object
+        .get("tasks")
+        .or_else(|| object.get("chain"))
+        .and_then(Value::as_array)?;
+    let tasks = list
+        .iter()
+        .map(|entry| {
+            entry
+                .get("task")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    (!tasks.is_empty()).then_some(tasks)
+}
+
+fn text(row: &Value, key: &str) -> Option<String> {
+    row.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// On whole characters, at most `limit` of them, then an ellipsis.
+fn truncate(text: &str, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((index, _)) => format!("{}…", &text[..index]),
+        None => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_single_run_merges_its_progress_and_result() {
+        let details = json!({
+            "mode": "single",
+            "runId": "r1",
+            "progress": [{
+                "index": 0,
+                "agent": "scout",
+                "status": "running",
+                "task": "[prompt redacted]",
+                "currentTool": "read",
+                "currentToolArgs": "{\"path\":\"src/auth.ts\"}",
+                "recentOutput": ["one", "two"],
+                "toolCount": 3,
+                "tokens": 1500,
+                "model": "anthropic/claude",
+                "durationMs": 4200,
+                "sessionFile": "/s/child.jsonl",
+            }],
+            "results": [{
+                "index": 0,
+                "agent": "scout",
+                "exitCode": 0,
+                "usage": { "input": 900, "output": 400, "cacheRead": 150, "cacheWrite": 50 },
+                "model": "anthropic/claude",
+                "sessionFile": "/s/child.jsonl",
+            }],
+        });
+        let args = json!({ "agent": "scout", "task": "find where auth is wired" });
+        let run = parse(&details, &args).expect("a run");
+        assert_eq!(run.mode, Mode::Single);
+        assert_eq!(run.children.len(), 1);
+        let child = &run.children[0];
+        assert_eq!(child.agent, "scout");
+        assert_eq!(child.task.as_deref(), Some("find where auth is wired"));
+        // The result settles the run, but a live progress row keeps its
+        // streaming facts until the end says otherwise.
+        assert_eq!(child.status, Status::Running);
+        assert_eq!(child.current_tool.as_deref(), Some("read"));
+        assert_eq!(child.tool_count, 3);
+        assert_eq!(child.tokens, 1500);
+        assert_eq!(child.duration_ms, 4200);
+        assert_eq!(child.session_file.as_deref(), Some("/s/child.jsonl"));
+        assert_eq!(child.recent_output, ["one", "two"]);
+    }
+
+    #[test]
+    fn a_finished_result_with_no_live_row_is_terminal() {
+        let details = json!({
+            "mode": "single",
+            "results": [{
+                "index": 0,
+                "agent": "worker",
+                "exitCode": 1,
+                "error": "child exited 1",
+                "usage": { "input": 10, "output": 5, "cacheRead": 0, "cacheWrite": 0 },
+            }],
+        });
+        let run = parse(&details, &json!({ "agent": "worker", "task": "do it" })).expect("a run");
+        let child = &run.children[0];
+        assert_eq!(child.status, Status::Failed);
+        assert_eq!(child.error.as_deref(), Some("child exited 1"));
+        assert_eq!(child.tokens, 15);
+        assert_eq!(child.task.as_deref(), Some("do it"));
+    }
+
+    #[test]
+    fn a_stopped_or_detached_child_says_so() {
+        let stopped = json!({ "results": [{ "agent": "w", "stopped": true }] });
+        let detached = json!({ "results": [{ "agent": "w", "detached": true }] });
+        let args = json!({ "agent": "w", "task": "t" });
+        assert_eq!(
+            parse(&stopped, &args).unwrap().children[0].status,
+            Status::Stopped
+        );
+        assert_eq!(
+            parse(&detached, &args).unwrap().children[0].status,
+            Status::Detached
+        );
+    }
+
+    #[test]
+    fn parallel_tasks_come_from_the_args_in_launch_order() {
+        let details = json!({
+            "mode": "parallel",
+            "progress": [
+                { "index": 0, "agent": "reviewer", "status": "running", "toolCount": 1 },
+                { "index": 1, "agent": "scout", "status": "pending" },
+            ],
+        });
+        let args = json!({ "tasks": [
+            { "agent": "reviewer", "task": "check correctness" },
+            { "agent": "scout", "task": "map the code" },
+        ]});
+        let run = parse(&details, &args).expect("a run");
+        assert_eq!(run.mode, Mode::Parallel);
+        assert_eq!(run.children[0].task.as_deref(), Some("check correctness"));
+        assert_eq!(run.children[1].task.as_deref(), Some("map the code"));
+        assert_eq!(run.children[1].status, Status::Pending);
+    }
+
+    #[test]
+    fn a_workflow_lists_its_lanes_before_any_reports() {
+        let details = json!({
+            "mode": "workflow",
+            "workflowChildren": {
+                "version": 1,
+                "workflowState": "running",
+                "children": [
+                    { "childId": "a", "agent": "scout", "state": "running",
+                      "activity": { "currentTool": "grep", "tokens": 300, "toolCount": 2 } },
+                    { "childId": "b", "agent": "worker", "state": "pending" },
+                ],
+            },
+        });
+        let run = parse(&details, &json!({ "workflow": "./ci.js" })).expect("a run");
+        assert_eq!(run.mode, Mode::Workflow);
+        assert_eq!(run.children.len(), 2);
+        assert_eq!(run.children[0].status, Status::Running);
+        assert_eq!(run.children[0].current_tool.as_deref(), Some("grep"));
+        assert_eq!(run.children[0].tokens, 300);
+        assert_eq!(run.children[1].status, Status::Pending);
+    }
+
+    #[test]
+    fn a_foreign_or_empty_payload_degrades() {
+        // No children at all: the ordinary tool row renders.
+        assert!(parse(&json!({ "mode": "single" }), &json!({})).is_none());
+        assert!(parse(&json!([]), &json!({})).is_none());
+        assert!(parse(&json!("nope"), &json!({})).is_none());
+        // A row without an agent is not a child.
+        assert!(parse(&json!({ "results": [{ "exitCode": 0 }] }), &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_long_tool_argument_is_cut_on_characters() {
+        let long = "é".repeat(200);
+        let details = json!({
+            "progress": [{ "agent": "scout", "status": "running", "currentToolArgs": long }],
+        });
+        let run = parse(&details, &json!({})).expect("a run");
+        let args = run.children[0].current_tool_args.as_deref().unwrap();
+        assert!(args.ends_with('…'));
+        assert_eq!(args.chars().count(), ARGS_LIMIT + 1);
+    }
+
+    #[test]
+    fn recent_output_keeps_the_last_lines_in_order() {
+        let lines: Vec<String> = (1..=9).map(|n| format!("line {n}")).collect();
+        let details = json!({
+            "progress": [{ "agent": "scout", "status": "running", "recentOutput": lines }],
+        });
+        let run = parse(&details, &json!({})).expect("a run");
+        assert_eq!(
+            run.children[0].recent_output,
+            ["line 5", "line 6", "line 7", "line 8", "line 9"]
+        );
+    }
+}

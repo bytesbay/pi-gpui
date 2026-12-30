@@ -1085,3 +1085,21 @@ terminal-add-to-message = Dodaj do wiadomości
 terminal-needs-session = Najpierw otwórz sesję. Tekst trafi do jej wiadomości.
 terminal-ended = Powłoka zakończyła się kodem { $code }.
 terminal-failed = Nie udało się uruchomić terminala: { $error }
+# Karta delegowania uruchomienia pi-subagents: jeden wiersz na agenta potomnego.
+subagent-status-pending = oczekuje
+subagent-status-running = działa
+subagent-status-completed = zakończone
+subagent-status-failed = nieudane
+subagent-status-paused = wstrzymane
+subagent-status-stopped = zatrzymane
+subagent-status-detached = odłączone
+subagent-tool-count = { $count ->
+    [one] { $count } narzędzie
+    [few] { $count } narzędzia
+   *[many] { $count } narzędzi
+}
+subagent-run-total = { $count ->
+    [one] { $count } agent potomny · { $tokens } tokenów
+    [few] { $count } agenty potomne · { $tokens } tokenów
+   *[many] { $count } agentów potomnych · { $tokens } tokenów
+}

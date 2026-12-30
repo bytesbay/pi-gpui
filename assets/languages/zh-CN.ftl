@@ -997,3 +997,17 @@ terminal-add-to-message = 添加到消息
 terminal-needs-session = 请先打开一个会话，文本会放入它的消息中。
 terminal-ended = Shell 已退出，代码为 { $code }。
 terminal-failed = 无法启动终端：{ $error }
+# pi-subagents 运行的委派卡片：每个子代理一行。
+subagent-status-pending = 等待中
+subagent-status-running = 运行中
+subagent-status-completed = 已完成
+subagent-status-failed = 失败
+subagent-status-paused = 已暂停
+subagent-status-stopped = 已停止
+subagent-status-detached = 已分离
+subagent-tool-count = { $count ->
+   *[other] { $count } 个工具
+}
+subagent-run-total = { $count ->
+   *[other] { $count } 个子代理 · { $tokens } token
+}
