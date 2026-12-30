@@ -550,8 +550,6 @@ pub struct HubView {
     settings_page: Option<SettingsPage>,
     /// The finished-runs list in the runs panel, once opened.
     runs_finished_open: bool,
-    /// The Settings tab is the one on screen.
-    settings_active: bool,
     /// Model providers on the Settings page (logging pi in), once opened.
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
@@ -869,7 +867,6 @@ impl HubView {
             sidebar_scroll: ScrollHandle::new(),
             settings_page: None,
             runs_finished_open: false,
-            settings_active: false,
             providers: None,
             pending_login: None,
             pending_reload: None,
@@ -3732,7 +3729,7 @@ impl HubView {
                 .size(LabelSize::Small)
                 .color(Color::Muted)
         };
-        let Some(chat_entity) = self.active_chat.clone() else {
+        let Some(chat_entity) = self.active_chat() else {
             return v_flex()
                 .size_full()
                 .p(px(8.))
@@ -3847,7 +3844,7 @@ impl HubView {
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::text(t!("subagent-child-open")))
             .on_click(cx.listener(move |this, _, window, cx| {
-                let Some(chat) = this.active_chat.clone() else {
+                let Some(chat) = this.active_chat() else {
                     return;
                 };
                 let Some(base) = open_base.clone() else {
@@ -3879,7 +3876,7 @@ impl HubView {
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::text(t!("subagent-strip-steer")))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(chat) = this.active_chat.clone() {
+                if let Some(chat) = this.active_chat() {
                     chat.update(cx, |chat, cx| {
                         chat.steer_background_run(steer_id.clone(), steer_label.clone(), cx)
                     });
@@ -3896,7 +3893,7 @@ impl HubView {
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::text(t!("subagent-strip-stop")))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(chat) = this.active_chat.clone() {
+                if let Some(chat) = this.active_chat() {
                     chat.update(cx, |chat, _| chat.stop_background_run(stop_id.clone()));
                 }
             })),
@@ -3939,7 +3936,7 @@ impl HubView {
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::text(t!("subagent-child-open")))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let Some(chat) = this.active_chat.clone() else {
+                            let Some(chat) = this.active_chat() else {
                                 return;
                             };
                             let Some(base) = lane_open_base.clone() else {
@@ -3973,8 +3970,7 @@ impl HubView {
         let active = dock.active;
         let tabbed = dock.panels.len() > 1;
         let live_runs = self
-            .active_chat
-            .as_ref()
+            .active_chat()
             .map(|chat| {
                 chat.read(cx)
                     .background_runs()
