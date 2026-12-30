@@ -6410,6 +6410,26 @@ impl HubView {
             t!("settings-status-bar-about").into(),
             status_bar_control,
         ));
+        rows.push(row(
+            t!("settings-notify-runs").into(),
+            t!("settings-notify-runs-about").into(),
+            segmented(
+                "notify_background_runs",
+                vec![
+                    (
+                        json!(true),
+                        t!("settings-yes").to_string(),
+                        current.notify_background_runs,
+                    ),
+                    (
+                        json!(false),
+                        t!("settings-no").to_string(),
+                        !current.notify_background_runs,
+                    ),
+                ],
+                cx,
+            ),
+        ));
         sections.push(section(t!("settings-appearance").into(), rows));
         let rows = vec![
             row(

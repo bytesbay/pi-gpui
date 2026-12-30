@@ -4528,8 +4528,38 @@ impl ChatView {
                     .map(subagents::parse_live_status)
                     .unwrap_or_default();
                 if runs != self.subagent_runs {
+                    // Runs that were live and have settled or vanished since
+                    // the last snapshot ended; say so, if the setting says to.
+                    let ended: Vec<(String, String)> = self
+                        .subagent_runs
+                        .iter()
+                        .filter(|old| old.is_live())
+                        .filter_map(|old| {
+                            match runs.iter().find(|run| run.id == old.id) {
+                                Some(run) if !run.is_live() => {
+                                    Some((old.label.clone(), run.state.clone()))
+                                }
+                                None => Some((old.label.clone(), "stopped".to_string())),
+                                _ => None,
+                            }
+                        })
+                        .collect();
                     self.subagent_runs = runs;
                     cx.notify();
+                    if !ended.is_empty()
+                        && crate::settings::Settings::get(cx).notify_background_runs
+                    {
+                        for (label, state) in ended {
+                            let text = match state.as_str() {
+                                "complete" => t!("subagent-run-finished", agent = label),
+                                "failed" | "partial" | "rejected" => {
+                                    t!("subagent-run-failed", agent = label)
+                                }
+                                _ => t!("subagent-run-stopped", agent = label),
+                            };
+                            self.push_notice(Tone::Info, text);
+                        }
+                    }
                 }
             }
             "setStatus" if record["statusKey"] == usage::LIMITS_KEY => {
