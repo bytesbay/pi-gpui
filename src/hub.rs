@@ -627,6 +627,36 @@ pub struct HubView {
     animation: AnimationTicker,
 }
 
+/// Whether a run's state says the runner is still working on it.
+fn run_is_live(state: &str) -> bool {
+    let status = subagents::status_from_state(state);
+    status.is_live() || status == subagents::Status::Paused
+}
+
+/// The mark a run row wears: a spinner while the runner works, a dash once
+/// it has settled, and a red dash for the runs that ended badly.
+fn run_mark(state: &str) -> AnyElement {
+    if run_is_live(state) {
+        Spinner::new()
+            .size(IconSize::XSmall)
+            .color(Color::Accent)
+            .into_any_element()
+    } else if matches!(
+        subagents::status_from_state(state),
+        subagents::Status::Failed | subagents::Status::Stopped
+    ) {
+        Icon::new(IconName::Dash)
+            .size(IconSize::XSmall)
+            .color(Color::Error)
+            .into_any_element()
+    } else {
+        Icon::new(IconName::Dash)
+            .size(IconSize::XSmall)
+            .color(Color::Muted)
+            .into_any_element()
+    }
+}
+
 impl HubView {
     pub fn new(
         initial_workspace: Option<PathBuf>,
@@ -3817,23 +3847,11 @@ impl HubView {
         base: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let spinner = || {
-            Spinner::new()
-                .size(IconSize::XSmall)
-                .color(Color::Accent)
-                .into_any_element()
-        };
-        let dash = || {
-            Icon::new(IconName::Dash)
-                .size(IconSize::XSmall)
-                .color(Color::Muted)
-                .into_any_element()
-        };
         let detail = run.detail.clone().unwrap_or_else(|| run.label.clone());
         let mut row = h_flex()
             .gap(px(6.))
             .min_h(ui_px(20., cx))
-            .child(if run.state == "running" { spinner() } else { dash() })
+            .child(run_mark(&run.state))
             .child(
                 div()
                     .flex_1()
@@ -3887,6 +3905,7 @@ impl HubView {
                 IconName::Message,
             )
             .size(ButtonSize::Compact)
+            .disabled(!run_is_live(&run.state))
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::text(t!("subagent-strip-steer")))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -3904,6 +3923,7 @@ impl HubView {
                 IconName::Stop,
             )
             .size(ButtonSize::Compact)
+            .disabled(!run_is_live(&run.state))
             .icon_size(IconSize::XSmall)
             .tooltip(Tooltip::text(t!("subagent-strip-stop")))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -3932,7 +3952,7 @@ impl HubView {
                     .gap(px(6.))
                     .pl(px(14.))
                     .min_h(ui_px(18., cx))
-                    .child(if lane.state == "running" { spinner() } else { dash() })
+                    .child(run_mark(&lane.state))
                     .child(
                         div()
                             .flex_1()
