@@ -6175,7 +6175,10 @@ impl ChatView {
             && let Some(index) = self.focus_run_card(id, child_id.as_deref(), child_index)
         {
             self.card_highlight = Some(index);
-            self.list_state.scroll_to_reveal_item(index);
+            // The list is virtualized and bottom-aligned: a row far up the
+            // scrollback has no measured bounds yet, so reveal it on the
+            // frame after this one, the way the search reveal does.
+            self.reveal_within = Some((index, 0.0));
             if let Some(Row::Tool { status: row_status, .. }) = self.rows.get(index) {
                 status = Some(*row_status);
             }
