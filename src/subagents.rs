@@ -390,6 +390,77 @@ fn truncate(text: &str, limit: usize) -> String {
     }
 }
 
+/// The `setStatus` key the bridge publishes live background-run snapshots
+/// under. The value is `{ "version": 1, "runs": [node] }`, where a node is the
+/// async status snapshot's own shape: an id, a kind, a label, a state, and an
+/// optional activity block.
+pub const LIVE_STATUS_KEY: &str = "pi-gpui:subagents";
+
+/// A background (detached) run, as the bridge's live snapshot describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundRun {
+    /// The async run id; `/subagents-stop` and `/subagents-steer` take it.
+    pub id: String,
+    /// `subagent`, `workflow`, or `step`.
+    pub kind: String,
+    /// The agents the run covers, as one label.
+    pub label: String,
+    /// queued, running, complete, failed, partial, paused, stopped, rejected.
+    pub state: String,
+    /// What the child is doing now: its current tool, else its activity state.
+    pub detail: Option<String>,
+}
+
+impl BackgroundRun {
+    /// States the strip shows: settled runs are gone from the snapshot's point
+    /// of view once their notice reaches the transcript.
+    pub fn is_live(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "running" | "paused")
+    }
+}
+
+/// The runs of a live status snapshot, in the order the runner reports them.
+/// Anything unrecognised is dropped; a snapshot without usable runs is empty.
+pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(runs) = value.get("runs").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    runs.iter()
+        .filter_map(|run| {
+            let id = run.get("id")?.as_str()?.to_string();
+            let activity = run.get("activity");
+            let detail = activity
+                .and_then(|activity| activity.get("currentTool").and_then(Value::as_str))
+                .or_else(|| {
+                    activity.and_then(|activity| activity.get("state").and_then(Value::as_str))
+                })
+                .map(str::to_string);
+            Some(BackgroundRun {
+                id,
+                kind: run
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("subagent")
+                    .to_string(),
+                label: run
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                state: run
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("running")
+                    .to_string(),
+                detail,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +623,46 @@ mod tests {
             run.children[0].recent_output,
             ["line 5", "line 6", "line 7", "line 8", "line 9"]
         );
+    }
+
+    #[test]
+    fn a_live_snapshot_keeps_its_runs_in_order() {
+        let text = json!({
+            "version": 1,
+            "runs": [
+                { "id": "run-1", "kind": "subagent", "label": "scout", "state": "running",
+                  "activity": { "currentTool": "read", "state": "active" } },
+                { "id": "run-2", "kind": "workflow", "label": "review", "state": "queued" },
+                { "id": "run-3", "state": "complete" }
+            ]
+        })
+        .to_string();
+        let runs = parse_live_status(&text);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].id, "run-1");
+        assert_eq!(runs[0].detail.as_deref(), Some("read"));
+        assert!(runs[0].is_live());
+        assert_eq!(runs[1].kind, "workflow");
+        assert_eq!(runs[1].detail, None);
+        // A settled run is kept but no longer live; the strip filters it out.
+        assert!(!runs[2].is_live());
+        assert_eq!(runs[2].label, "");
+    }
+
+    #[test]
+    fn a_live_activity_state_shows_when_no_tool_runs() {
+        let text = json!({
+            "runs": [{ "id": "run-1", "activity": { "state": "waiting" } }]
+        })
+        .to_string();
+        let runs = parse_live_status(&text);
+        assert_eq!(runs[0].detail.as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn an_unusable_live_snapshot_is_empty() {
+        assert!(parse_live_status("not json").is_empty());
+        assert!(parse_live_status("{}").is_empty());
+        assert!(parse_live_status(r#"{ "runs": [{ "kind": "subagent" }] }"#).is_empty());
     }
 }

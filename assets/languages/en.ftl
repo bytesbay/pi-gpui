@@ -1095,3 +1095,6 @@ subagent-run-total = { $count ->
     [one] { $count } child · { $tokens } tokens
    *[other] { $count } children · { $tokens } tokens
 }
+subagent-strip-title = Background runs
+subagent-strip-stop = Stop this background run
+subagent-strip-steer = Steer this background run with a message

@@ -1057,3 +1057,6 @@ subagent-tool-count = { $count ->
 subagent-run-total = { $count ->
    *[other] 子エージェント { $count } 件 · { $tokens } トークン
 }
+subagent-strip-title = バックグラウンド実行
+subagent-strip-stop = このバックグラウンド実行を停止
+subagent-strip-steer = このバックグラウンド実行にメッセージで指示

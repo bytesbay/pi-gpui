@@ -1103,3 +1103,6 @@ subagent-run-total = { $count ->
     [few] { $count } agenty potomne · { $tokens } tokenów
    *[many] { $count } agentów potomnych · { $tokens } tokenów
 }
+subagent-strip-title = Uruchomienia w tle
+subagent-strip-stop = Zatrzymaj to uruchomienie w tle
+subagent-strip-steer = Steruj tym uruchomieniem w tle wiadomością

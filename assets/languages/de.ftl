@@ -1084,3 +1084,6 @@ subagent-run-total = { $count ->
     [one] { $count } Kindagent · { $tokens } Tokens
    *[other] { $count } Kindagenten · { $tokens } Tokens
 }
+subagent-strip-title = Hintergrundläufe
+subagent-strip-stop = Hintergrundlauf stoppen
+subagent-strip-steer = Diesen Hintergrundlauf mit einer Nachricht steuern

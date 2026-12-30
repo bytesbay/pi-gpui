@@ -871,6 +871,9 @@ pub struct ChatView {
     /// The last run was stopped or failed: the queue waits for the next one
     /// the person starts.
     queue_held: bool,
+    /// Background (detached) runs the bridge still reports as live, published
+    /// under `subagents::LIVE_STATUS_KEY` while they move.
+    subagent_runs: Vec<subagents::BackgroundRun>,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -1121,6 +1124,7 @@ impl ChatView {
             picker_closed_at: None,
             running: false,
             queue: Vec::new(),
+            subagent_runs: Vec::new(),
             last_queued: 0,
             queue_held: false,
             running_bash: None,
@@ -4371,6 +4375,16 @@ impl ChatView {
                     self.usage_extra = Some(extra);
                 }
             }
+            "setStatus" if record["statusKey"] == subagents::LIVE_STATUS_KEY => {
+                let runs = record["statusText"]
+                    .as_str()
+                    .map(subagents::parse_live_status)
+                    .unwrap_or_default();
+                if runs != self.subagent_runs {
+                    self.subagent_runs = runs;
+                    cx.notify();
+                }
+            }
             "setStatus" if record["statusKey"] == usage::LIMITS_KEY => {
                 self.reported_limits = record["statusText"]
                     .as_str()
@@ -5719,6 +5733,130 @@ impl ChatView {
         )
     }
 
+    /// The strip above the composer: background (detached) runs the bridge
+    /// still reports as live, each with the controls to stop or steer it.
+    fn render_subagent_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let runs: Vec<&subagents::BackgroundRun> = self
+            .subagent_runs
+            .iter()
+            .filter(|run| run.is_live())
+            .collect();
+        if runs.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let count = runs.len();
+        let rows = runs.into_iter().map(|run| {
+            let stop_id = run.id.clone();
+            let steer_id = run.id.clone();
+            let mark: AnyElement = if run.state == "running" {
+                Spinner::new()
+                    .size(IconSize::XSmall)
+                    .color(Color::Accent)
+                    .into_any_element()
+            } else {
+                Icon::new(IconName::Dash)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted)
+                    .into_any_element()
+            };
+            let state_label = match run.state.as_str() {
+                "queued" => t!("subagent-status-pending"),
+                "paused" => t!("subagent-status-paused"),
+                _ => t!("subagent-status-running"),
+            };
+            h_flex()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(5.))
+                .bg(colors.element_background)
+                .child(mark)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .min_w(px(0.))
+                                .child(
+                                    Label::new(if run.label.is_empty() {
+                                        run.kind.clone()
+                                    } else {
+                                        run.label.clone()
+                                    })
+                                    .size(LabelSize::Small)
+                                    .truncate(),
+                                )
+                                .child(
+                                    Label::new(
+                                        run.detail.clone().unwrap_or(state_label.clone()),
+                                    )
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Placeholder)
+                                    .truncate(),
+                                ),
+                        ),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("subagent-stop:{}", run.id).into()),
+                        IconName::Stop,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::text(t!("subagent-strip-stop")))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.stop_background_run(stop_id.clone())
+                    })),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("subagent-steer:{}", run.id).into()),
+                        IconName::Message,
+                    )
+                    .size(ButtonSize::Compact)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(t!("subagent-strip-steer")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.steer_background_run(steer_id.clone(), cx)
+                        })),
+                )
+        });
+        Some(
+            v_flex()
+                .gap(px(2.))
+                .child(
+                    Label::new(t!("subagent-strip-title", count = count))
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// Stop a background run with pi-subagents' own command; the runner picks
+    /// it up in-process and the next snapshot drops the row.
+    fn stop_background_run(&mut self, id: String) {
+        if let Err(error) =
+            self.send(json!({ "type": "prompt", "message": format!("/subagents-stop {id}") }))
+        {
+            self.push_notice(Tone::Error, error);
+        }
+    }
+
+    /// Put the steer command in the composer so the message is typed, not
+    /// guessed; sending it runs pi-subagents' command in-process.
+    fn steer_background_run(&mut self, id: String, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.set_text(format!("/subagents-steer {id} "), cx)
+        });
+        self.focus_composer = true;
+        cx.notify();
+    }
+
     fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let ready = matches!(self.connection, Connection::Ready(_));
@@ -5915,6 +6053,7 @@ impl ChatView {
                     .gap(px(6.))
                     .child(activity_line)
                     .children(self.render_queue(cx))
+                    .children(self.render_subagent_strip(cx))
                     .child(
                         v_flex()
                             .relative()

@@ -15,8 +15,15 @@
  * 3. `/reload` as in pi's terminal: the app sends `/pi-gpui-reload` as a
  *    prompt, and pi answers "handled" once settings, extensions, skills,
  *    prompt templates and context files are loaded again.
+ * 4. Live background-run status: pi-subagents fires `subagent:jobs-changed`
+ *    while detached runs move. The bridge asks its in-process RPC for the
+ *    async status snapshot and publishes the runs as JSON through
+ *    `setStatus("pi-gpui:subagents", ...)`. The app shows them as a strip
+ *    above the composer, with stop and steer controls that send pi-subagents'
+ *    own slash commands.
  */
 const STATUS_KEY = "pi-gpui:usage";
+const LIVE_STATUS_KEY = "pi-gpui:subagents";
 
 type PlanLimit = { windowMinutes: number; usedPercent: number; resetsAt?: number };
 
@@ -73,7 +80,74 @@ export default function (pi: any) {
 		} catch {}
 	};
 
-	pi.on("session_start", (_event: unknown, ctx: any) => publish(ctx));
+	// Live background-run status, published on pi-subagents' own events.
+	let liveCtx: any;
+	let liveUnsubs: Array<() => void> = [];
+	let liveSeq = 0;
+	let liveTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const requestStatus = (): Promise<any> =>
+		new Promise((resolve) => {
+			const requestId = `pi-gpui-${(liveSeq += 1)}`;
+			const finish = (data: unknown) => {
+				clearTimeout(timer);
+				unsubscribe();
+				resolve(data);
+			};
+			const unsubscribe = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, (raw: any) => {
+				if (raw && raw.requestId === requestId) finish(raw.success ? raw.data : undefined);
+			});
+			const timer = setTimeout(() => finish(undefined), 5000);
+			pi.events.emit("subagents:rpc:v1:request", {
+				version: 1,
+				requestId,
+				method: "status",
+				params: {},
+			});
+		});
+
+	const publishLive = async (ctx: any) => {
+		try {
+			const data = await requestStatus();
+			const runs = data?.asyncSnapshot?.runs;
+			ctx.ui.setStatus(
+				LIVE_STATUS_KEY,
+				JSON.stringify({ version: 1, runs: Array.isArray(runs) ? runs : [] }),
+			);
+		} catch {}
+	};
+
+	// The runner coalesces its own reads; one pending request at a time keeps
+	// a burst of child events to a single snapshot.
+	const scheduleLive = (ctx: any) => {
+		if (liveTimer) clearTimeout(liveTimer);
+		liveTimer = setTimeout(() => {
+			liveTimer = undefined;
+			void publishLive(ctx);
+		}, 250);
+	};
+
+	liveUnsubs.push(
+		pi.events.on("subagents:rpc:v1:ready", () => scheduleLive(liveCtx)),
+		pi.events.on("subagent:jobs-changed", () => scheduleLive(liveCtx)),
+	);
+
+	pi.on("session_shutdown", () => {
+		for (const unsubscribe of liveUnsubs) unsubscribe();
+		liveUnsubs = [];
+		if (liveTimer) clearTimeout(liveTimer);
+		liveTimer = undefined;
+		try {
+			liveCtx?.ui?.setStatus(LIVE_STATUS_KEY, "");
+		} catch {}
+		liveCtx = undefined;
+	});
+
+	pi.on("session_start", (_event: unknown, ctx: any) => {
+		publish(ctx);
+		liveCtx = ctx;
+		scheduleLive(ctx);
+	});
 	pi.on("model_select", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("agent_settled", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("after_provider_response", (event: any, ctx: any) => {

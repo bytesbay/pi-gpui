@@ -1085,3 +1085,6 @@ subagent-run-total = { $count ->
     [one] { $count } agente filho · { $tokens } tokens
    *[other] { $count } agentes filhos · { $tokens } tokens
 }
+subagent-strip-title = Execuções em segundo plano
+subagent-strip-stop = Parar esta execução em segundo plano
+subagent-strip-steer = Direcionar esta execução em segundo plano com uma mensagem

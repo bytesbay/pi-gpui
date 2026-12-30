@@ -1099,3 +1099,6 @@ subagent-run-total = { $count ->
     [few] { $count } дочірні агенти · { $tokens } токенів
    *[many] { $count } дочірніх агентів · { $tokens } токенів
 }
+subagent-strip-title = Фонові запуски
+subagent-strip-stop = Зупинити цей фоновий запуск
+subagent-strip-steer = Керувати цим фоновим запуском повідомленням
