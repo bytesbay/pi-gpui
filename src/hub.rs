@@ -3857,6 +3857,8 @@ impl HubView {
                     chat.open_child_transcript(
                         open_label.clone(),
                         base.join(&open_id).join("run-0").join("session.jsonl"),
+                        Some(open_id.clone()),
+                        None,
                         window,
                         cx,
                     );
@@ -3905,6 +3907,7 @@ impl HubView {
             };
             let lane_open_base = base.map(|dir| dir.to_path_buf());
             let lane_open_id = lane.id.clone();
+            let lane_open_child = lane.id.clone();
             let lane_open_label = lane.label.clone();
             column = column.child(
                 h_flex()
@@ -3945,6 +3948,8 @@ impl HubView {
                                         .join(&lane_open_id)
                                         .join("run-0")
                                         .join("session.jsonl"),
+                                    Some(lane_open_id.clone()),
+                                    Some(lane_open_child.clone()),
                                     window,
                                     cx,
                                 );

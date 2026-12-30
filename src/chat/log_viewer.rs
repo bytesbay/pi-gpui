@@ -260,6 +260,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if row != usize::MAX {
+            self.card_highlight = Some(row);
+        }
         let focus = cx.focus_handle();
         window.focus(&focus);
         self.log_viewer = Some(LogViewer {
@@ -294,6 +297,7 @@ impl ChatView {
 
     pub(super) fn close_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.log_viewer.take().is_some() {
+            self.card_highlight = None;
             window.focus(&self.composer.read(cx).focus_handle(cx));
             cx.notify();
         }

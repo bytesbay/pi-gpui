@@ -881,6 +881,9 @@ pub struct ChatView {
     /// set, the composer's text is the message for that run. The third value
     /// is one of its lanes, when the banner picked one.
     steering: Option<(String, String, Option<String>)>,
+    /// The row whose card a run panel or card button opened; tinted while the
+    /// child transcript is open so the scrollback shows where it came from.
+    card_highlight: Option<usize>,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -1134,6 +1137,7 @@ impl ChatView {
             subagent_runs: Vec::new(),
             subagent_tick: 0,
             steering: None,
+            card_highlight: None,
             last_queued: 0,
             queue_held: false,
             running_bash: None,
@@ -5442,6 +5446,12 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .pt(pill_space)
+                    .when(self.card_highlight == Some(index), |this| {
+                        this.rounded(px(4.))
+                            .bg(colors.element_selected)
+                            .border_l_2()
+                            .border_color(colors.text_accent)
+                    })
                     .child(content)
                     .when(has_pill, |this| {
                         // A small pill on the row's top edge, like a chat app's
@@ -6042,10 +6052,34 @@ impl ChatView {
         &mut self,
         agent: String,
         file: std::path::PathBuf,
+        run_id: Option<String>,
+        child_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Point the scrollback at the card this run lives in, so closing the
+        // transcript lands where the run is and the row says which one.
+        if let Some(id) = run_id.as_deref()
+            && let Some(index) = self.focus_run_card(id, child_id.as_deref())
+        {
+            self.card_highlight = Some(index);
+            self.list_state.scroll_to_reveal_item(index);
+        }
         self.open_subagent_log(usize::MAX, agent, file, window, cx);
+    }
+
+    /// The newest row whose card shows this run, or one of its lanes.
+    fn focus_run_card(&mut self, run_id: &str, child_id: Option<&str>) -> Option<usize> {
+        self.rows.iter().enumerate().rev().find_map(|(index, row)| {
+            let Row::Tool { subagent: Some(run), .. } = row else {
+                return None;
+            };
+            let hit = run.id.as_deref() == Some(run_id)
+                || child_id.is_some_and(|child| {
+                    run.children.iter().any(|c| c.id.as_deref() == Some(child))
+                });
+            hit.then_some(index)
+        })
     }
 
     /// Stop a background run with pi-subagents' own command; the runner picks
@@ -6397,6 +6431,11 @@ impl ChatView {
                                 (true, false) => colors.success.opacity(0.4),
                                 (false, true) => colors.border_focused,
                                 (false, false) => colors.border,
+                            })
+                            // While steering, the composer *is* the steer
+                            // input: say so with the accent ring.
+                            .when(self.steering.is_some(), |this| {
+                                this.border_color(colors.text_accent)
                             })
                             .bg(colors.panel_background)
                             .when(!ready, |this| this.opacity(0.6))
