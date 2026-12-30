@@ -140,7 +140,7 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
     let mut children: BTreeMap<u64, SubagentChild> = BTreeMap::new();
     // A row's place in its array, for merging a result with the progress row
     // of the same child.
-    let mut live: BTreeMap<usize, SubagentChild> = BTreeMap::new();
+    let mut live: BTreeMap<u64, SubagentChild> = BTreeMap::new();
 
     for (position, row) in object
         .get("progress")
@@ -152,7 +152,9 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
         let Some(child) = progress_child(row, position) else {
             continue;
         };
-        live.insert(position, child.clone());
+        // The live row and its result join on the row's own identity, not
+        // on the position either array happens to hold it at.
+        live.insert(child.index, child.clone());
         children.insert(child.index, child);
     }
     for (position, row) in object
@@ -166,7 +168,8 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
             continue;
         };
         // A live row keeps its streaming facts; the result only settles it.
-        if let Some(live) = live.get(&position) {
+        let key = child.index;
+        if let Some(live) = live.get(&key) {
             child.current_tool = live.current_tool.clone();
             child.current_tool_args = live.current_tool_args.clone();
             child.recent_output = live.recent_output.clone();
@@ -215,9 +218,21 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
     // parallel list, or a chain.
     let mut ordered: Vec<SubagentChild> = children.into_values().collect();
     if let Some(tasks) = tasks {
-        for (position, child) in ordered.iter_mut().enumerate() {
-            if child.task.is_none() {
-                child.task = tasks.get(position).cloned();
+        // Tasks ride on the call's args in launch order, so positional
+        // pairing is only safe while the rows' own indices are that order;
+        // sparse or reordered rows would hand child A child B's task.
+        let dense = ordered
+            .iter()
+            .enumerate()
+            .all(|(position, child)| child.index as usize == position);
+        if dense {
+            for (position, child) in ordered.iter_mut().enumerate() {
+                if child.task.is_none() {
+                    child.task = tasks
+                        .get(position)
+                        .cloned()
+                        .filter(|task| !task.is_empty());
+                }
             }
         }
     }
@@ -739,6 +754,39 @@ pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn results_join_their_own_live_row_whatever_the_order() {
+        let details = json!({
+            "mode": "parallel",
+            "runId": "r1",
+            "progress": [
+                { "index": 7, "agent": "scout", "status": "running",
+                  "currentTool": "read", "recentOutput": ["scout one"] },
+                { "index": 3, "agent": "worker", "status": "running",
+                  "currentTool": "bash", "recentOutput": ["worker one"] },
+            ],
+            "results": [
+                { "index": 3, "agent": "worker", "exitCode": 0 },
+                { "index": 7, "agent": "scout", "exitCode": 0 },
+            ],
+        });
+        let run = parse(&details, &json!({})).expect("the payload parses");
+        // Each settled row keeps the streaming facts of its own row, not the
+        // one at the same position in the other array.
+        let worker = run
+            .children
+            .iter()
+            .find(|child| child.agent == "worker")
+            .expect("worker settled");
+        assert_eq!(worker.current_tool.as_deref(), Some("bash"));
+        let scout = run
+            .children
+            .iter()
+            .find(|child| child.agent == "scout")
+            .expect("scout settled");
+        assert_eq!(scout.current_tool.as_deref(), Some("read"));
+    }
 
     #[test]
     fn a_single_run_merges_its_progress_and_result() {
