@@ -153,10 +153,13 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
             continue;
         };
         // The live row and its result join on the row's own identity, not
-        // on the position either array happens to hold it at.
-        live.insert(child.index, child.clone());
-        children.insert(child.index, child);
+        // on the position either array happens to hold it at. A duplicated
+        // index in a malformed payload keeps the first row: evicting the
+        // earlier one would drop a lane without a trace.
+        live.entry(child.index).or_insert(child.clone());
+        children.entry(child.index).or_insert(child);
     }
+    let mut settled = std::collections::HashSet::new();
     for (position, row) in object
         .get("results")
         .and_then(Value::as_array)
@@ -179,8 +182,12 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
                 child.status = live.status;
             }
         }
+        // A result settles the live row it joins; a second result at the
+        // same index is a duplicate and is dropped, not laid over.
         let index = child.index;
-        children.insert(index, child);
+        if settled.insert(index) {
+            children.insert(index, child);
+        }
     }
 
     // A workflow run lists its lanes up front, before any of them reports.
@@ -198,7 +205,7 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
             let Some(child) = workflow_child(row, position) else {
                 continue;
             };
-            children.insert(child.index, child);
+            children.entry(child.index).or_insert(child);
         }
         mode = Mode::Workflow;
     }
@@ -781,6 +788,29 @@ mod tests {
             .find(|child| child.agent == "scout")
             .expect("scout settled");
         assert_eq!(scout.current_tool.as_deref(), Some("read"));
+    }
+
+    #[test]
+    fn a_duplicated_row_index_keeps_the_first_row() {
+        let details = json!({
+            "mode": "parallel",
+            "runId": "r1",
+            "progress": [
+                { "index": 0, "agent": "scout", "status": "running", "currentTool": "first" },
+                { "index": 0, "agent": "scout", "status": "running", "currentTool": "second" }
+            ],
+            "results": [
+                { "index": 0, "agent": "scout", "stopped": true },
+                { "index": 0, "agent": "scout", "detached": true }
+            ]
+        });
+        let run = parse(&details, &json!({})).expect("a run");
+        assert_eq!(run.children.len(), 1);
+        let child = &run.children[0];
+        // The first progress row wins and the first result settles it;
+        // neither duplicate is laid over the top.
+        assert_eq!(child.current_tool.as_deref(), Some("first"));
+        assert_eq!(child.status, Status::Stopped);
     }
 
     #[test]
