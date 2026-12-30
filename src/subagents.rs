@@ -333,18 +333,24 @@ fn result_child(row: &Value, position: usize) -> Option<SubagentChild> {
 
 /// A lane's row from `details.workflowChildren.children[]`.
 fn workflow_child(row: &Value, position: usize) -> Option<SubagentChild> {
+    // A lane that has not started names no agent yet; the label stays empty
+    // rather than inventing one, and the live snapshot fills it in at draw.
     let agent = row
         .get("agent")
         .and_then(Value::as_str)
         .or_else(|| row.get("sessionName").and_then(Value::as_str))
-        .unwrap_or("child")
+        .unwrap_or_default()
         .to_string();
     let activity = row.get("activity");
     Some(SubagentChild {
         index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
         agent,
         task: None,
-        id: None,
+        id: row
+            .get("childId")
+            .and_then(Value::as_str)
+            .or_else(|| row.get("runId").and_then(Value::as_str))
+            .map(str::to_string),
         status: Status::parse(row.get("state").and_then(Value::as_str))
             .unwrap_or(Status::Pending),
         current_tool: activity.and_then(|activity| text(activity, "currentTool")),
@@ -486,6 +492,27 @@ impl BackgroundRun {
     pub fn is_live(&self) -> bool {
         matches!(self.state.as_str(), "queued" | "running" | "paused")
     }
+}
+
+/// The label and state the runner's snapshot gives a lane: a top-level run
+/// itself, or one of its children when the lane belongs to a workflow.
+pub fn join_lane(runs: &[BackgroundRun], id: &str) -> Option<(String, Status)> {
+    for run in runs {
+        if run.id == id {
+            return Some((run.label.clone(), status_from_state(&run.state)));
+        }
+        for child in &run.children {
+            if child.id == id {
+                let label = if child.label.is_empty() {
+                    run.label.clone()
+                } else {
+                    child.label.clone()
+                };
+                return Some((label, status_from_state(&child.state)));
+            }
+        }
+    }
+    None
 }
 
 /// The state the runner's status snapshot reports, as the card's own state.
@@ -984,6 +1011,36 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].id.as_deref(), Some("run-9"));
         assert_eq!(cards[0].session_file, None);
+    }
+
+    #[test]
+    fn a_lane_joins_its_label_and_state_from_the_snapshot() {
+        let text = json!({
+            "runs": [{
+                "id": "wf-1", "label": "scout, scout", "state": "running",
+                "children": [
+                    { "id": "c-1", "label": "", "state": "running" },
+                    { "id": "c-2", "label": "scout", "state": "complete" }
+                ]
+            }]
+        })
+        .to_string();
+        let runs = parse_live_status(&text);
+        // An unnamed lane falls back to the run's own label.
+        assert_eq!(
+            join_lane(&runs, "c-1").as_ref().map(|(label, _)| label),
+            Some(&"scout, scout".to_string())
+        );
+        assert_eq!(
+            join_lane(&runs, "c-2").map(|(_, status)| status),
+            Some(Status::Completed)
+        );
+        // A top-level run joins itself.
+        assert_eq!(
+            join_lane(&runs, "wf-1").map(|(_, status)| status),
+            Some(Status::Running)
+        );
+        assert_eq!(join_lane(&runs, "nope"), None);
     }
 
     #[test]

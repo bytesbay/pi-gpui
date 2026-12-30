@@ -4083,10 +4083,16 @@ impl ChatView {
                 .iter()
                 .map(|child| {
                     let mut child = child.clone();
+                    // The snapshot is fresher than the payload, and it names
+                    // the lanes the payload had not introduced yet.
                     if let Some(id) = &child.id
-                        && let Some(live) = self.subagent_runs.iter().find(|run| &run.id == id)
+                        && let Some((label, status)) =
+                            subagents::join_lane(&self.subagent_runs, id)
                     {
-                        child.status = subagents::status_from_state(&live.state);
+                        if child.agent.is_empty() {
+                            child.agent = label;
+                        }
+                        child.status = status;
                     }
                     child
                 })
