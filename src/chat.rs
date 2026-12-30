@@ -616,6 +616,15 @@ enum Tone {
 
 /// Rows are append-only. Indices therefore stay stable, which keeps
 /// `ListState::splice` bookkeeping trivial.
+/// Which run — and which lane of it — a run panel button pointed at.
+pub struct RunTarget {
+    pub run_id: String,
+    pub child_id: Option<String>,
+    /// The lane's place in the run, when its id does not join: the snapshot
+    /// and the receipt list lanes in the same order.
+    pub child_index: Option<usize>,
+}
+
 enum Row {
     User {
         text: SharedString,
@@ -4268,7 +4277,14 @@ impl ChatView {
                 .cursor_pointer()
                 .tooltip(Tooltip::text(t!("subagent-child-open")))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_subagent_log(index, agent.clone(), session.clone(), window, cx)
+                    this.open_subagent_log(
+                        index,
+                        agent.clone(),
+                        session.clone(),
+                        None,
+                        window,
+                        cx,
+                    )
                 }));
         }
         // The payload's last output line, dim under the lane while it works:
@@ -6051,35 +6067,82 @@ impl ChatView {
     pub fn open_child_transcript(
         &mut self,
         agent: String,
-        file: std::path::PathBuf,
-        run_id: Option<String>,
-        child_id: Option<String>,
+        fallback: std::path::PathBuf,
+        target: Option<RunTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (run_id, child_id, child_index) = match target {
+            Some(target) => (Some(target.run_id), target.child_id, target.child_index),
+            None => (None, None, None),
+        };
         // Point the scrollback at the card this run lives in, so closing the
-        // transcript lands where the run is and the row says which one.
+        // transcript lands where the run is and the row says which one. The
+        // card's own child row knows the lane's real session file; the
+        // snapshot's lane list does not, so resolve it here.
+        let mut file = fallback;
+        let mut status = None;
         if let Some(id) = run_id.as_deref()
-            && let Some(index) = self.focus_run_card(id, child_id.as_deref())
+            && let Some(index) = self.focus_run_card(id, child_id.as_deref(), child_index)
         {
             self.card_highlight = Some(index);
             self.list_state.scroll_to_reveal_item(index);
+            if let Some(Row::Tool { status: row_status, .. }) = self.rows.get(index) {
+                status = Some(*row_status);
+            }
+            if let Some(Row::Tool { subagent: Some(run), .. }) = self.rows.get(index)
+                && let Some(child) = Self::card_child(run, child_id.as_deref(), child_index)
+            {
+                // The lane's own state is truer than the tool row's, which
+                // ended the moment the fan-out detached.
+                status = Some(match child.status {
+                    subagents::Status::Running
+                    | subagents::Status::Pending
+                    | subagents::Status::Detached => ToolStatus::Running,
+                    subagents::Status::Failed | subagents::Status::Stopped => ToolStatus::Failed,
+                    _ => ToolStatus::Done,
+                });
+                file = child
+                    .session_file
+                    .clone()
+                    .map_or(file, std::path::PathBuf::from);
+            }
         }
-        self.open_subagent_log(usize::MAX, agent, file, window, cx);
+        self.open_subagent_log(usize::MAX, agent, file, status, window, cx);
     }
 
     /// The newest row whose card shows this run, or one of its lanes.
-    fn focus_run_card(&mut self, run_id: &str, child_id: Option<&str>) -> Option<usize> {
+    fn focus_run_card(
+        &mut self,
+        run_id: &str,
+        child_id: Option<&str>,
+        child_index: Option<usize>,
+    ) -> Option<usize> {
         self.rows.iter().enumerate().rev().find_map(|(index, row)| {
             let Row::Tool { subagent: Some(run), .. } = row else {
                 return None;
             };
             let hit = run.id.as_deref() == Some(run_id)
-                || child_id.is_some_and(|child| {
-                    run.children.iter().any(|c| c.id.as_deref() == Some(child))
-                });
+                || Self::card_child(run, child_id, child_index).is_some();
             hit.then_some(index)
         })
+    }
+
+    /// A run's lane by id, or by place when the ids do not join.
+    fn card_child<'a>(
+        run: &'a subagents::SubagentRun,
+        child_id: Option<&str>,
+        child_index: Option<usize>,
+    ) -> Option<&'a subagents::SubagentChild> {
+        if let Some(child_id) = child_id
+            && let Some(child) = run
+                .children
+                .iter()
+                .find(|c| c.id.as_deref() == Some(child_id))
+        {
+            return Some(child);
+        }
+        child_index.and_then(|index| run.children.get(index))
     }
 
     /// Stop a background run with pi-subagents' own command; the runner picks

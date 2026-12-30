@@ -3857,8 +3857,11 @@ impl HubView {
                     chat.open_child_transcript(
                         open_label.clone(),
                         base.join(&open_id).join("run-0").join("session.jsonl"),
-                        Some(open_id.clone()),
-                        None,
+                        Some(crate::chat::RunTarget {
+                            run_id: open_id.clone(),
+                            child_id: None,
+                            child_index: None,
+                        }),
                         window,
                         cx,
                     );
@@ -3908,6 +3911,7 @@ impl HubView {
             let lane_open_base = base.map(|dir| dir.to_path_buf());
             let lane_open_id = lane.id.clone();
             let lane_open_child = lane.id.clone();
+            let lane_open_position = position;
             let lane_open_label = lane.label.clone();
             column = column.child(
                 h_flex()
@@ -3944,12 +3948,14 @@ impl HubView {
                             chat.update(cx, |chat, cx| {
                                 chat.open_child_transcript(
                                     lane_open_label.clone(),
-                                    base
-                                        .join(&lane_open_id)
+                                    base.join(&lane_open_id)
                                         .join("run-0")
                                         .join("session.jsonl"),
-                                    Some(lane_open_id.clone()),
-                                    Some(lane_open_child.clone()),
+                                    Some(crate::chat::RunTarget {
+                                        run_id: lane_open_id.clone(),
+                                        child_id: Some(lane_open_child.clone()),
+                                        child_index: Some(lane_open_position),
+                                    }),
                                     window,
                                     cx,
                                 );

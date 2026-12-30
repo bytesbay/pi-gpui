@@ -39,6 +39,9 @@ pub(super) struct LogViewer {
     /// The text shown is a child's session file, read from the start and
     /// formatted into what was asked, answered and called.
     subagent: bool,
+    /// The run's state when a panel opened a child that has no row of its
+    /// own; the header's status mark reads this instead of a row's.
+    subagent_status: Option<ToolStatus>,
     /// A delegation row's whole story — the tasks, each child's transcript and
     /// what the row delivered back — for copy and open-in-editor. Re-read once
     /// a second while the view stays open; the parts stay as pi reported them.
@@ -123,6 +126,7 @@ impl ChatView {
             cut_bytes: 0,
             error: None,
             subagent: false,
+            subagent_status: None,
             full: None,
             full_source: None,
             follow: false,
@@ -257,6 +261,7 @@ impl ChatView {
         row: usize,
         agent: String,
         file: std::path::PathBuf,
+        status: Option<ToolStatus>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -278,6 +283,7 @@ impl ChatView {
             cut_bytes: 0,
             error: None,
             subagent: true,
+            subagent_status: status,
             follow: true,
             full: None,
             full_source: Some(FullSource {
@@ -411,19 +417,44 @@ impl ChatView {
         let viewer = self.log_viewer.as_ref()?;
         let subagent_view = viewer.subagent;
         let follow = viewer.follow;
-        let Some(Row::Tool {
-            name,
-            detail,
-            call,
-            status,
-            log,
-            ..
-        }) = self.rows.get(viewer.row)
-        else {
-            return None;
+        // A run panel opens a child with no row of its own to point at; the
+        // header then says what it was told, and the state comes from the
+        // card that launched it. A non-subagent viewer with a missing row
+        // still hides, as before.
+        let (name, detail, call, status, log) = match self.rows.get(viewer.row) {
+            Some(Row::Tool {
+                name,
+                detail,
+                call,
+                status,
+                log,
+                ..
+            }) => (name.clone(), detail.clone(), call.clone(), *status, log.clone()),
+            _ if viewer.subagent => (
+                viewer
+                    .full_source
+                    .as_ref()
+                    .and_then(|source| source.children.first().map(|(agent, _)| agent.clone()))
+                    .unwrap_or_default(),
+                String::new(),
+                ToolCall {
+                    text: Arc::from(""),
+                    preview: SharedString::from(""),
+                    language: None,
+                    args: serde_json::Value::Null,
+                },
+                viewer.subagent_status.unwrap_or(ToolStatus::Done),
+                ToolLog {
+                    text: Arc::from(""),
+                    file: None,
+                    started: None,
+                    duration_ms: None,
+                },
+            ),
+            _ => return None,
         };
         let colors = cx.theme().colors.clone();
-        let running = *status == ToolStatus::Running;
+        let running = status == ToolStatus::Running;
         let row = viewer.row;
         let part = viewer.part;
         let subagent = viewer.subagent;
@@ -655,7 +686,7 @@ impl ChatView {
                                 .child(Label::new(name.clone()).weight(FontWeight::MEDIUM))
                                 .child(
                                     div().flex_1().min_w(px(0.)).child(
-                                        Label::new(attachments::display_text(detail))
+                                        Label::new(attachments::display_text(&detail))
                                             .size(LabelSize::Small)
                                             .color(Color::Muted)
                                             .monospace()
