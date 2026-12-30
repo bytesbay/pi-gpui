@@ -615,23 +615,9 @@ pub fn receipt_children(
 /// The tasks a delegation call asked for, in child order: one task for a
 /// single child, one per entry for a fan-out.
 pub fn child_tasks(args: &Value) -> Vec<String> {
-    if let Some(task) = args.get("task").and_then(Value::as_str) {
-        return vec![task.to_string()];
-    }
-    args.get("tasks")
-        .and_then(Value::as_array)
-        .map(|tasks| {
-            tasks
-                .iter()
-                .map(|task| {
-                    task.get("task")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string()
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    // One extractor, so the card, the copy path and the steer chips cannot
+    // disagree about what the call asked for; chain mode included.
+    tasks_from_args(args).unwrap_or_default()
 }
 
 /// The child's session file as readable lines, in order: what it was asked,

@@ -832,7 +832,9 @@ fn subagent_full_text(
         // A receipt without children names nothing; the tasks are the only
         // part of the story the row still holds.
         for task in tasks {
-            out.push_str(&format!("> {task}\n"));
+            if !task.is_empty() {
+                out.push_str(&format!("> {task}\n"));
+            }
         }
         out.push('\n');
     }
@@ -849,6 +851,7 @@ fn subagent_full_text(
         // session is not there (yet).
         if transcript.is_empty()
             && let Some(task) = tasks.get(index)
+            && !task.is_empty()
         {
             out.push_str(&format!("> {task}\n"));
         }
