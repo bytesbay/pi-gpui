@@ -4075,7 +4075,7 @@ impl ChatView {
             let base = self.session_file.as_deref().and_then(|file| file.parent());
             run.id
                 .as_deref()
-                .and_then(|id| self.subagent_runs.iter().find(|live| &live.id == id))
+                .and_then(|id| self.subagent_runs.iter().find(|live| live.id == id))
                 .map(|live| subagents::child_cards(live, base))
                 .unwrap_or_default()
         } else {
@@ -4102,6 +4102,19 @@ impl ChatView {
         for (position, child) in children.iter_mut().enumerate() {
             if child.task.is_none() {
                 child.task = tasks.get(position).cloned();
+            }
+        }
+        // Equal agent names side by side say nothing about which is which,
+        // so the second and later ones carry their occurrence: scout 2.
+        let mut seen: std::collections::HashMap<String, usize> = Default::default();
+        let numbered = children.len() > 1;
+        for child in children.iter_mut() {
+            if numbered && !child.agent.is_empty() {
+                let count = seen.entry(child.agent.clone()).or_insert(0);
+                *count += 1;
+                if *count > 1 {
+                    child.agent = format!("{} {}", child.agent, count);
+                }
             }
         }
         for child in children.iter() {
@@ -4161,7 +4174,15 @@ impl ChatView {
             match (&child.current_tool, &child.current_tool_args) {
                 (Some(tool), Some(args)) => format!("{tool} {args}"),
                 (Some(tool), None) => tool.clone(),
-                (None, _) => t!("subagent-status-running"),
+                // With no tool in hand, the task is what tells the lanes
+                // apart; "running" alone repeats itself three times.
+                (None, _) => child
+                    .task
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|task| !task.is_empty())
+                    .map(|task| truncate_chars(task, 120))
+                    .unwrap_or_else(|| t!("subagent-status-running")),
             }
         } else if child.status.is_live() {
             t!("subagent-status-pending")
