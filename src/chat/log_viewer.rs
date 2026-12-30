@@ -895,9 +895,11 @@ fn subagent_full_text(
     for (index, (agent, file)) in children.iter().enumerate() {
         out.push_str(&format!("== {agent} ==\n"));
         let mut transcript = String::new();
+        let mut cut = 0;
         if let Some(file) = file
-            && let Ok((text, _)) = read_head(file)
+            && let Ok((text, head_cut)) = read_head(file)
         {
+            cut = head_cut;
             transcript = crate::subagents::format_transcript(&text);
         }
         // The child's own session opens with the task it was given, so the
@@ -910,6 +912,11 @@ fn subagent_full_text(
             out.push_str(&format!("> {task}\n"));
         }
         out.push_str(&transcript);
+        if cut > 0 {
+            // The head is all that fits; say so rather than let the pane
+            // pass its opening lines for a whole session.
+            out.push_str(&format!("{}\n", t!("log-cut-head", megabytes = cut >> 20)));
+        }
         out.push('\n');
     }
     out.push_str(receipt);

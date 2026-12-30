@@ -475,6 +475,7 @@ log-lines = { $count ->
 log-loading = Carregando o log completo…
 log-file-gone = O log completo não existe mais ({ $error }); isto é o que o pi informou.
 log-showing-the-end = Mostrando os últimos 16 MB; há mais { $megabytes } MB no arquivo de log.
+log-cut-head = Mostrando os primeiros 16 MB desta sessão; os { $megabytes } MB restantes não são mostrados.
 log-live = Ao vivo: a saída mais recente (o pi envia até 2000 linhas ou 50 KB). O log completo abre aqui quando o comando termina.
 log-cut-and-gone = O pi cortou esta saída, e o arquivo de log completo não existe mais.
 log-no-output-yet = Ainda sem saída…

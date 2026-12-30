@@ -465,6 +465,7 @@ log-lines = { $count ->
 log-loading = 全体ログを読み込み中…
 log-file-gone = 全体ログはありません（{ $error }）。これは pi が報告した内容です。
 log-showing-the-end = 最後の 16 MB を表示中。残り { $megabytes } MB はログファイルにあります。
+log-cut-head = このセッションの最初の 16 MB を表示中。残り { $megabytes } MB は表示されません。
 log-live = ライブ: 最新の出力（pi は最大 2,000 行または 50 KB を送信）。コマンド終了時に全体ログがここで開きます。
 log-cut-and-gone = pi がこの出力を切り詰め、全体ログファイルもありません。
 log-no-output-yet = まだ出力はありません…

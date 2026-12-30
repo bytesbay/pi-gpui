@@ -475,6 +475,7 @@ log-lines = { $count ->
 log-loading = Chargement du journal complet…
 log-file-gone = Le journal complet n’existe plus ({ $error }) ; voici ce que pi a transmis.
 log-showing-the-end = Affichage des 16 derniers Mo ; { $megabytes } Mo de plus se trouvent dans le fichier journal.
+log-cut-head = Affichage des 16 premiers Mo de cette session ; le reste, { $megabytes } Mo, n'est pas affiché.
 log-live = En direct : la sortie la plus récente (pi envoie jusqu’à 2 000 lignes ou 50 Ko). Le journal complet s’ouvre ici à la fin de la commande.
 log-cut-and-gone = pi a tronqué cette sortie, et son fichier journal complet n’existe plus.
 log-no-output-yet = Pas encore de sortie…
