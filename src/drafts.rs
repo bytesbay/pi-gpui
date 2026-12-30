@@ -335,6 +335,10 @@ fn write(path: &Path, drafts: &Drafts) -> Result<(), String> {
                 "label": attachment.label,
                 "path": attachment.path.to_string_lossy(),
                 "image": attachment.kind == AttachmentKind::Image,
+                "session_file": match &attachment.kind {
+                    AttachmentKind::Session(file) => Some(file.to_string_lossy()),
+                    _ => None,
+                },
             })).collect::<Vec<_>>(),
         });
         match owner {
@@ -404,7 +408,9 @@ fn load(path: &Path) -> Drafts {
                 Some(Attachment {
                     label: attachment["label"].as_str()?.to_string(),
                     path: PathBuf::from(attachment["path"].as_str()?),
-                    kind: if attachment["image"].as_bool() == Some(true) {
+                    kind: if let Some(file) = attachment["session_file"].as_str() {
+                        AttachmentKind::Session(file.into())
+                    } else if attachment["image"].as_bool() == Some(true) {
                         AttachmentKind::Image
                     } else {
                         AttachmentKind::File
@@ -482,7 +488,7 @@ mod tests {
         let path = temporary_file("round-trip");
         assert!(load(&path).is_empty());
 
-        let mut with_chips = draft("why is [Image 1] cut off?\nsee [notes.txt]");
+        let mut with_chips = draft("why is [Image 1] cut off?\nsee [notes.txt] and [&\u{a0}docs]");
         with_chips.attachments = vec![
             Attachment {
                 label: "Image 1".into(),
@@ -493,6 +499,11 @@ mod tests {
                 label: "notes.txt".into(),
                 path: "/tmp/pi-gpui-attachments/1/notes.txt".into(),
                 kind: AttachmentKind::File,
+            },
+            Attachment {
+                label: "&\u{a0}docs".into(),
+                path: "/tmp/pi-gpui-sessions/1/docs.01a2.session.md".into(),
+                kind: AttachmentKind::Session("/s/x_01a2.jsonl".into()),
             },
         ];
         let drafts = vec![

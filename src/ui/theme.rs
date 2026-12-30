@@ -50,6 +50,7 @@ pub struct ChipColors {
     pub image: Hsla,
     pub skill: Hsla,
     pub command: Hsla,
+    pub session: Hsla,
 }
 
 impl ThemeColors {
@@ -61,28 +62,41 @@ impl ThemeColors {
         let syntax = &self.syntax;
         let command = self.text_accent;
         let file = syntax.string;
-        let other = |used: &[Hsla], colors: [Hsla; 4]| {
+        let other = |used: &[Hsla], colors: &[Hsla]| {
             let free = colors.iter().find(|color| !used.contains(color));
             *free.unwrap_or(&colors[0])
         };
         let skill = other(
             &[command, file],
-            [
+            &[
                 syntax.function,
                 syntax.keyword,
                 syntax.constant,
                 syntax.number,
             ],
         );
-        let image = other(
+        // Green in most of them.
+        let session = other(
             &[command, file, skill],
-            [syntax.tag, syntax.r#type, syntax.number, syntax.keyword],
+            &[syntax.tag, syntax.r#type, syntax.number, syntax.keyword],
+        );
+        let image = other(
+            &[command, file, skill, session],
+            &[
+                syntax.r#type,
+                syntax.number,
+                syntax.keyword,
+                syntax.property,
+                syntax.attribute,
+                syntax.operator,
+            ],
         );
         ChipColors {
             file,
             image,
             skill,
             command,
+            session,
         }
     }
 }
@@ -426,7 +440,13 @@ mod tests {
         }
         for theme in themes {
             let chips = theme.colors.chips();
-            let colors = [chips.file, chips.image, chips.skill, chips.command];
+            let colors = [
+                chips.file,
+                chips.image,
+                chips.skill,
+                chips.command,
+                chips.session,
+            ];
             for (index, color) in colors.iter().enumerate() {
                 assert!(!colors[..index].contains(color), "{}", theme.name);
             }

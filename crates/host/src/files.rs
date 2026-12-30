@@ -37,6 +37,11 @@ pub fn answer(method: &str, params: &Value, cancel: &AtomicBool) -> Result<Value
         "which" => Ok(json!({ "path": which(params["name"].as_str().unwrap_or_default()) })),
         "sessions.list" => list_sessions(params),
         "sessions.search" => search(params, cancel),
+        "sessions.transcript" => {
+            let limit = params["limit"].as_u64().unwrap_or(256 * 1024) as usize;
+            let text = crate::transcript::read(&path(&params["path"])?, limit)?;
+            Ok(json!({ "text": text }))
+        }
         "machine.status" => Ok(crate::status::status()),
         _ => Err(Failure::new(
             "unknown_method",
@@ -470,6 +475,7 @@ fn list_sessions(params: &Value) -> Result<Value, Failure> {
                     json!({
                         "path": session.path,
                         "title": session.title,
+                        "named": session.named,
                         "modified": milliseconds(session.modified),
                     })
                 })

@@ -14,10 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttachmentKind {
     Image,
     File,
+    /// What was said in the session with this file (see `session_refs`).
+    /// Written when the message is sent.
+    Session(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,7 +225,7 @@ fn next_path_start(text: &str, from: usize) -> Option<usize> {
     None
 }
 
-fn unique_id() -> String {
+pub fn unique_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -401,7 +404,7 @@ pub fn display_text(text: &str) -> String {
 /// The same, and where in it the attachments are.
 pub fn display_parts(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
     let mut places = Vec::new();
-    let text = shorten_uploads(text);
+    let text = shorten_uploads(&crate::session_refs::shorten(text));
     let text = text.as_str();
     let temp = std::env::temp_dir();
     let temp = temp.to_string_lossy();

@@ -1,5 +1,5 @@
-//! The tags in a message, in the field and sent: a file, a folder, an image, a skill or a
-//! command, drawn as an icon and a name in one shape for all of them.
+//! The tags in a message, in the field and sent: a file, a folder, an image, a skill, a
+//! command or another session, drawn as an icon and a name in one shape for all of them.
 //!
 //! The text itself stays what pi gets (`/skill:commit`, `@src/main.rs`,
 //! `[photo.png]`). Only what is drawn differs, so offsets are mapped between
@@ -26,6 +26,7 @@ pub(crate) enum ChipKind {
     Image,
     Skill,
     Command,
+    Session,
 }
 
 impl ChipKind {
@@ -36,6 +37,7 @@ impl ChipKind {
             Self::Image => IconName::Image,
             Self::Skill => IconName::Sparkle,
             Self::Command => IconName::Slash,
+            Self::Session => IconName::Message,
         }
     }
 
@@ -46,6 +48,7 @@ impl ChipKind {
             Self::Image => chips.image,
             Self::Skill => chips.skill,
             Self::Command => chips.command,
+            Self::Session => chips.session,
         }
     }
 }
@@ -73,6 +76,18 @@ impl Chip {
             name: range.start + 1..range.end - 1,
             range,
             attachment: Some(index),
+        }
+    }
+
+    /// `& PR monitor`, in brackets in the field, where it is an attachment.
+    pub(crate) fn session(range: Range<usize>, attachment: Option<usize>) -> Self {
+        let bracket = usize::from(attachment.is_some());
+        let sign = crate::session_refs::token("").len();
+        Self {
+            kind: ChipKind::Session,
+            name: range.start + bracket + sign..range.end - bracket,
+            range,
+            attachment,
         }
     }
 
@@ -112,9 +127,14 @@ impl Chip {
         }
     }
 
-    /// The tags of a sent message: files, attachments at `attached`, and the
-    /// `skills` it loaded, where it names them.
-    pub(crate) fn in_message(text: &str, attached: &[Range<usize>], skills: &[&str]) -> Chips {
+    /// The tags of a sent message: files, attachments at `attached`, other
+    /// `sessions`, and the `skills` it loaded, where it names them.
+    pub(crate) fn in_message(
+        text: &str,
+        attached: &[Range<usize>],
+        sessions: &[Range<usize>],
+        skills: &[&str],
+    ) -> Chips {
         let is_image = |name: &str| {
             name == "Image" || crate::attachments::is_image(std::path::Path::new(name))
         };
@@ -125,6 +145,7 @@ impl Chip {
                 Self::attachment(range.clone(), 0, is_image(name))
             })
             .collect();
+        chips.extend(sessions.iter().map(|at| Self::session(at.clone(), None)));
         let mentions = crate::chat::mention::find_mentions(text);
         chips.extend(
             mentions
@@ -418,7 +439,7 @@ mod tests {
     #[test]
     fn a_quote_after_a_tag_moves_with_the_text() {
         let text = "see /skill:commit\n> in @a/b.rs\n> end";
-        let chips = Chip::in_message(text, &[], &["commit"]);
+        let chips = Chip::in_message(text, &[], &[], &["commit"]);
         let quotes = chips.shown_quotes(&Rc::new(Quotes::of(text)));
         let drawn = drawn(text, &chips);
         assert_eq!(chips.0.len(), 2);
@@ -477,9 +498,11 @@ mod tests {
 
     #[test]
     fn a_sent_message_has_the_same_tags() {
-        let text = "[Image] /skill:commit, not /skill:commit-all, @a/b.rs [x]";
+        let text = "[Image] /skill:commit, not /skill:commit-all, @a/b.rs [x] &\u{a0}ask @c/d.rs";
         let attached = 0.."[Image]".len();
-        let kinds: Vec<_> = Chip::in_message(text, std::slice::from_ref(&attached), &["commit"])
+        let session = text.find('&').unwrap()..text.len();
+        let one = std::slice::from_ref;
+        let kinds: Vec<_> = Chip::in_message(text, one(&attached), one(&session), &["commit"])
             .0
             .into_iter()
             .map(|chip| (chip.kind, &text[chip.name]))
@@ -489,9 +512,18 @@ mod tests {
             [
                 (ChipKind::Image, "Image"),
                 (ChipKind::Skill, "commit"),
-                (ChipKind::File, "a/b.rs")
+                (ChipKind::File, "a/b.rs"),
+                (ChipKind::Session, "ask @c/d.rs")
             ]
         );
+    }
+
+    #[test]
+    fn a_session_in_the_field_shows_its_title() {
+        let text = "ask [&\u{a0}PR monitor] now";
+        let chip = Chip::session(4..text.len() - 4, Some(0));
+        assert_eq!(&text[chip.name.clone()], "PR monitor");
+        assert!(drawn(text, &Chips(vec![chip])).contains("PR monitor"));
     }
 
     #[test]

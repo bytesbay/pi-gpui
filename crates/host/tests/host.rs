@@ -886,6 +886,10 @@ fn sessions_are_listed_searched_and_trashed() {
     );
     client.ask("fs.trash", json!({ "path": default }));
     assert!(!default.exists());
+    let docs = server.directory.join(".pi2/agent/sessions/b.jsonl");
+    let said = client.ask("sessions.transcript", json!({ "path": docs }));
+    assert!(said["text"].as_str().unwrap().contains("## User"));
+    assert!(said["text"].as_str().unwrap().contains("write the docs"));
     let left = client.ask("sessions.list", params);
     assert_eq!(
         left["workspaces"][0]["sessions"].as_array().unwrap().len(),

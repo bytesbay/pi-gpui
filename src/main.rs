@@ -39,6 +39,7 @@ mod remote_path;
 mod selectable;
 mod selection_menu;
 mod session_links;
+mod session_refs;
 mod session_search;
 mod sessions;
 mod settings;

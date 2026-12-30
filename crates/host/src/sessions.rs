@@ -19,6 +19,8 @@ pub type Display<'a> = &'a dyn Fn(&str) -> String;
 pub struct SessionSummary {
     pub path: PathBuf,
     pub title: String,
+    /// The title is a name somebody gave it, not the start of its first message.
+    pub named: bool,
     pub modified: SystemTime,
 }
 
@@ -113,10 +115,11 @@ pub fn list(
     candidates
         .into_iter()
         .filter_map(|(path, modified)| {
-            let title = read_title(&path, workspace, display)?;
+            let (title, named) = title_of(&path, workspace, display)?;
             Some(SessionSummary {
                 path,
                 title,
+                named,
                 modified,
             })
         })
@@ -165,6 +168,11 @@ pub fn encode_workspace(workspace: &Path) -> String {
 /// Session name if one was set, otherwise the first user message. Only lines
 /// that can matter are parsed as JSON, so large sessions stay cheap to scan.
 pub fn read_title(path: &Path, workspace: &Path, display: Display) -> Option<String> {
+    title_of(path, workspace, display).map(|(title, _)| title)
+}
+
+/// The title, and whether it is a name.
+fn title_of(path: &Path, workspace: &Path, display: Display) -> Option<(String, bool)> {
     let mut reader = BufReader::new(File::open(path).ok()?);
     let mut line = Vec::new();
 
@@ -203,8 +211,9 @@ pub fn read_title(path: &Path, workspace: &Path, display: Display) -> Option<Str
         }
     }
 
+    let named = session_name.is_some();
     let title = session_name.or(first_user_text.map(|text| typed_text(&text)))?;
-    Some(one_line(&display(&title), TITLE_MAX_CHARS))
+    Some((one_line(&display(&title), TITLE_MAX_CHARS), named))
 }
 
 pub fn message_text(message: &Value) -> String {

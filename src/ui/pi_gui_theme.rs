@@ -162,13 +162,13 @@ pub fn theme(preset_id: &str, dark: bool) -> Theme {
     }
 }
 
-/// Ayu's blue for names, green for what is quoted and purple for constants,
-/// readable as text. Its code here has GitHub's colors, which are not Ayu's.
+/// Ayu's blue for names, green for what is said elsewhere, purple for constants
+/// and mint for pictures, readable as text. Its code here has GitHub's colors, which are not Ayu's.
 fn ayu_chips(seed: &Seed, dark: bool) -> ChipColors {
-    let [file, image, skill, command] = if dark {
-        ["#59c2ff", "#aad94c", "#d2a6ff", seed.accent]
+    let [file, image, skill, command, session] = if dark {
+        ["#59c2ff", "#95e6cb", "#d2a6ff", seed.accent, "#aad94c"]
     } else {
-        ["#399ee6", "#86b300", "#a37acc", seed.accent]
+        ["#399ee6", "#4cbf99", "#a37acc", seed.accent, "#86b300"]
     }
     .map(|color| {
         let (ink, surface) = (parse(seed.ink), parse(seed.surface));
@@ -179,6 +179,7 @@ fn ayu_chips(seed: &Seed, dark: bool) -> ChipColors {
         image,
         skill,
         command,
+        session,
     }
 }
 

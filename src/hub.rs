@@ -32,6 +32,7 @@ use crate::plugins::{
     RunPluginCommand, SettingKind,
 };
 use crate::remote_path;
+use crate::session_refs::{self, KnownSessions, SessionRef};
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
     self, AutoUpdate, BuiltinTheme, FileTabsPlacement, SendKey, Settings, StatusBar, ThemeChoice,
@@ -1719,6 +1720,7 @@ impl HubView {
                     }
                     entry.sessions_state = SessionsState::Loaded;
                     entry.refreshing = false;
+                    this.publish_sessions(cx);
                     cx.notify();
                 }
             })
@@ -2641,6 +2643,19 @@ impl HubView {
                 self.notice = Some((t!("link-file-not-found-long", file = file), Color::Warning));
                 cx.notify();
             }
+            ChatEvent::WantsSessions => {
+                let unknown: Vec<PathBuf> = self
+                    .workspaces
+                    .iter()
+                    .filter(|entry| entry.sessions_state == SessionsState::NotLoaded)
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                for workspace in unknown {
+                    self.load_sessions(&workspace, cx);
+                }
+                self.publish_sessions(cx);
+            }
+            ChatEvent::OpenReference(id) => self.open_reference(id, cx),
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);
@@ -2678,6 +2693,57 @@ impl HubView {
             .is_none_or(|known| known.0 != projects)
         {
             cx.set_global(crate::session_links::KnownProjects(projects));
+        }
+    }
+
+    /// Tells the message fields which sessions `&` can refer to.
+    fn publish_sessions(&self, cx: &mut Context<Self>) {
+        let mut known = Vec::new();
+        for entry in &self.workspaces {
+            let open = |file: &Path| {
+                let chat = entry.chats.iter().map(|chat| chat.view.read(cx));
+                chat.into_iter()
+                    .find(|chat| chat.session_file() == Some(file))
+            };
+            for summary in &entry.sessions {
+                if self.hidden_sessions.contains(&summary.path) {
+                    continue;
+                }
+                let mut summary = summary.clone();
+                // An open one knows its name before the list is read again.
+                if let Some(chat) = open(&summary.path) {
+                    summary.named = chat.has_name();
+                    summary.title = chat.title();
+                }
+                known.push(SessionRef::new(&summary, &entry.name));
+            }
+        }
+        known.sort_by_key(|session| std::cmp::Reverse(session.modified));
+        if cx
+            .try_global::<KnownSessions>()
+            .is_none_or(|before| before.0 != known)
+        {
+            cx.set_global(KnownSessions(known));
+        }
+    }
+
+    /// Opens the session a reference in a message stands for.
+    fn open_reference(&mut self, id: &str, cx: &mut Context<Self>) {
+        let found = self.workspaces.iter().find_map(|entry| {
+            let open = entry.chats.iter().filter_map(|chat| {
+                let file = chat.view.read(cx).session_file()?;
+                Some(file.to_path_buf())
+            });
+            let mut files = open.chain(entry.sessions.iter().map(|summary| summary.path.clone()));
+            let file = files.find(|file| session_refs::has_id(file, id))?;
+            Some((entry.path.clone(), file))
+        });
+        match found {
+            Some((workspace, file)) => self.open_session(&workspace, file, cx),
+            None => {
+                self.notice = Some((t!("hub-session-not-listed"), Color::Warning));
+                cx.notify();
+            }
         }
     }
 

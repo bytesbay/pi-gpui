@@ -30,7 +30,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::attachments::{self, Picture};
+use crate::attachments::{self, AttachmentKind, Picture};
 use crate::composer_keys;
 use crate::drafts;
 use crate::jsonl::{Ending, JsonlMessage, JsonlProcess, LinkChange};
@@ -41,6 +41,7 @@ use crate::quote;
 use crate::remote_path;
 use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
+use crate::session_refs::{self, KnownSessions};
 use crate::sessions;
 use crate::text_input::chips::Chip;
 use crate::text_input::{self, Commands, TextInput};
@@ -349,6 +350,10 @@ pub enum ChatEvent {
     UsageChanged,
     /// pi finished all automatic work; the session file is up to date.
     Settled,
+    /// `&` was typed: the sessions of every project are wanted.
+    WantsSessions,
+    /// A `&session` in a message was clicked; this is its id.
+    OpenReference(String),
     /// `/new`: start a new session in the same project.
     NewSession,
     /// `/reload` where pi cannot reload in place: a fresh pi for this session.
@@ -383,6 +388,9 @@ fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
         exclude_from_context,
     })
 }
+
+/// What a click on a `&session` reports, before its id.
+const REFERENCE: &str = "&session:";
 
 /// Where the `!` or `!!` of a shell command is, from the first one typed.
 pub(crate) fn shell_prefix(message: &str) -> Option<std::ops::Range<usize>> {
@@ -868,6 +876,7 @@ pub struct ChatView {
     /// What each linked session file turned out to be (see `session_links`).
     link_states: HashMap<PathBuf, LinkState>,
     /// Links can open once their project is added to the sidebar.
+    _sessions_subscription: Subscription,
     _projects_subscription: Subscription,
     _details_subscription: Subscription,
     /// Fonts and the theme change row heights and colors: re-measure.
@@ -949,6 +958,9 @@ impl ChatView {
             if this.slash_matches(cx).is_empty() && this.mention_token(cx).is_some() {
                 this.ensure_mention_index(cx);
             }
+            if this.session_token(cx).is_some_and(|(at, _)| at.len() == 1) {
+                cx.emit(ChatEvent::WantsSessions);
+            }
             if this.history_index.is_some()
                 && this.history_recalled.as_ref() != Some(&composer.read(cx).text())
             {
@@ -1024,7 +1036,9 @@ impl ChatView {
                 &selection,
                 |this, _, event: &SelectionEvent, cx| match event {
                     SelectionEvent::OpenMention(mention) => {
-                        if let Some(target) = FileTarget::from_mention(mention) {
+                        if let Some(id) = mention.strip_prefix(REFERENCE) {
+                            cx.emit(ChatEvent::OpenReference(id.to_string()));
+                        } else if let Some(target) = FileTarget::from_mention(mention) {
                             this.open_file_target(target, cx);
                         }
                     }
@@ -1112,6 +1126,11 @@ impl ChatView {
             _plugins_subscription: plugins_subscription,
             link_states: HashMap::new(),
             _projects_subscription: cx.observe_global::<KnownProjects>(|_, cx| cx.notify()),
+            _sessions_subscription: cx.observe_global::<KnownSessions>(|this, cx| {
+                if this.session_token(cx).is_some() {
+                    cx.notify();
+                }
+            }),
             _details_subscription: details_subscription,
             _appearance_subscriptions: appearance_subscriptions,
             markdown_cache: HashMap::new(),
@@ -1416,6 +1435,10 @@ impl ChatView {
     /// True from the moment a prompt or manual command is sent, so the sidebar reacts immediately.
     pub fn is_running(&self) -> bool {
         self.running || self.pending_prompt || self.running_bash.is_some()
+    }
+
+    pub fn has_name(&self) -> bool {
+        self.session_name.is_some()
     }
 
     pub fn title(&self) -> String {
@@ -1734,8 +1757,9 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Sends a message with its files. For a pi on another machine it first
-    /// copies the files there and reads the skills from there.
+    /// Sends a message with its files. References to sessions are written
+    /// first. For a pi on another machine it also copies the files there and
+    /// reads the skills from there.
     fn deliver(
         &mut self,
         text: String,
@@ -1744,7 +1768,10 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let message = text.trim();
-        let Some(host) = remote_path::host(&self.workspace).map(str::to_string) else {
+        let host = remote_path::host(&self.workspace).map(str::to_string);
+        let is_session =
+            |file: &attachments::Attachment| matches!(file.kind, AttachmentKind::Session(_));
+        if host.is_none() && !files.iter().any(is_session) {
             // Skills named in the message come with their instructions; the
             // row holds the message as pi will keep it.
             let (sent, kept) = slash::with_skills(message, &self.slash_commands);
@@ -1754,25 +1781,40 @@ impl ChatView {
                 .collect();
             self.send_message(sent, kept, images, origin, cx);
             return;
-        };
+        }
         if self.preparing {
             return;
         }
-        let files: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
-        let images: Vec<Picture> = files
-            .iter()
-            .filter(|path| attachments::is_image(path))
-            .cloned()
-            .map(Picture::File)
-            .collect();
+        let images: Vec<Picture> = match host {
+            None => attachments::image_paths_in(message),
+            Some(_) => files
+                .iter()
+                .map(|file| file.path.clone())
+                .filter(|path| attachments::is_image(path))
+                .collect(),
+        }
+        .into_iter()
+        .map(Picture::File)
+        .collect();
+        let reader = self.workspace.clone();
         let commands = self.slash_commands.clone();
         self.preparing = true;
         let prepare = cx.background_spawn({
             let mut message = message.to_string();
             async move {
                 for file in files {
-                    let there = attachments::upload(&host, &file)?;
-                    message = message.replace(&file.display().to_string(), &there);
+                    if let AttachmentKind::Session(session) = &file.kind {
+                        session_refs::write_copy(session, &file.path, &reader).map_err(
+                            |error| {
+                                let name = file.label.trim_start_matches(['&', '\u{a0}']);
+                                t!("chat-session-not-read", session = name, error = error)
+                            },
+                        )?;
+                    }
+                    if let Some(host) = &host {
+                        let there = attachments::upload(host, &file.path)?;
+                        message = message.replace(&file.path.display().to_string(), &there);
+                    }
                 }
                 Ok::<_, String>(slash::with_skills(&message, &commands))
             }
@@ -2895,7 +2937,30 @@ impl ChatView {
         Some((start..cursor, query.to_string()))
     }
 
+    /// The `&query` being typed at the cursor.
+    pub(super) fn session_token(&self, cx: &App) -> Option<(std::ops::Range<usize>, String)> {
+        if self.tree.is_some() || self.model_picker.is_some() || self.history_index.is_some() {
+            return None;
+        }
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        // In a shell command `&` is the shell's own.
+        if self.mention_dismissed.as_ref() == Some(&text) || shell_prefix(&text).is_some() {
+            return None;
+        }
+        let cursor = composer.cursor()?;
+        let (start, query) = session_refs::typed_token(&text, cursor)?;
+        Some((start..cursor, query.to_string()))
+    }
+
+    /// What the menu of `@` or `&` lists: indices of files or of sessions.
     fn mention_matches(&self, cx: &App) -> Vec<usize> {
+        if let Some((_, query)) = self.session_token(cx) {
+            return cx
+                .try_global::<KnownSessions>()
+                .map(|known| session_refs::matching(&known.0, &query, self.session_file.as_deref()))
+                .unwrap_or_default();
+        }
         let mention::IndexState::Loaded {
             entries, matches, ..
         } = &self.mention_state
@@ -2969,7 +3034,38 @@ impl ChatView {
         true
     }
 
+    fn accept_session(
+        &mut self,
+        typed: std::ops::Range<usize>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let known = cx.try_global::<KnownSessions>();
+        let Some(session) = known.and_then(|known| known.0.get(index)).cloned() else {
+            return;
+        };
+        let copy = self.composer.update(cx, |composer, cx| {
+            composer.insert_session(typed, &session, cx)
+        });
+        // Sending writes it again. This one is for what takes the text as it
+        // is, like an answer to a question.
+        let reader = self.workspace.clone();
+        cx.background_spawn(async move {
+            if let Err(error) = session_refs::write_copy(&session.file, &copy, &reader) {
+                eprintln!("pi-gpui: {}: {error}", session.file.display());
+            }
+        })
+        .detach();
+        self.mention_highlight = 0;
+        self.mention_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
     pub(super) fn accept_mention(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some((typed, _)) = self.session_token(cx) {
+            self.accept_session(typed, index, cx);
+            return;
+        }
         let mention::IndexState::Loaded { entries, .. } = &self.mention_state else {
             return;
         };
@@ -4452,8 +4548,28 @@ impl ChatView {
                             })
                             .when(!body.is_empty(), |this| {
                                 let (display, attached) = attachments::display_parts(body);
-                                let chips = Chip::in_message(&display, &attached, &skills);
-                                let spans = mention::find_mentions(&display)
+                                let references = session_refs::spans(body, &display);
+                                let sessions: Vec<_> =
+                                    references.iter().map(|(range, _)| range.clone()).collect();
+                                let chips =
+                                    Chip::in_message(&display, &attached, &sessions, &skills);
+                                // An `@` in the title of a session is not a file.
+                                let is_free = |range: &std::ops::Range<usize>| {
+                                    let mut taken = sessions.iter();
+                                    taken.all(|at| range.end <= at.start || at.end <= range.start)
+                                };
+                                let files: Vec<_> = mention::find_mentions(&display)
+                                    .into_iter()
+                                    .filter(is_free)
+                                    .collect();
+                                let references = references.into_iter().map(|(range, id)| {
+                                    let style = crate::selectable::SpanStyle {
+                                        mention: Some(format!("{REFERENCE}{id}").into()),
+                                        ..Default::default()
+                                    };
+                                    (range, style)
+                                });
+                                let mut spans = files
                                     .into_iter()
                                     .map(|range| {
                                         let token = display[range.clone()].to_string();
@@ -4466,7 +4582,9 @@ impl ChatView {
                                             },
                                         )
                                     })
-                                    .collect();
+                                    .chain(references)
+                                    .collect::<Vec<_>>();
+                                spans.sort_by_key(|(range, _)| range.start);
                                 this.child(
                                     SelectableText::new(key("user"), display, &self.selection)
                                         .spans(spans)

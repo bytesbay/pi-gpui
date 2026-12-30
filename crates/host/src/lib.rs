@@ -12,6 +12,7 @@ pub mod base64;
 pub mod protocol;
 pub mod search;
 pub mod sessions;
+pub mod transcript;
 
 #[cfg(unix)]
 pub mod daemon;

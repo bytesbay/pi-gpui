@@ -122,6 +122,10 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
+        let sessions = self
+            .session_token(cx)
+            .and_then(|_| cx.try_global::<KnownSessions>())
+            .map(|known| known.0.clone());
         let entries = match &self.mention_state {
             mention::IndexState::Loaded { entries, .. } => entries.as_slice(),
             _ => &[],
@@ -130,8 +134,41 @@ impl ChatView {
         let highlighted_is_dir = matches
             .get(highlighted)
             .and_then(|&index| entries.get(index))
-            .is_some_and(|entry| entry.is_dir);
+            .is_some_and(|entry| entry.is_dir && sessions.is_none());
 
+        // An icon, a name and where it is.
+        let row = |position: usize, index: usize, icon, name: SharedString, place: SharedString| {
+            h_flex()
+                .id(("mention-entry", index))
+                .h(ui_px(30., cx))
+                .px(px(10.))
+                .gap(px(8.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .when(position == highlighted, |this| {
+                    this.bg(colors.element_active)
+                })
+                .hover(|style| style.bg(colors.element_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.accept_mention(index, cx)))
+                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                .child(
+                    div().flex_none().child(
+                        Label::new(name)
+                            .size(LabelSize::Small)
+                            .weight(FontWeight::MEDIUM),
+                    ),
+                )
+                .when(!place.is_empty(), |this| {
+                    this.child(
+                        div().flex_1().min_w(px(0.)).child(
+                            Label::new(place)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .truncate(),
+                        ),
+                    )
+                })
+        };
         let body: AnyElement = if matches.is_empty() && loading {
             h_flex()
                 .h(ui_px(34., cx))
@@ -146,43 +183,23 @@ impl ChatView {
                 .into_any_element()
         } else {
             let rows = matches.iter().enumerate().filter_map(|(position, &index)| {
+                if let Some(sessions) = &sessions {
+                    let session = sessions.get(index)?;
+                    let place = match &session.hint {
+                        Some(hint) => format!("{} · {hint}", session.project).into(),
+                        None => session.project.clone(),
+                    };
+                    let name = session.label.clone();
+                    return Some(row(position, index, IconName::Message, name, place));
+                }
                 let entry = entries.get(index)?;
-                let active = position == highlighted;
                 let icon = if entry.is_dir {
                     IconName::Folder
                 } else {
                     IconName::File
                 };
-                Some(
-                    h_flex()
-                        .id(("mention-entry", index))
-                        .h(ui_px(30., cx))
-                        .px(px(10.))
-                        .gap(px(8.))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .when(active, |this| this.bg(colors.element_active))
-                        .hover(|style| style.bg(colors.element_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| this.accept_mention(index, cx)))
-                        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
-                        .child(
-                            div().flex_none().child(
-                                Label::new(entry.name.clone())
-                                    .size(LabelSize::Small)
-                                    .weight(FontWeight::MEDIUM),
-                            ),
-                        )
-                        .when(!entry.parent.is_empty(), |this| {
-                            this.child(
-                                div().flex_1().min_w(px(0.)).child(
-                                    Label::new(entry.parent.clone())
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .truncate(),
-                                ),
-                            )
-                        }),
-                )
+                let (name, place) = (entry.name.clone(), entry.parent.clone());
+                Some(row(position, index, icon, name, place))
             });
             div()
                 .id("mention-entries")
@@ -222,6 +239,8 @@ impl ChatView {
                                 "Enter",
                                 if highlighted_is_dir {
                                     t!("chat-complete")
+                                } else if sessions.is_some() {
+                                    t!("chat-refer-to-the-session")
                                 } else {
                                     t!("chat-add-the-file")
                                 },

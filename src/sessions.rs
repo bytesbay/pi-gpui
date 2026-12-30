@@ -44,6 +44,8 @@ pub fn list_sessions(workspace: &Path, limit: usize) -> std::io::Result<Vec<Sess
             Some(SessionSummary {
                 path: remote_path::join(host, session["path"].as_str()?),
                 title: session["title"].as_str()?.to_string(),
+                // An older host does not say.
+                named: session["named"] == true,
                 modified: crate::place::time(&session["modified"])?,
             })
         })

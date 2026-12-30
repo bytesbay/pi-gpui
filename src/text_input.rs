@@ -781,6 +781,31 @@ impl TextInput {
         }
     }
 
+    /// Puts a reference to a session in place of what was typed at `range`.
+    pub fn insert_session(
+        &mut self,
+        range: Range<usize>,
+        session: &crate::session_refs::SessionRef,
+        cx: &mut Context<Self>,
+    ) -> std::path::PathBuf {
+        let copy = crate::session_refs::copy_path(session);
+        self.select_range(range, false);
+        // One from an earlier message has the name: it is not in the text any
+        // more, so this is not a second one.
+        let text = self.content.clone();
+        self.attachments.retain(|attachment| {
+            attachment.kind != AttachmentKind::Session(session.file.clone())
+                || text.contains(&attachment.token())
+        });
+        self.insert_attachment(
+            crate::session_refs::token(&session.label),
+            copy.clone(),
+            AttachmentKind::Session(session.file.clone()),
+            cx,
+        );
+        copy
+    }
+
     fn insert_attachment(
         &mut self,
         base_label: String,
@@ -854,9 +879,10 @@ impl TextInput {
         let mentions = self.mention_ranges(&attached);
         let mut chips: Vec<Chip> = attached
             .into_iter()
-            .map(|(range, index)| {
-                let is_image = self.attachments[index].kind == AttachmentKind::Image;
-                Chip::attachment(range, index, is_image)
+            .map(|(range, index)| match self.attachments[index].kind {
+                AttachmentKind::Session(_) => Chip::session(range, Some(index)),
+                AttachmentKind::Image => Chip::attachment(range, index, true),
+                AttachmentKind::File => Chip::attachment(range, index, false),
             })
             .collect();
         chips.extend(mentions.into_iter().filter_map(|range| {
@@ -2431,7 +2457,7 @@ impl TextInput {
         let attachment = self.attachments.get(index)?;
         let (bounds, _) = self.chip_bounds.iter().find(|(_, chip)| *chip == index)?;
         let colors = cx.theme().colors.clone();
-        let content = match attachment.kind {
+        let content = match &attachment.kind {
             AttachmentKind::Image => div()
                 .p(px(4.))
                 .child(
@@ -2442,17 +2468,18 @@ impl TextInput {
                         .rounded(px(4.)),
                 )
                 .into_any_element(),
-            AttachmentKind::File => div()
+            AttachmentKind::File | AttachmentKind::Session(_) => div()
                 .px(px(10.))
                 .py(px(6.))
                 .text_size(ui_px(12., cx))
                 .text_color(colors.text_muted)
-                .child(
-                    std::fs::read_link(&attachment.path)
+                .child(match &attachment.kind {
+                    AttachmentKind::Session(file) => crate::sessions::display_path(file),
+                    _ => std::fs::read_link(&attachment.path)
                         .unwrap_or_else(|_| attachment.path.clone())
                         .display()
                         .to_string(),
-                )
+                })
                 .into_any_element(),
         };
         Some(
