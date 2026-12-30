@@ -4552,10 +4552,15 @@ impl ChatView {
                 }
             }
             "setStatus" if record["statusKey"] == subagents::LIVE_STATUS_KEY => {
-                let runs = record["statusText"]
+                // No news is not "every run ended": a missing or
+                // unparseable status keeps the last real snapshot instead
+                // of handing the ended-run diff an empty list to trust.
+                let Some(runs) = record["statusText"]
                     .as_str()
-                    .map(subagents::parse_live_status)
-                    .unwrap_or_default();
+                    .and_then(subagents::parse_live_status)
+                else {
+                    return;
+                };
                 if runs != self.subagent_runs {
                     // Runs that were live and have settled or vanished since
                     // the last snapshot ended; say so, if the setting says to.

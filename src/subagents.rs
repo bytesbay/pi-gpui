@@ -680,14 +680,10 @@ pub fn format_transcript(text: &str) -> String {
 
 /// The runs of a live status snapshot, in the order the runner reports them.
 /// Anything unrecognised is dropped; a snapshot without usable runs is empty.
-pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
-    let Some(runs) = value.get("runs").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    runs.iter()
+pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    let runs = value.get("runs").and_then(Value::as_array)?;
+    Some(runs.iter()
         .filter_map(|run| {
             let id = run.get("id")?.as_str()?.to_string();
             let activity = run.get("activity");
@@ -739,7 +735,7 @@ pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
                 children,
             })
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -918,7 +914,7 @@ mod tests {
             ]
         })
         .to_string();
-        let runs = parse_live_status(&text);
+        let runs = parse_live_status(&text).expect("a real snapshot parses");
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].id, "run-1");
         assert_eq!(runs[0].detail.as_deref(), Some("read"));
@@ -936,7 +932,7 @@ mod tests {
             "runs": [{ "id": "run-1", "activity": { "state": "waiting" } }]
         })
         .to_string();
-        let runs = parse_live_status(&text);
+        let runs = parse_live_status(&text).expect("a real snapshot parses");
         assert_eq!(runs[0].detail.as_deref(), Some("waiting"));
     }
 
@@ -987,7 +983,7 @@ mod tests {
             }]
         })
         .to_string();
-        let runs = parse_live_status(&text);
+        let runs = parse_live_status(&text).expect("a real snapshot parses");
         assert_eq!(runs[0].children.len(), 2);
         let cards = child_cards(&runs[0], Some(std::path::Path::new("/s/proj/run")));
         assert_eq!(cards.len(), 2);
@@ -1025,7 +1021,7 @@ mod tests {
             }]
         })
         .to_string();
-        let runs = parse_live_status(&text);
+        let runs = parse_live_status(&text).expect("a real snapshot parses");
         // An unnamed lane falls back to the run's own label.
         assert_eq!(
             join_lane(&runs, "c-1").as_ref().map(|(label, _)| label),
@@ -1099,8 +1095,11 @@ mod tests {
 
     #[test]
     fn an_unusable_live_snapshot_is_empty() {
-        assert!(parse_live_status("not json").is_empty());
-        assert!(parse_live_status("{}").is_empty());
-        assert!(parse_live_status(r#"{ "runs": [{ "kind": "subagent" }] }"#).is_empty());
+        assert!(parse_live_status("not json").is_none());
+        assert!(parse_live_status("{}").is_none());
+        assert!(
+            parse_live_status(r#"{ "runs": [{ "kind": "subagent" }] }"#)
+                .is_some_and(|runs| runs.is_empty())
+        );
     }
 }
