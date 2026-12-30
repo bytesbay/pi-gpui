@@ -5966,7 +5966,15 @@ impl ChatView {
                         .size(LabelSize::XSmall)
                         .color(Color::Placeholder),
                 )
-                .children(rows)
+                // Capped so a busy fan-out never shoves the composer off
+                // the screen; the rest scrolls inside the strip.
+                .child(
+                    div()
+                        .id("subagent-strip")
+                        .max_h(ui_px(132., cx))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
                 .into_any_element(),
         )
     }
