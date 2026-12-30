@@ -5135,7 +5135,17 @@ impl ChatView {
                 // it out, and the row stays an ordinary tool row.
                 let subagent_card = subagent
                     .as_ref()
-                    .filter(|run| !run.children.is_empty() || run.id.is_some())
+                    // A run with no lanes to show would draw a bare border
+                    // and nothing else: the receipt row below it already
+                    // carries what the call reported.
+                    .filter(|run| {
+                        !run.children.is_empty()
+                            || run.id.as_deref().is_some_and(|id| {
+                                self.subagent_runs
+                                    .iter()
+                                    .any(|live| live.id == id && !live.children.is_empty())
+                            })
+                    })
                     .map(|run| {
                         self.render_subagent_card(
                             index,
