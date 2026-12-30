@@ -6166,7 +6166,11 @@ impl ChatView {
                 .px(px(10.))
                 .py(px(4.))
                 .rounded(px(5.))
-                .bg(colors.element_background)
+                // Armed state: the banner tints with the accent so the whole
+                // composer area reads as “your next message goes to the run”.
+                .bg(colors.text_accent.opacity(0.1))
+                .border_1()
+                .border_color(colors.text_accent.opacity(0.45))
                 .child(
                     h_flex()
                         .gap(px(6.))
