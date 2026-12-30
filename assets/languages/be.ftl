@@ -1106,3 +1106,4 @@ subagent-strip-steer = Кіраваць гэтым фонавым запуска
 subagent-child-open = Адкрыць журнал даччынага агента
 subagent-steer-banner = Кіраванне { $agent } — увядзіце паведамленне; Enter адпраўляе, Esc адмяняе
 subagent-steer-cancel = Скасаваць кіраванне
+subagent-steer-lane = паласа { $n }

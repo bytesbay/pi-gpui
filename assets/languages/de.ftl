@@ -1091,3 +1091,4 @@ subagent-strip-steer = Diesen Hintergrundlauf mit einer Nachricht steuern
 subagent-child-open = Das Protokoll des Kindagenten öffnen
 subagent-steer-banner = Steuerung von { $agent } — Nachricht eingeben; Enter sendet, Esc bricht ab
 subagent-steer-cancel = Steuerung abbrechen
+subagent-steer-lane = Lane { $n }

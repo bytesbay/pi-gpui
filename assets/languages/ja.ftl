@@ -1064,3 +1064,4 @@ subagent-strip-steer = このバックグラウンド実行にメッセージで
 subagent-child-open = 子エージェントの記録を開く
 subagent-steer-banner = { $agent } を操縦中 — メッセージを入力；Enter で送信、Esc でキャンセル
 subagent-steer-cancel = 操縦を中止
+subagent-steer-lane = レーン { $n }

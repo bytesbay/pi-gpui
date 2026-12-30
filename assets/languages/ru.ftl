@@ -1106,3 +1106,4 @@ subagent-strip-steer = Направить этот фоновый запуск �
 subagent-child-open = Открыть протокол дочернего агента
 subagent-steer-banner = Направляем { $agent } — введите сообщение; Enter отправит, Esc отменяет
 subagent-steer-cancel = Отменить направление
+subagent-steer-lane = полоса { $n }

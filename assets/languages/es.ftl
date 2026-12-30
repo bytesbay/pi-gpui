@@ -1092,3 +1092,4 @@ subagent-strip-steer = Dirigir esta ejecución en segundo plano con un mensaje
 subagent-child-open = Abrir la transcripción del agente secundario
 subagent-steer-banner = Dirigiendo { $agent } — escribe tu mensaje; Enter lo envía, Esc cancela
 subagent-steer-cancel = Cancelar la dirección
+subagent-steer-lane = carril { $n }

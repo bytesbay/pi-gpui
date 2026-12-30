@@ -878,8 +878,9 @@ pub struct ChatView {
     /// outlived its view ends instead of racing its replacement.
     subagent_tick: u64,
     /// The run being steered, with its label for the banner: while this is
-    /// set, the composer's text is the message for that run.
-    steering: Option<(String, String)>,
+    /// set, the composer's text is the message for that run. The third value
+    /// is one of its lanes, when the banner picked one.
+    steering: Option<(String, String, Option<String>)>,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -1635,13 +1636,14 @@ impl ChatView {
         }
         // While steering, the composer's text is the message for the run, not
         // a new prompt; Enter sends it and the mode ends either way.
-        if let Some((run, _)) = self.steering.take() {
+        if let Some((run, _, child)) = self.steering.take() {
             let text = self.composer.read(cx).submit_text();
             self.composer.update(cx, |composer, cx| composer.clear(cx));
+            let lane = child.map(|id| format!(" --child {id}")).unwrap_or_default();
             if !text.trim().is_empty()
                 && let Err(error) = self.send(json!({
                     "type": "prompt",
-                    "message": format!("/subagents-steer {run} {text}"),
+                    "message": format!("/subagents-steer {run}{lane} {text}"),
                 }))
             {
                 self.push_notice(Tone::Error, error);
@@ -6012,7 +6014,7 @@ impl ChatView {
     /// Put the composer into steer mode for a run: what it takes now is the
     /// message for the child, until Enter sends it or Esc backs out.
     fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
-        self.steering = Some((id, agent));
+        self.steering = Some((id, agent, None));
         self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.focus_composer = true;
         cx.notify();
@@ -6021,43 +6023,102 @@ impl ChatView {
     /// The line above the composer while a run is being steered: what Enter
     /// will send, and how to back out without sending it.
     fn render_steer_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (id, agent) = self.steering.as_ref()?;
+        let (id, agent, child) = self.steering.as_ref()?;
         let colors = cx.theme().colors.clone();
-        Some(
+        // A multi-lane run can take the message for one lane; the chips pick
+        // it, and the run itself stays the default.
+        let lanes = self
+            .subagent_runs
+            .iter()
+            .find(|run| &run.id == id)
+            .map(|run| run.children.clone())
+            .unwrap_or_default();
+        let lane_row = (!lanes.is_empty()).then(|| {
             h_flex()
-                .gap(px(6.))
+                .gap(px(4.))
+                .flex_wrap()
+                .children(lanes.iter().enumerate().map(|(position, lane)| {
+                    let lane_id = lane.id.clone();
+                    let label = if lane.label.is_empty() {
+                        t!("subagent-steer-lane", n = position + 1)
+                    } else {
+                        lane.label.clone()
+                    };
+                    let selected = child.as_deref() == Some(lane_id.as_str());
+                    div()
+                        .id(ElementId::Name(format!("steer-lane:{lane_id}").into()))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if selected {
+                            colors.text_accent
+                        } else {
+                            colors.border_variant
+                        })
+                        .cursor_pointer()
+                        .tooltip(Tooltip::text(label.clone()))
+                        .child(
+                            Label::new(label)
+                                .size(LabelSize::XSmall)
+                                .color(if selected {
+                                    Color::Accent
+                                } else {
+                                    Color::Muted
+                                }),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some((_, _, chosen)) = this.steering.as_mut() {
+                                *chosen = if chosen.as_deref() == Some(lane_id.as_str()) {
+                                    None
+                                } else {
+                                    Some(lane_id.clone())
+                                };
+                            }
+                            cx.notify();
+                        }))
+                }))
+        });
+        Some(
+            v_flex()
+                .gap(px(4.))
                 .px(px(10.))
                 .py(px(4.))
                 .rounded(px(5.))
                 .bg(colors.element_background)
                 .child(
-                    Icon::new(IconName::Message)
-                        .size(IconSize::XSmall)
-                        .color(Color::Accent),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
+                    h_flex()
+                        .gap(px(6.))
                         .child(
-                            Label::new(t!("subagent-steer-banner", agent = agent))
-                                .size(LabelSize::Small)
-                                .truncate(),
+                            Icon::new(IconName::Message)
+                                .size(IconSize::XSmall)
+                                .color(Color::Accent),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(
+                                    Label::new(t!("subagent-steer-banner", agent = agent))
+                                        .size(LabelSize::Small)
+                                        .truncate(),
+                                ),
+                        )
+                        .child(
+                            IconButton::new(
+                                ElementId::Name(format!("subagent-steer-cancel:{id}").into()),
+                                IconName::Close,
+                            )
+                            .size(ButtonSize::Compact)
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text(t!("subagent-steer-cancel")))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.steering = None;
+                                cx.notify();
+                            })),
                         ),
                 )
-                .child(
-                    IconButton::new(
-                        ElementId::Name(format!("subagent-steer-cancel:{id}").into()),
-                        IconName::Close,
-                    )
-                    .size(ButtonSize::Compact)
-                    .icon_size(IconSize::XSmall)
-                    .tooltip(Tooltip::text(t!("subagent-steer-cancel")))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.steering = None;
-                        cx.notify();
-                    })),
-                )
+                .children(lane_row)
                 .into_any_element(),
         )
     }
