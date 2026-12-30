@@ -607,6 +607,18 @@ enum ToolStatus {
     Failed,
 }
 
+/// The three marks the transcript header knows, from a child's state.
+fn tool_status_for(status: subagents::Status) -> ToolStatus {
+    match status {
+        subagents::Status::Running
+        | subagents::Status::Pending
+        | subagents::Status::Paused
+        | subagents::Status::Detached => ToolStatus::Running,
+        subagents::Status::Failed | subagents::Status::Stopped => ToolStatus::Failed,
+        _ => ToolStatus::Done,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tone {
     Info,
@@ -4311,6 +4323,9 @@ impl ChatView {
         if let Some(session) = child.session_file.as_deref() {
             let session = std::path::PathBuf::from(session);
             let agent = child.agent.clone();
+            // The header's mark must say what the child was at the moment it
+            // was opened; the tick keeps it true while the pane lives.
+            let status = tool_status_for(child.status);
             row = row
                 .cursor_pointer()
                 .tooltip(Tooltip::text(t!("subagent-child-open")))
@@ -4319,7 +4334,7 @@ impl ChatView {
                         index,
                         agent.clone(),
                         session.clone(),
-                        None,
+                        Some(status),
                         window,
                         cx,
                     )
@@ -6207,14 +6222,7 @@ impl ChatView {
             {
                 // The lane's own state is truer than the tool row's, which
                 // ended the moment the fan-out detached.
-                status = Some(match child.status {
-                    subagents::Status::Running
-                    | subagents::Status::Pending
-                    | subagents::Status::Paused
-                    | subagents::Status::Detached => ToolStatus::Running,
-                    subagents::Status::Failed | subagents::Status::Stopped => ToolStatus::Failed,
-                    _ => ToolStatus::Done,
-                });
+                status = Some(tool_status_for(child.status));
                 file = child
                     .session_file
                     .clone()
