@@ -419,6 +419,121 @@ impl BackgroundRun {
     }
 }
 
+/// The children a detached run's receipt names: `Async: <agent> [<run-id>]`,
+/// one line per child. A child's own session lives under the session's own
+/// directory, `<session file stem>/<run-id>/run-0/session.jsonl`; whether it
+/// exists yet is the caller's question, so the path is offered either way.
+pub fn receipt_children(
+    text: &str,
+    session_file: &std::path::Path,
+) -> Vec<(String, Option<std::path::PathBuf>)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some((_, rest)) = line.split_once("Async: ") else {
+            continue;
+        };
+        let Some((agent, ids)) = rest.split_once(" [") else {
+            continue;
+        };
+        let Some((id, _)) = ids.split_once(']') else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        let Some(base) = session_file
+            .parent()
+            .map(|dir| dir.join(session_file.file_stem().unwrap_or_default()))
+        else {
+            continue;
+        };
+        out.push((
+            agent.trim().to_string(),
+            Some(base.join(id).join("run-0").join("session.jsonl")),
+        ));
+    }
+    out
+}
+
+/// The tasks a delegation call asked for, in child order: one task for a
+/// single child, one per entry for a fan-out.
+pub fn child_tasks(args: &Value) -> Vec<String> {
+    if let Some(task) = args.get("task").and_then(Value::as_str) {
+        return vec![task.to_string()];
+    }
+    args.get("tasks")
+        .and_then(Value::as_array)
+        .map(|tasks| {
+            tasks
+                .iter()
+                .map(|task| {
+                    task.get("task")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The child's session file as readable lines, in order: what it was asked,
+/// what it answered, and the tools it called. Entries that do not parse are
+/// skipped, so a half-written line never breaks the view.
+pub fn format_transcript(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(message) = entry.get("message") else {
+            continue;
+        };
+        let role = message.get("role").and_then(Value::as_str).unwrap_or_default();
+        if role == "toolResult" {
+            continue;
+        }
+        let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+            continue;
+        };
+        for block in blocks {
+            match block.get("type").and_then(Value::as_str).unwrap_or_default() {
+                "text" => {
+                    let Some(body) = block.get("text").and_then(Value::as_str).map(str::trim)
+                    else {
+                        continue;
+                    };
+                    if body.is_empty() {
+                        continue;
+                    }
+                    if role == "user" {
+                        out.push_str("> ");
+                    }
+                    out.push_str(body);
+                    out.push('\n');
+                }
+                "toolCall" => {
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("tool");
+                    let args = block
+                        .get("arguments")
+                        .map(|args| {
+                            truncate(
+                                &serde_json::to_string(args).unwrap_or_default(),
+                                100,
+                            )
+                        })
+                        .unwrap_or_default();
+                    out.push_str(format!("⎿ {name} {args}").trim_end());
+                    out.push('\n');
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// The runs of a live status snapshot, in the order the runner reports them.
 /// Anything unrecognised is dropped; a snapshot without usable runs is empty.
 pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
@@ -657,6 +772,49 @@ mod tests {
         .to_string();
         let runs = parse_live_status(&text);
         assert_eq!(runs[0].detail.as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn a_detached_receipt_names_its_children() {
+        let receipt = "Run fan-out: 1/64 used\nAsync: scout [b68a747d-6e8b]\n\nDetached.\n";
+        let session = std::path::Path::new("/sessions/proj/2026-run-id.jsonl");
+        let children = receipt_children(receipt, session);
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].0, "scout");
+        assert_eq!(
+            children[0].1.as_deref(),
+            Some(std::path::Path::new(
+                "/sessions/proj/2026-run-id/b68a747d-6e8b/run-0/session.jsonl"
+            ))
+        );
+        assert!(receipt_children("no receipt here", session).is_empty());
+    }
+
+    #[test]
+    fn child_tasks_follow_the_call_shape() {
+        assert_eq!(child_tasks(&json!({ "task": "one" })), ["one".to_string()]);
+        assert_eq!(
+            child_tasks(&json!({ "tasks": [{ "task": "a" }, { "task": "b" }] })),
+            ["a".to_string(), "b".to_string()]
+        );
+        assert!(child_tasks(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_child_transcript_reads_as_what_was_asked_and_done() {
+        let transcript = concat!(
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"read the auth module"}]}}"#,
+            "\n",
+            r#"{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Here is what I found."},{"type":"toolCall","name":"read","arguments":{"path":"src/auth.ts"}}]}}"#,
+            "\n",
+            r#"{"type":"message","message":{"role":"toolResult","content":[{"type":"text","text":"secret contents"}]}}"#,
+            "\n",
+            "not json\n",
+        );
+        assert_eq!(
+            format_transcript(transcript),
+            "> read the auth module\nHere is what I found.\n⎿ read {\"path\":\"src/auth.ts\"}\n"
+        );
     }
 
     #[test]

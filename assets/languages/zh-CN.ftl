@@ -1014,3 +1014,4 @@ subagent-run-total = { $count ->
 subagent-strip-title = 后台运行
 subagent-strip-stop = 停止这个后台运行
 subagent-strip-steer = 用一条消息引导这个后台运行
+subagent-child-open = 打开子代理的记录

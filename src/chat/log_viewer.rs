@@ -36,6 +36,15 @@ pub(super) struct LogViewer {
     /// The file held more than the viewer reads.
     cut_bytes: u64,
     error: Option<String>,
+    /// The text shown is a child's session file, read from the start and
+    /// formatted into what was asked, answered and called.
+    subagent: bool,
+    /// A delegation row's whole story — the tasks, each child's transcript and
+    /// what the row delivered back — for copy and open-in-editor. Read once
+    /// when the row opens; the parts stay as pi reported them.
+    full: Option<Arc<str>>,
+    /// The file the output is read from: the tool's log, or a child's session.
+    file: Option<std::path::PathBuf>,
     list: ListState,
     focus: FocusHandle,
     _load: Task<()>,
@@ -59,11 +68,16 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let Some(Row::Tool {
-            status, log, call, ..
+            name, status, log, call, subagent, ..
         }) = self.rows.get(row)
         else {
             return;
         };
+        // Cloned up front: the row stays borrowed for the whole open.
+        let is_delegation = crate::subagents::is_subagent_tool(name);
+        let subagent_run = subagent.clone();
+        let full_args = call.args.clone();
+        let full_receipt = log.text.clone();
         let load_file =
             part == LogPart::Output && *status != ToolStatus::Running && log.file.is_some();
         let (text, line_colors) = match part {
@@ -102,6 +116,9 @@ impl ChatView {
             loading: false,
             cut_bytes: 0,
             error: None,
+            subagent: false,
+            full: None,
+            file: log.file.clone(),
             focus,
             _load: Task::ready(()),
         });
@@ -109,6 +126,126 @@ impl ChatView {
         if load_file {
             self.load_log_file(cx);
         }
+        if is_delegation {
+            // A card row knows its children from the payload; a detached row
+            // only has the receipt, which names them by run id.
+            let children = match subagent_run.as_ref() {
+                Some(run) => run
+                    .children
+                    .iter()
+                    .map(|child| {
+                        (
+                            child.agent.clone(),
+                            child
+                                .session_file
+                                .as_deref()
+                                .map(std::path::PathBuf::from),
+                        )
+                    })
+                    .collect(),
+                None => self
+                    .session_file
+                    .as_deref()
+                    .map(|session| subagents::receipt_children(&full_receipt, session))
+                    .unwrap_or_default(),
+            };
+            self.load_subagent_full(row, children, full_args, full_receipt, cx);
+        }
+        cx.notify();
+    }
+
+    /// The delegation row's whole story, read once: what each child was asked,
+    /// its transcript from its own session file, and what the row delivered
+    /// back to the session. Copy and open-in-editor hand this over instead of
+    /// a single part.
+    fn load_subagent_full(
+        &mut self,
+        row: usize,
+        children: Vec<(String, Option<std::path::PathBuf>)>,
+        args: Value,
+        receipt: Arc<str>,
+        cx: &mut Context<Self>,
+    ) {
+        let tasks = subagents::child_tasks(&args);
+        let read = cx.background_spawn(async move {
+            let mut out = String::new();
+            if children.is_empty() {
+                // A receipt without children names nothing; the tasks are the
+                // only part of the story the row still holds.
+                for task in &tasks {
+                    out.push_str(&format!("> {task}\n"));
+                }
+                out.push('\n');
+            }
+            for (index, (agent, file)) in children.iter().enumerate() {
+                out.push_str(&format!("== {agent} ==\n"));
+                let mut transcript = String::new();
+                if let Some(file) = file
+                    && let Ok((text, _)) = read_head(file)
+                {
+                    transcript = crate::subagents::format_transcript(&text);
+                }
+                // The child's own session opens with the task it was given, so
+                // the call's copy of it would only repeat it; it stands in when
+                // the session is not there (yet).
+                if transcript.is_empty()
+                    && let Some(task) = tasks.get(index)
+                {
+                    out.push_str(&format!("> {task}\n"));
+                }
+                out.push_str(&transcript);
+                out.push('\n');
+            }
+            out.push_str(&receipt);
+            out
+        });
+        let Some(viewer) = self.log_viewer.as_mut() else {
+            return;
+        };
+        viewer._load = cx.spawn(async move |this, cx| {
+            let out = read.await;
+            this.update(cx, |this, cx| {
+                let Some(viewer) = this.log_viewer.as_mut().filter(|viewer| viewer.row == row)
+                else {
+                    return;
+                };
+                viewer.full = Some(Arc::from(out));
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// A child's session file as the transcript: read from the start, not the
+    /// end, and formatted into what was asked, answered and called.
+    pub(super) fn open_subagent_log(
+        &mut self,
+        row: usize,
+        file: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.log_viewer = Some(LogViewer {
+            row,
+            part: LogPart::Output,
+            line_colors: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            lines: Vec::new(),
+            source: None,
+            text: Arc::from(""),
+            is_diff: false,
+            loading: true,
+            cut_bytes: 0,
+            error: None,
+            subagent: true,
+            full: None,
+            file: Some(file),
+            focus,
+            _load: Task::ready(()),
+        });
+        self.load_log_file(cx);
         cx.notify();
     }
 
@@ -128,6 +265,11 @@ impl ChatView {
         let Some(viewer) = &mut self.log_viewer else {
             return;
         };
+        // A child's transcript is a snapshot of its file, read once when the
+        // row is clicked; the tool's own log never overwrites it.
+        if viewer.subagent {
+            return;
+        }
         let Some(Row::Tool { name, log, .. }) = self.rows.get(viewer.row) else {
             return;
         };
@@ -170,16 +312,19 @@ impl ChatView {
         let Some(viewer) = &mut self.log_viewer else {
             return;
         };
-        let Some(Row::Tool { name, log, .. }) = self.rows.get(viewer.row) else {
+        let Some(Row::Tool { name, .. }) = self.rows.get(viewer.row) else {
             return;
         };
-        let Some(file) = log.file.clone() else {
+        let Some(file) = viewer.file.clone() else {
             return;
         };
         let is_edit = name == "edit";
+        let subagent = viewer.subagent;
         viewer.loading = true;
         let row = viewer.row;
-        let read = cx.background_spawn(async move { read_tail(&file) });
+        let read = cx.background_spawn(async move {
+            if subagent { read_head(&file) } else { read_tail(&file) }
+        });
         viewer._load = cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -190,6 +335,11 @@ impl ChatView {
                 viewer.loading = false;
                 match result {
                     Ok((text, cut_bytes)) => {
+                        let text = if subagent {
+                            crate::subagents::format_transcript(&text)
+                        } else {
+                            text
+                        };
                         viewer.lines = text
                             .lines()
                             .map(|line| SharedString::from(line.to_string()))
@@ -235,7 +385,8 @@ impl ChatView {
         let running = *status == ToolStatus::Running;
         let row = viewer.row;
         let part = viewer.part;
-        let parts = (!call.text.is_empty()).then(|| {
+        let subagent = viewer.subagent;
+        let parts = (!call.text.is_empty() && !subagent).then(|| {
             h_flex().flex_none().gap(px(2.)).children(
                 [
                     (LogPart::Call, t!("log-call")),
@@ -265,22 +416,36 @@ impl ChatView {
             )
         });
 
-        let mut facts = vec![match status {
-            ToolStatus::Running => "running".to_string(),
-            ToolStatus::Done => "done".to_string(),
-            ToolStatus::Failed => "failed".to_string(),
-        }];
-        match (running, log.started, log.duration_ms) {
-            (true, Some(started), _) => {
-                facts.push(t!("duration-s", seconds = started.elapsed().as_secs()))
+        // A child's transcript says how long it is and nothing of the tool's
+        // own state: the child outlives the receipt row it was opened from.
+        let mut facts = if subagent {
+            Vec::new()
+        } else {
+            vec![match status {
+                ToolStatus::Running => "running".to_string(),
+                ToolStatus::Done => "done".to_string(),
+                ToolStatus::Failed => "failed".to_string(),
+            }]
+        };
+        if !subagent {
+            match (running, log.started, log.duration_ms) {
+                (true, Some(started), _) => {
+                    facts.push(t!("duration-s", seconds = started.elapsed().as_secs()))
+                }
+                (false, _, Some(ms)) => facts.push(format_duration(ms)),
+                _ => {}
             }
-            (false, _, Some(ms)) => facts.push(format_duration(ms)),
-            _ => {}
         }
         facts.push(t!("log-lines", count = viewer.lines.len()));
 
         // Where the text shown comes from, when it is not everything.
-        let note = if part == LogPart::Call {
+        let note = if subagent {
+            if viewer.loading {
+                Some(t!("log-loading"))
+            } else {
+                viewer.error.as_ref().map(|error| t!("log-file-gone", error = error))
+            }
+        } else if part == LogPart::Call {
             None
         } else if viewer.loading {
             Some(t!("log-loading"))
@@ -381,12 +546,18 @@ impl ChatView {
                 .into_any_element()
         };
 
-        let copy_text = viewer.text.clone();
+        // A delegation row copies and opens as its whole story, not one part.
+        let copy_text = viewer
+            .full
+            .clone()
+            .unwrap_or_else(|| viewer.text.clone());
         let file = log
             .file
             .clone()
-            .filter(|_| part == LogPart::Output && viewer.source.is_none());
-        let editor_text = viewer.text.clone();
+            .filter(|_| {
+                part == LogPart::Output && viewer.source.is_none() && !viewer.subagent
+            });
+        let editor_text = copy_text.clone();
         Some(
             div()
                 .absolute()
@@ -513,6 +684,17 @@ impl ChatView {
 }
 
 /// The file, or its last `MAX_FILE_BYTES` and how many bytes came before.
+/// Reads a file from its start, up to what the viewer shows.
+fn read_head(path: &Path) -> Result<(String, u64), String> {
+    let size = crate::place::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len;
+    let bytes =
+        crate::place::read_from(path, 0, MAX_FILE_BYTES).map_err(|error| error.to_string())?;
+    let cut = size.saturating_sub(bytes.len() as u64);
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
+}
+
 fn read_tail(path: &Path) -> Result<(String, u64), String> {
     let size = crate::place::metadata(path)
         .map_err(|error| error.to_string())?
@@ -530,19 +712,22 @@ fn read_tail(path: &Path) -> Result<(String, u64), String> {
     Ok((text, skip))
 }
 
-/// The log file itself, or the text in a temporary file.
+/// The log file itself, or the text in one stable file of the app's cache:
+/// editors take a path, and a timestamp per click would litter the temp dir.
 fn open_log_in_editor(file: Option<&Path>, text: &str) {
     if let Some(file) = file.filter(|file| !crate::remote_path::is_remote(file)) {
         crate::platform::open_in_editor(file);
         return;
     }
-    let path = std::env::temp_dir().join(format!(
-        "pi-gpui-log-{}.log",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|age| age.as_millis())
-            .unwrap_or_default()
-    ));
+    let path = crate::sessions::app_cache_directory()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("pi-gpui-transcript.log");
+    if let Some(dir) = path.parent()
+        && std::fs::create_dir_all(dir).is_err()
+    {
+        eprintln!("pi-gpui: could not create {}", dir.display());
+        return;
+    }
     match std::fs::write(&path, text) {
         Ok(()) => crate::platform::open_in_editor(&path),
         Err(error) => eprintln!("pi-gpui: could not write {}: {error}", path.display()),

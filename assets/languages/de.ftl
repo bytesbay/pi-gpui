@@ -1087,3 +1087,4 @@ subagent-run-total = { $count ->
 subagent-strip-title = Hintergrundläufe
 subagent-strip-stop = Hintergrundlauf stoppen
 subagent-strip-steer = Diesen Hintergrundlauf mit einer Nachricht steuern
+subagent-child-open = Das Protokoll des Kindagenten öffnen

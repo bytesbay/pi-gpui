@@ -1102,3 +1102,4 @@ subagent-run-total = { $count ->
 subagent-strip-title = Фоновые запуски
 subagent-strip-stop = Остановить этот фоновый запуск
 subagent-strip-steer = Направить этот фоновый запуск сообщением
+subagent-child-open = Открыть протокол дочернего агента

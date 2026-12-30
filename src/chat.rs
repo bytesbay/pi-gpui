@@ -4005,6 +4005,7 @@ impl ChatView {
     /// the child's own transcript lives in its session file.
     fn render_subagent_card(
         &self,
+        index: usize,
         run: &subagents::SubagentRun,
         colors: &crate::ui::ThemeColors,
         cx: &mut Context<Self>,
@@ -4016,7 +4017,7 @@ impl ChatView {
             .border_t_1()
             .border_color(colors.border_variant);
         for child in run.children.iter() {
-            card = card.child(self.render_subagent_child(child, cx));
+            card = card.child(self.render_subagent_child(index, child, cx));
         }
         if run.children.len() > 1 {
             card = card.child(
@@ -4042,8 +4043,9 @@ impl ChatView {
     /// the right, which never move.
     fn render_subagent_child(
         &self,
+        index: usize,
         child: &subagents::SubagentChild,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let mark: AnyElement = match child.status {
             subagents::Status::Running => Spinner::new()
@@ -4114,9 +4116,10 @@ impl ChatView {
                     .color(Color::Placeholder),
             );
         }
-        h_flex()
+        let mut row = h_flex()
             .gap(px(6.))
             .h(ui_px(20., cx))
+            .id(("subagent-child", index))
             .child(mark)
             .child(
                 div()
@@ -4139,8 +4142,18 @@ impl ChatView {
                             .truncate(),
                     ),
             )
-            .child(metrics)
-            .into_any_element()
+            .child(metrics);
+        // A child with a session file of its own opens as the transcript.
+        if let Some(session) = child.session_file.as_deref() {
+            let session = std::path::PathBuf::from(session);
+            row = row
+                .cursor_pointer()
+                .tooltip(Tooltip::text(t!("subagent-child-open")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_subagent_log(index, session.clone(), window, cx)
+                }));
+        }
+        row.into_any_element()
     }
 
     pub fn toggle_model_picker(
@@ -4861,7 +4874,7 @@ impl ChatView {
                 let subagent_card = subagent
                     .as_ref()
                     .filter(|run| !run.children.is_empty())
-                    .map(|run| self.render_subagent_card(run, &colors, cx));
+                    .map(|run| self.render_subagent_card(index, run, &colors, cx));
                 let plugin_view = view
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));

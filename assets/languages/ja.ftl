@@ -1060,3 +1060,4 @@ subagent-run-total = { $count ->
 subagent-strip-title = バックグラウンド実行
 subagent-strip-stop = このバックグラウンド実行を停止
 subagent-strip-steer = このバックグラウンド実行にメッセージで指示
+subagent-child-open = 子エージェントの記録を開く
