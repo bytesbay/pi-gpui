@@ -4265,7 +4265,27 @@ impl ChatView {
                     this.open_subagent_log(index, agent.clone(), session.clone(), window, cx)
                 }));
         }
-        row.into_any_element()
+        // The payload's last output line, dim under the lane while it works:
+        // the card then shows what the child is doing, not only that it is.
+        let tail = child
+            .recent_output
+            .last()
+            .filter(|_| child.status.is_live())
+            .map(|line| truncate_chars(line.trim(), 120))
+            .filter(|line| !line.is_empty());
+        match tail {
+            Some(tail) => v_flex()
+                .gap(px(1.))
+                .child(row)
+                .child(
+                    Label::new(tail)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder)
+                        .truncate(),
+                )
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     pub fn toggle_model_picker(
