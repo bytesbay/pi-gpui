@@ -10,6 +10,14 @@ pub(super) const LOG_CONTEXT: &str = "ToolLog";
 /// The tail of a log file larger than this is shown.
 const MAX_FILE_BYTES: u64 = 16 << 20;
 
+/// One lane's formatted text, keyed by its session file and stamped with
+/// what the file looked like when it was read. A tick whose file has not
+/// changed reuses the entry instead of reading and parsing it again.
+type StatCache = std::collections::HashMap<
+    std::path::PathBuf,
+    (u64, Option<std::time::SystemTime>, String, u64),
+>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LogPart {
     /// What the agent asked for.
@@ -35,6 +43,9 @@ pub(super) struct LogViewer {
     loading: bool,
     /// The file held more than the viewer reads.
     cut_bytes: u64,
+    /// Per-lane formatted text, so a pane left open on a settled run does
+    /// not re-read and re-parse every child session every second.
+    stat_cache: Arc<std::sync::Mutex<StatCache>>,
     error: Option<String>,
     /// The text shown is a child's session file, read from the start and
     /// formatted into what was asked, answered and called.
@@ -126,6 +137,7 @@ impl ChatView {
             is_diff: false,
             loading: false,
             cut_bytes: 0,
+            stat_cache: Arc::new(std::sync::Mutex::new(StatCache::new())),
             error: None,
             subagent: false,
             subagent_status: None,
@@ -190,7 +202,7 @@ impl ChatView {
         };
         viewer._tick = cx.spawn(async move |this, cx| {
             loop {
-                let Some(source) = this
+                let Some((source, cache)) = this
                     .update(cx, |this, _| {
                         // The view is still open on its story while it holds
                         // a source; a child view and a delegation row both do.
@@ -203,7 +215,9 @@ impl ChatView {
                         {
                             return None;
                         }
-                        this.log_viewer.as_ref().and_then(|v| v.full_source.clone())
+                        this.log_viewer.as_ref().and_then(|v| {
+                            Some((v.full_source.clone()?, v.stat_cache.clone()))
+                        })
                     })
                     .ok()
                     .flatten()
@@ -212,7 +226,12 @@ impl ChatView {
                 };
                 let text = cx
                     .background_spawn(async move {
-                        subagent_full_text(&source.children, &source.tasks, &source.receipt)
+                        subagent_full_text(
+                            &source.children,
+                            &source.tasks,
+                            &source.receipt,
+                            &cache,
+                        )
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
@@ -364,6 +383,7 @@ impl ChatView {
             is_diff: false,
             loading: true,
             cut_bytes: 0,
+            stat_cache: Arc::new(std::sync::Mutex::new(StatCache::new())),
             error: None,
             subagent: true,
             subagent_status: status,
@@ -891,6 +911,7 @@ fn subagent_full_text(
     children: &[(String, Option<std::path::PathBuf>)],
     tasks: &[String],
     receipt: &str,
+    cache: &std::sync::Mutex<StatCache>,
 ) -> String {
     let mut out = String::new();
     if children.is_empty() {
@@ -908,16 +929,44 @@ fn subagent_full_text(
         let mut transcript = String::new();
         let mut cut = 0;
         if let Some(file) = file {
-            match read_head(file) {
-                Ok((text, head_cut)) => {
-                    cut = head_cut;
-                    transcript = crate::subagents::format_transcript(&text);
+            // A lane whose file has not grown or changed since the last
+            // tick is not read and parsed again: its formatted text is in
+            // the cache under the stamp it was read at.
+            let stamp = crate::place::metadata(file)
+                .ok()
+                .map(|meta| (meta.len, meta.modified));
+            let cached = {
+                let cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+                stamp.is_some_and(|(len, modified)| {
+                    cache.get(file).is_some_and(|(c_len, c_modified, _, _)| {
+                        *c_len == len && *c_modified == modified
+                    })
+                })
+                .then(|| cache.get(file).cloned())
+                .flatten()
+            };
+            match (cached, stamp) {
+                (Some((_, _, cached_text, cached_cut)), _) => {
+                    transcript = cached_text;
+                    cut = cached_cut;
                 }
-                // A missing or unreadable session must not pass for an
-                // empty child: say so in the pane.
-                Err(error) => {
-                    out.push_str(&format!("{}\n", t!("log-file-gone", error = error)));
-                }
+                _ => match read_head(file) {
+                    Ok((text, head_cut)) => {
+                        cut = head_cut;
+                        transcript = crate::subagents::format_transcript(&text);
+                        if let Some((len, modified)) = stamp {
+                            cache
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .insert(file.to_path_buf(), (len, modified, transcript.clone(), cut));
+                        }
+                    }
+                    // A missing or unreadable session must not pass for an
+                    // empty child: say so in the pane.
+                    Err(error) => {
+                        out.push_str(&format!("{}\n", t!("log-file-gone", error = error)));
+                    }
+                },
             }
         }
         // The child's own session opens with the task it was given, so the
@@ -1043,10 +1092,12 @@ mod tests {
             r#"{"message":{"role":"user","content":[{"type":"text","text":"do it"}]}}"#,
         )
         .unwrap();
+        let cache = std::sync::Mutex::new(StatCache::new());
         let text = subagent_full_text(
             &[("scout".into(), Some(child.clone()))],
             &["do it".to_string()],
             "receipt",
+            &cache,
         );
         // The child's session carries the task itself, so the call's copy is
         // not repeated; the receipt still closes the story.
@@ -1059,6 +1110,7 @@ mod tests {
             &[("scout".into(), Some(dir.join("gone.jsonl")))],
             &["do it".to_string()],
             "",
+            &cache,
         );
         let Err(error) = read_head(&dir.join("gone.jsonl")) else {
             panic!("the gone session reads?");
@@ -1072,9 +1124,37 @@ mod tests {
         );
         // A receipt without children falls back to the tasks alone.
         assert_eq!(
-            subagent_full_text(&[], &["do it".to_string()], "receipt"),
+            subagent_full_text(&[], &["do it".to_string()], "receipt", &cache),
             "> do it\n\nreceipt"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_lane_is_read_again_only_when_its_file_changes() {
+        let dir = std::env::temp_dir().join(format!("pi-gpui-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let child = dir.join("session.jsonl");
+        std::fs::write(
+            &child,
+            r#"{"message":{"role":"user","content":[{"type":"text","text":"do it"}]}}"#,
+        )
+        .unwrap();
+        let cache = std::sync::Mutex::new(StatCache::new());
+        let children = [("scout".to_string(), Some(child.clone()))];
+        let first = subagent_full_text(&children, &[], "", &cache);
+        assert!(first.contains("do it"));
+        // The read left its stamp behind, so the next tick can reuse it.
+        assert!(cache.lock().unwrap().contains_key(&child));
+        // A grown file is read again; the stale text does not survive.
+        std::fs::write(
+            &child,
+            r#"{"message":{"role":"user","content":[{"type":"text","text":"done now"}]}}"#,
+        )
+        .unwrap();
+        let second = subagent_full_text(&children, &[], "", &cache);
+        assert!(second.contains("done now"));
+        assert!(!second.contains("do it"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
