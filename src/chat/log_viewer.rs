@@ -739,6 +739,10 @@ impl ChatView {
             .full
             .clone()
             .unwrap_or_else(|| viewer.text.clone());
+        // Until the first composition lands, a story pane holds only the
+        // receipt: the buttons wait instead of handing over half a story.
+        let composing =
+            viewer.subagent && viewer.full_source.is_some() && viewer.full.is_none();
         let file = log
             .file
             .clone()
@@ -836,6 +840,7 @@ impl ChatView {
                                     IconButton::new("log-copy", IconName::Copy)
                                         .size(ButtonSize::Compact)
                                         .icon_size(IconSize::XSmall)
+                                        .disabled(composing)
                                         .tooltip(Tooltip::text(match part {
                                             LogPart::Call => t!("log-copy-the-call"),
                                             LogPart::Output => t!("log-copy-the-log"),
@@ -851,6 +856,7 @@ impl ChatView {
                                     IconButton::new("log-open", IconName::File)
                                         .size(ButtonSize::Compact)
                                         .icon_size(IconSize::XSmall)
+                                        .disabled(composing)
                                         .tooltip(Tooltip::text(t!("log-open-in-editor")))
                                         .on_click(move |_, _, _| {
                                             open_log_in_editor(file.as_deref(), &editor_text)
