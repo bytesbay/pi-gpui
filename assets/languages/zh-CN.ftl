@@ -1024,6 +1024,7 @@ subagent-strip-title = 后台运行
 subagent-strip-stop = 停止这个后台运行
 subagent-strip-steer = 用一条消息引导这个后台运行
 subagent-child-open = 打开子代理的记录
+subagent-story-open = 打开完整过程（父代理与各分支）
 subagent-steer-banner = 正在引导 { $agent } —— 输入消息；回车发送，Esc 取消
 subagent-steer-cancel = 停止引导
 subagent-steer-lane = 通道 { $n }

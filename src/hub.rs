@@ -3874,7 +3874,8 @@ impl HubView {
             )
             .size(ButtonSize::Compact)
             .icon_size(IconSize::XSmall)
-            .tooltip(Tooltip::text(t!("subagent-child-open")))
+            // This opens the run's whole story, not one child's transcript.
+            .tooltip(Tooltip::text(t!("subagent-story-open")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(chat) = this.active_chat() else {
                     return;

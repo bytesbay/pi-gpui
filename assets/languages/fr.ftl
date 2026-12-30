@@ -1098,6 +1098,7 @@ subagent-strip-title = Executions en arrière-plan
 subagent-strip-stop = Arrêter cette exécution en arrière-plan
 subagent-strip-steer = Diriger cette exécution en arrière-plan avec un message
 subagent-child-open = Ouvrir la transcription de l'agent enfant
+subagent-story-open = Ouvrir toute l'histoire : journal parent et branches
 subagent-steer-banner = Pilotage de { $agent } — saisissez votre message ; Entrée l'envoie, Échap annule
 subagent-steer-cancel = Arrêter le pilotage
 subagent-steer-lane = volet { $n }

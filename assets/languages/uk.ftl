@@ -1112,6 +1112,7 @@ subagent-strip-title = Фонові запуски
 subagent-strip-stop = Зупинити цей фоновий запуск
 subagent-strip-steer = Керувати цим фоновим запуском повідомленням
 subagent-child-open = Відкрити журнал дочірнього агента
+subagent-story-open = Відкрити всю історію: батьківський запис і гілки
 subagent-steer-banner = Керування { $agent } — введіть повідомлення; Enter надсилає, Esc скасовує
 subagent-steer-cancel = Скасувати керування
 subagent-steer-lane = смуга { $n }
