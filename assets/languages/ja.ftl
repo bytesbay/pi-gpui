@@ -471,6 +471,7 @@ log-call = 呼び出し
 log-output = 出力
 log-copy-the-call = 呼び出しをコピー
 log-open-in-editor = エディターで開く
+log-follow-toggle = 最新の行を追従
 log-close = 閉じる
 
 ## チャット: ツール呼び出し内の他セッションへのリンク

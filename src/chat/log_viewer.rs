@@ -45,6 +45,9 @@ pub(super) struct LogViewer {
     full: Option<Arc<str>>,
     /// What a live subagent view re-reads while it stays open.
     full_source: Option<FullSource>,
+    /// While set, the refresh keeps a child view at its newest line; the pin
+    /// in the header turns it off to read back.
+    follow: bool,
     _tick: Task<()>,
     /// The file the output is read from: the tool's log, or a child's session.
     file: Option<std::path::PathBuf>,
@@ -122,6 +125,7 @@ impl ChatView {
             subagent: false,
             full: None,
             full_source: None,
+            follow: false,
             file: log.file.clone(),
             focus,
             _load: Task::ready(()),
@@ -232,6 +236,11 @@ impl ChatView {
                         }
                         viewer.lines = lines;
                         viewer.text = Arc::from(text.as_str());
+                        if viewer.follow {
+                            viewer
+                                .list
+                                .scroll_to_reveal_item(viewer.lines.len().saturating_sub(1));
+                        }
                     }
                     viewer.full = Some(Arc::from(text.as_str()));
                     cx.notify();
@@ -266,6 +275,7 @@ impl ChatView {
             cut_bytes: 0,
             error: None,
             subagent: true,
+            follow: true,
             full: None,
             full_source: Some(FullSource {
                 children: vec![(agent, Some(file))],
@@ -395,6 +405,8 @@ impl ChatView {
         }
         self.sync_log_viewer();
         let viewer = self.log_viewer.as_ref()?;
+        let subagent_view = viewer.subagent;
+        let follow = viewer.follow;
         let Some(Row::Tool {
             name,
             detail,
@@ -652,6 +664,23 @@ impl ChatView {
                                         .size(LabelSize::XSmall)
                                         .color(Color::Placeholder),
                                 )
+                                .children(subagent_view.then(|| {
+                                    IconButton::new("log-follow", IconName::ArrowDown)
+                                        .size(ButtonSize::Compact)
+                                        .icon_size(IconSize::XSmall)
+                                        .icon_color(if follow {
+                                            Color::Accent
+                                        } else {
+                                            Color::Muted
+                                        })
+                                        .tooltip(Tooltip::text(t!("log-follow-toggle")))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(viewer) = this.log_viewer.as_mut() {
+                                                viewer.follow = !viewer.follow;
+                                            }
+                                            cx.notify();
+                                        }))
+                                }))
                                 .child(
                                     IconButton::new("log-copy", IconName::Copy)
                                         .size(ButtonSize::Compact)

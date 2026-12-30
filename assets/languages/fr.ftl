@@ -481,6 +481,7 @@ log-call = Appel
 log-output = Sortie
 log-copy-the-call = Copier l'appel
 log-open-in-editor = Ouvrir dans l’éditeur
+log-follow-toggle = Suivre les lignes les plus récentes
 log-close = Fermer
 
 ## Chat: links to other sessions in a tool call

@@ -456,6 +456,7 @@ log-call = 调用
 log-output = 输出
 log-copy-the-call = 复制调用内容
 log-open-in-editor = 在编辑器中打开
+log-follow-toggle = 跟随最新行
 log-close = 关闭
 
 ## Chat: links to other sessions in a tool call
