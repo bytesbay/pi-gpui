@@ -1089,3 +1089,5 @@ subagent-strip-title = Execuções em segundo plano
 subagent-strip-stop = Parar esta execução em segundo plano
 subagent-strip-steer = Direcionar esta execução em segundo plano com uma mensagem
 subagent-child-open = Abrir a transcrição do agente filho
+subagent-steer-banner = Direcionando { $agent } — digite sua mensagem; Enter envia, Esc cancela
+subagent-steer-cancel = Cancelar o direcionamento

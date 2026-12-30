@@ -877,6 +877,9 @@ pub struct ChatView {
     /// Bumped whenever a subagent view starts its refresh loop, so a loop that
     /// outlived its view ends instead of racing its replacement.
     subagent_tick: u64,
+    /// The run being steered, with its label for the banner: while this is
+    /// set, the composer's text is the message for that run.
+    steering: Option<(String, String)>,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -1129,6 +1132,7 @@ impl ChatView {
             queue: Vec::new(),
             subagent_runs: Vec::new(),
             subagent_tick: 0,
+            steering: None,
             last_queued: 0,
             queue_held: false,
             running_bash: None,
@@ -1629,6 +1633,21 @@ impl ChatView {
                 return;
             }
         }
+        // While steering, the composer's text is the message for the run, not
+        // a new prompt; Enter sends it and the mode ends either way.
+        if let Some((run, _)) = self.steering.take() {
+            let text = self.composer.read(cx).submit_text();
+            self.composer.update(cx, |composer, cx| composer.clear(cx));
+            if !text.trim().is_empty()
+                && let Err(error) = self.send(json!({
+                    "type": "prompt",
+                    "message": format!("/subagents-steer {run} {text}"),
+                }))
+            {
+                self.push_notice(Tone::Error, error);
+            }
+            return;
+        }
         if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
             self.accept_slash(index, true, window, cx);
             return;
@@ -2005,6 +2024,11 @@ impl ChatView {
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
+            return;
+        }
+        if self.steering.is_some() {
+            self.steering = None;
+            cx.notify();
             return;
         }
         // Esc first dismisses the question pi waits on, then stops the run.
@@ -5767,6 +5791,7 @@ impl ChatView {
         let rows = runs.into_iter().map(|run| {
             let stop_id = run.id.clone();
             let steer_id = run.id.clone();
+            let steer_label = run.label.clone();
             let mark: AnyElement = if run.state == "running" {
                 Spinner::new()
                     .size(IconSize::XSmall)
@@ -5838,7 +5863,7 @@ impl ChatView {
                         .icon_size(IconSize::XSmall)
                         .tooltip(Tooltip::text(t!("subagent-strip-steer")))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.steer_background_run(steer_id.clone(), cx)
+                            this.steer_background_run(steer_id.clone(), steer_label.clone(), cx)
                         })),
                 )
         });
@@ -5865,14 +5890,57 @@ impl ChatView {
         }
     }
 
-    /// Put the steer command in the composer so the message is typed, not
-    /// guessed; sending it runs pi-subagents' command in-process.
-    fn steer_background_run(&mut self, id: String, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            composer.set_text(format!("/subagents-steer {id} "), cx)
-        });
+    /// Put the composer into steer mode for a run: what it takes now is the
+    /// message for the child, until Enter sends it or Esc backs out.
+    fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
+        self.steering = Some((id, agent));
+        self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.focus_composer = true;
         cx.notify();
+    }
+
+    /// The line above the composer while a run is being steered: what Enter
+    /// will send, and how to back out without sending it.
+    fn render_steer_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, agent) = self.steering.as_ref()?;
+        let colors = cx.theme().colors.clone();
+        Some(
+            h_flex()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(5.))
+                .bg(colors.element_background)
+                .child(
+                    Icon::new(IconName::Message)
+                        .size(IconSize::XSmall)
+                        .color(Color::Accent),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(
+                            Label::new(t!("subagent-steer-banner", agent = agent))
+                                .size(LabelSize::Small)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    IconButton::new(
+                        ElementId::Name(format!("subagent-steer-cancel:{id}").into()),
+                        IconName::Close,
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall)
+                    .tooltip(Tooltip::text(t!("subagent-steer-cancel")))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.steering = None;
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6072,6 +6140,7 @@ impl ChatView {
                     .child(activity_line)
                     .children(self.render_queue(cx))
                     .children(self.render_subagent_strip(cx))
+                    .children(self.render_steer_banner(cx))
                     .child(
                         v_flex()
                             .relative()

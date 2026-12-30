@@ -1107,3 +1107,5 @@ subagent-strip-title = Uruchomienia w tle
 subagent-strip-stop = Zatrzymaj to uruchomienie w tle
 subagent-strip-steer = Steruj tym uruchomieniem w tle wiadomością
 subagent-child-open = Otwórz transkrypcję agenta podrzędnego
+subagent-steer-banner = Sterowanie { $agent } — wpisz wiadomość; Enter wysyła, Esc anuluje
+subagent-steer-cancel = Przerwij sterowanie

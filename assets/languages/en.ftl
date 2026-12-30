@@ -1099,3 +1099,5 @@ subagent-strip-title = Background runs
 subagent-strip-stop = Stop this background run
 subagent-strip-steer = Steer this background run with a message
 subagent-child-open = Open the child's transcript
+subagent-steer-banner = Steering { $agent } — type your message; Enter sends it, Esc cancels
+subagent-steer-cancel = Stop steering

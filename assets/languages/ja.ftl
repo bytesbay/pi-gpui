@@ -1061,3 +1061,5 @@ subagent-strip-title = バックグラウンド実行
 subagent-strip-stop = このバックグラウンド実行を停止
 subagent-strip-steer = このバックグラウンド実行にメッセージで指示
 subagent-child-open = 子エージェントの記録を開く
+subagent-steer-banner = { $agent } を操縦中 — メッセージを入力；Enter で送信、Esc でキャンセル
+subagent-steer-cancel = 操縦を中止
