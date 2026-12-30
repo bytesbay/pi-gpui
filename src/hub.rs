@@ -3046,6 +3046,15 @@ impl HubView {
             || !self.reloading.is_empty()
             || self.opening_session.is_some()
             || self.plugins.read(cx).has_busy_status()
+            || self
+                .active_chat()
+                .map(|chat| {
+                    chat.read(cx)
+                        .background_runs()
+                        .iter()
+                        .any(|run| run.is_live())
+                })
+                .unwrap_or(false)
             || self.workspaces.iter().any(|entry| {
                 entry.refreshing
                     || entry.chats.iter().any(|chat| {

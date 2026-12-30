@@ -4631,6 +4631,9 @@ impl ChatView {
                         .collect();
                     self.subagent_runs = runs;
                     cx.notify();
+                    // The hub's badge and sidebar spinner read the runs at
+                    // render time; tell it the set moved.
+                    cx.emit(ChatEvent::Changed);
                     if !ended.is_empty()
                         && crate::settings::Settings::get(cx).notify_background_runs
                     {
