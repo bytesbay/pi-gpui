@@ -180,8 +180,14 @@ impl ChatView {
             loop {
                 let Some(source) = this
                     .update(cx, |this, _| {
+                        // The view is still open on its story while it holds
+                        // a source; a child view and a delegation row both do.
                         if this.subagent_tick != tick_gen
-                            || !this.log_viewer.as_ref().is_some_and(|v| v.subagent)
+                            || this
+                                .log_viewer
+                                .as_ref()
+                                .and_then(|v| v.full_source.as_ref())
+                                .is_none()
                         {
                             return None;
                         }
@@ -198,7 +204,11 @@ impl ChatView {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    let Some(viewer) = this.log_viewer.as_mut().filter(|v| v.subagent) else {
+                    let Some(viewer) = this
+                        .log_viewer
+                        .as_mut()
+                        .filter(|v| v.full_source.is_some())
+                    else {
                         return;
                     };
                     viewer.loading = false;
