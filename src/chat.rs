@@ -2361,7 +2361,7 @@ impl ChatView {
                     } else {
                         preview_lines(&text)
                     };
-                    log.text = Arc::from(text);
+                    log.text = Arc::from(text.as_str());
                     if let Some(file) = result["details"]["fullOutputPath"].as_str() {
                         log.file = Some(remote_path::beside(&self.workspace, file));
                     }
@@ -2394,10 +2394,20 @@ impl ChatView {
                     // the run as pi-subagents reports it, event by event. The
                     // tasks come from the row's own copy of the call's args —
                     // the update and end events do not carry them.
-                    if subagents::is_subagent_tool(name)
-                        && let Some(run) = subagents::parse(&result["details"], &call.args)
-                    {
-                        *subagent = Some(run);
+                    if subagents::is_subagent_tool(name) {
+                        match subagents::parse(&result["details"], &call.args) {
+                            Some(run) => *subagent = Some(run),
+                            // A detached run reports no results: its receipt
+                            // names the children, and the card starts from
+                            // there instead of staying blank.
+                            None if subagent.is_none() => {
+                                *subagent = subagents::synthetic_from_receipt(
+                                    &text,
+                                    self.session_file.as_deref(),
+                                );
+                            }
+                            None => {}
+                        }
                     }
                     changed.push(index);
                 }
@@ -2572,7 +2582,8 @@ impl ChatView {
                     .unwrap_or_default();
                 // Notices that arrived during startup stay after the history.
                 let rules = self.plugins.read(cx).session_link_rules().to_vec();
-                let (mut rows, tool_rows) = history_rows(messages, &rules, &self.workspace);
+                let (mut rows, tool_rows) =
+                    history_rows(messages, &rules, &self.workspace, self.session_file.as_deref());
                 rows.append(&mut self.rows);
                 self.rows = rows;
                 if std::mem::take(&mut self.continues_after_gap) && was_cut_off(messages) {
@@ -4044,10 +4055,27 @@ impl ChatView {
             .gap(px(2.))
             .border_t_1()
             .border_color(colors.border_variant);
-        for child in run.children.iter() {
+        // A synthetic child carries the run's id: the live status, when the
+        // bridge reports it, replaces the detached label with the real state.
+        let children: Vec<subagents::SubagentChild> = run
+            .children
+            .iter()
+            .map(|child| {
+                let mut child = child.clone();
+                if let Some(id) = &child.id
+                    && let Some(live) = self.subagent_runs.iter().find(|run| &run.id == id)
+                {
+                    child.status = subagents::status_from_state(&live.state);
+                }
+                child
+            })
+            .collect();
+        for child in children.iter() {
             card = card.child(self.render_subagent_child(index, child, cx));
         }
-        if run.children.len() > 1 {
+        // The footer counts tokens only when there are tokens to count: a
+        // synthetic card knows none of them yet.
+        if run.children.len() > 1 && run.total_tokens() > 0 {
             card = card.child(
                 h_flex()
                     .justify_end()
@@ -6502,6 +6530,7 @@ fn history_rows(
     messages: &[Value],
     link_rules: &[SessionLinkRule],
     workspace: &Path,
+    session: Option<&Path>,
 ) -> (Vec<Row>, HashMap<String, usize>) {
     let mut rows = Vec::new();
     let mut tool_rows = HashMap::new();
@@ -6602,7 +6631,7 @@ fn history_rows(
                     } else {
                         preview_lines(&text)
                     };
-                    log.text = Arc::from(text);
+                    log.text = Arc::from(text.as_str());
                     log.file = message["details"]["fullOutputPath"]
                         .as_str()
                         .map(|file| remote_path::beside(workspace, file));
@@ -6613,10 +6642,14 @@ fn history_rows(
                         ToolStatus::Done
                     };
                     // A saved delegation result carries the run's last state.
-                    if subagents::is_subagent_tool(name)
-                        && let Some(run) = subagents::parse(&message["details"], &call.args)
-                    {
-                        *subagent = Some(run);
+                    if subagents::is_subagent_tool(name) {
+                        match subagents::parse(&message["details"], &call.args) {
+                            Some(run) => *subagent = Some(run),
+                            None if subagent.is_none() => {
+                                *subagent = subagents::synthetic_from_receipt(&text, session);
+                            }
+                            None => {}
+                        }
                     }
                 }
             }
@@ -7201,7 +7234,7 @@ mod tests {
             json!({ "role": "assistant", "content": [call("a"), call("b")] }),
             json!({ "role": "toolResult", "toolCallId": "a", "content": [] }),
         ];
-        let (mut rows, tool_rows) = history_rows(&messages, &[], Path::new("/w"));
+        let (mut rows, tool_rows) = history_rows(&messages, &[], Path::new("/w"), None);
         let status = |rows: &[Row], id: &str| match &rows[tool_rows[id]] {
             Row::Tool { status, .. } => *status,
             _ => panic!("not a tool"),
@@ -7243,6 +7276,7 @@ mod tests {
             &[json!({ "role": "assistant", "content": [call] }), result],
             &[],
             Path::new("/w"),
+            None,
         );
         let Row::Tool { subagent, .. } = &rows[tool_rows["s1"]] else {
             panic!("not a tool");
@@ -7411,7 +7445,7 @@ mod tests {
                     "content": [{ "type": "text", "text": "src" }] }),
             json!({ "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "done" }] }),
         ];
-        let (rows, _) = history_rows(&messages, &[], Path::new("/w"));
+        let (rows, _) = history_rows(&messages, &[], Path::new("/w"), None);
         assert_eq!(rows.len(), 5);
         assert!(matches!(&rows[0], Row::User { text, .. } if text.as_ref() == "list files"));
         assert!(

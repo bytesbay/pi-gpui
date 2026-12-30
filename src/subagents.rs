@@ -86,6 +86,9 @@ pub struct SubagentChild {
     /// array when the payload said none.
     pub index: u64,
     pub agent: String,
+    /// The async run id, for children synthesized from a detached receipt: the
+    /// live status join reads it to learn how the run is doing.
+    pub id: Option<String>,
     /// The task from the tool call's `args`; the payload redacts its own copy.
     pub task: Option<String>,
     pub status: Status,
@@ -228,6 +231,7 @@ fn progress_child(row: &Value, position: usize) -> Option<SubagentChild> {
         index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
         agent,
         task: None,
+        id: None,
         status: Status::parse(row.get("status").and_then(Value::as_str))
             .unwrap_or(Status::Running),
         current_tool: text(row, "currentTool"),
@@ -285,6 +289,7 @@ fn result_child(row: &Value, position: usize) -> Option<SubagentChild> {
         index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
         agent,
         task: None,
+        id: None,
         status,
         current_tool: None,
         current_tool_args: None,
@@ -325,6 +330,7 @@ fn workflow_child(row: &Value, position: usize) -> Option<SubagentChild> {
         index: row.get("index").and_then(Value::as_u64).unwrap_or(position as u64),
         agent,
         task: None,
+        id: None,
         status: Status::parse(row.get("state").and_then(Value::as_str))
             .unwrap_or(Status::Pending),
         current_tool: activity.and_then(|activity| text(activity, "currentTool")),
@@ -417,6 +423,52 @@ impl BackgroundRun {
     pub fn is_live(&self) -> bool {
         matches!(self.state.as_str(), "queued" | "running" | "paused")
     }
+}
+
+/// The state the runner's status snapshot reports, as the card's own state.
+pub fn status_from_state(state: &str) -> Status {
+    match state {
+        "queued" | "pending" => Status::Pending,
+        "running" => Status::Running,
+        "complete" => Status::Completed,
+        "paused" => Status::Paused,
+        "stopped" => Status::Stopped,
+        _ => Status::Failed,
+    }
+}
+
+/// A detached run's card before its results exist: the receipt names each
+/// child by run id, and the child's session path follows from the id. The
+/// state starts as Detached until the live status says otherwise.
+pub fn synthetic_from_receipt(
+    text: &str,
+    session_file: Option<&std::path::Path>,
+) -> Option<SubagentRun> {
+    let session_file = session_file?;
+    let children: Vec<SubagentChild> = receipt_children(text, session_file)
+        .into_iter()
+        .filter_map(|(agent, file)| {
+            // `<session dir>/<session stem>/<run id>/run-0/session.jsonl`: the
+            // run id is the directory above the run's own.
+            let id = file.as_ref().and_then(|file| {
+                file.parent()
+                    .and_then(|run| run.parent())
+                    .and_then(|dir| dir.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+            })?;
+            Some(SubagentChild {
+                id: Some(id),
+                agent,
+                status: Status::Detached,
+                session_file: file.map(|file| file.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+        })
+        .collect();
+    (!children.is_empty()).then_some(SubagentRun {
+        mode: Mode::default(),
+        children,
+    })
 }
 
 /// The children a detached run's receipt names: `Async: <agent> [<run-id>]`,
@@ -772,6 +824,36 @@ mod tests {
         .to_string();
         let runs = parse_live_status(&text);
         assert_eq!(runs[0].detail.as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn a_detached_receipt_synthesizes_a_card() {
+        let session = std::path::Path::new("/s/proj/2026-run.jsonl");
+        let run = synthetic_from_receipt(
+            "Run fan-out: 1/64 used\nAsync: scout [b68a747d-6e8b]\n",
+            Some(session),
+        )
+        .expect("a run");
+        assert_eq!(run.children.len(), 1);
+        assert_eq!(run.children[0].id.as_deref(), Some("b68a747d-6e8b"));
+        assert_eq!(run.children[0].status, Status::Detached);
+        assert_eq!(
+            run.children[0].session_file.as_deref(),
+            Some("/s/proj/2026-run/b68a747d-6e8b/run-0/session.jsonl")
+        );
+        assert!(synthetic_from_receipt("no receipt", Some(session)).is_none());
+        assert!(synthetic_from_receipt("Async: scout [x]\n", None).is_none());
+    }
+
+    #[test]
+    fn snapshot_states_map_to_card_states() {
+        assert_eq!(status_from_state("queued"), Status::Pending);
+        assert_eq!(status_from_state("running"), Status::Running);
+        assert_eq!(status_from_state("complete"), Status::Completed);
+        assert_eq!(status_from_state("paused"), Status::Paused);
+        assert_eq!(status_from_state("stopped"), Status::Stopped);
+        assert_eq!(status_from_state("partial"), Status::Failed);
+        assert_eq!(status_from_state("weird"), Status::Failed);
     }
 
     #[test]
