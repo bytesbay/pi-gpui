@@ -922,7 +922,9 @@ fn subagent_full_text(
         }
         // The child's own session opens with the task it was given, so the
         // call's copy of it would only repeat it; it stands in when the
-        // session is not there (yet).
+        // session is not there (yet). The pairing is positional: the receipt
+        // names the lanes, and its line order is all that ties a task to a
+        // lane — see `receipt_children` for the assumption.
         if transcript.is_empty()
             && let Some(task) = tasks.get(index)
             && !task.is_empty()

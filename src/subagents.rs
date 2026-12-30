@@ -586,6 +586,12 @@ pub fn synthetic_from_receipt(
 /// one line per child. A child's own session lives under the session's own
 /// directory, `<session file stem>/<run-id>/run-0/session.jsonl`; whether it
 /// exists yet is the caller's question, so the path is offered either way.
+///
+/// Two assumptions the callers inherit: the receipt's line order is the only
+/// thing that can pair these children with the call's `tasks` argument (a
+/// fan-out receipt need not list its lanes in call order), and every lane is
+/// read at `run-0` — a lane the runner retried into `run-1` resolves to
+/// nothing and falls back to its task stand-in.
 pub fn receipt_children(
     text: &str,
     session_file: &std::path::Path,
