@@ -3746,11 +3746,16 @@ impl HubView {
                 .into_any_element();
         };
         let runs = chat_entity.read(cx).background_runs().to_vec();
+        // A detached run's session lives under the session's own directory:
+        // `<sessions>/<project>/<session stem>/<run id>/run-0/…`, the same
+        // base `subagents::receipt_children` offers.
         let base = chat_entity
             .read(cx)
             .session_file()
-            .and_then(|file| file.parent())
-            .map(|dir| dir.to_path_buf());
+            .and_then(|file| {
+                let stem = file.file_stem().unwrap_or_default();
+                file.parent().map(|dir| dir.join(stem))
+            });
         let live: Vec<&subagents::BackgroundRun> =
             runs.iter().filter(|run| run.is_live()).collect();
         let settled: Vec<&subagents::BackgroundRun> =
