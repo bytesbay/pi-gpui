@@ -4166,7 +4166,9 @@ impl ChatView {
         // The call's tasks stand in for lanes the snapshot does not name.
         for (position, child) in children.iter_mut().enumerate() {
             if child.task.is_none() {
-                child.task = tasks.get(position).cloned();
+                // An empty slot stands for "no task yet", not for a task
+                // that says nothing; the card shows no line then.
+                child.task = tasks.get(position).filter(|t| !t.is_empty()).cloned();
             }
         }
         // Equal agent names side by side say nothing about which is which,

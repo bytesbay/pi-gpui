@@ -595,7 +595,9 @@ pub fn receipt_children(
             continue;
         };
         let id = id.trim();
-        if id.is_empty() {
+        // The id becomes a path component; foreign text must not escape the
+        // session directory.
+        if id.is_empty() || id == ".." || id.contains('/') || id.contains('\\') {
             continue;
         }
         let Some(base) = session_file
@@ -680,6 +682,13 @@ pub fn format_transcript(text: &str) -> String {
 /// Anything unrecognised is dropped; a snapshot without usable runs is empty.
 pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
     let value = serde_json::from_str::<Value>(text).ok()?;
+    // A shape we do not know degrades to ordinary rows, not to a half-read
+    // snapshot: a version other than the one the bridge publishes is dropped.
+    if let Some(version) = value.get("version").and_then(Value::as_u64)
+        && version != 1
+    {
+        return None;
+    }
     let runs = value.get("runs").and_then(Value::as_array)?;
     Some(runs.iter()
         .filter_map(|run| {
@@ -1121,6 +1130,26 @@ mod tests {
         assert_eq!(
             format_transcript(transcript),
             "> read the auth module\nHere is what I found.\n⎿ read {\"path\":\"src/auth.ts\"}\n"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_of_another_version_is_not_guessed_at() {
+        assert!(parse_live_status(r#"{"version": 2, "runs": []}"#).is_none());
+    }
+
+    #[test]
+    fn a_foreign_run_id_never_leaves_the_session_dir() {
+        let children = receipt_children(
+            "Async: worker [../escape]\nAsync: worker [ok-id]\n",
+            std::path::Path::new("/s/proj/run/session.jsonl"),
+        );
+        assert_eq!(children.len(), 1);
+        assert_eq!(
+            children[0].1.as_deref(),
+            Some(std::path::Path::new(
+                "/s/proj/run/session/ok-id/run-0/session.jsonl"
+            ))
         );
     }
 
