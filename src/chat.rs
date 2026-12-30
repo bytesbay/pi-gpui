@@ -4631,6 +4631,14 @@ impl ChatView {
                             }
                         })
                         .collect();
+                    // A steer armed for a run that has settled or vanished
+                    // would message nothing: disarm with it.
+                    let settled = self.steering.as_ref().is_some_and(|(run_id, ..)| {
+                        !runs.iter().any(|run| run.id == *run_id && run.is_live())
+                    });
+                    if settled {
+                        self.steering = None;
+                    }
                     self.subagent_runs = runs;
                     cx.notify();
                     // The hub's badge and sidebar spinner read the runs at
@@ -6244,6 +6252,10 @@ impl ChatView {
                     .clone()
                     .map_or(file, std::path::PathBuf::from);
             }
+        } else {
+            // No card to point at: a tint left from an earlier open would
+            // mark the wrong row.
+            self.card_highlight = None;
         }
         self.open_subagent_log(
             usize::MAX,
@@ -6297,6 +6309,14 @@ impl ChatView {
     /// Stop a background run with pi-subagents' own command; the runner picks
     /// it up in-process and the next snapshot drops the row.
     pub fn stop_background_run(&mut self, id: String) {
+        // The run is going; a steer armed for it has nothing to send to.
+        if self
+            .steering
+            .as_ref()
+            .is_some_and(|(run_id, ..)| *run_id == id)
+        {
+            self.steering = None;
+        }
         if let Err(error) =
             self.send(json!({ "type": "prompt", "message": format!("/subagents-stop {id}") }))
         {
@@ -6307,6 +6327,16 @@ impl ChatView {
     /// Put the composer into steer mode for a run: what it takes now is the
     /// message for the child, until Enter sends it or Esc backs out.
     pub fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
+        if !self
+            .subagent_runs
+            .iter()
+            .any(|run| run.id == id && run.is_live())
+        {
+            // Arming a steer for a settled run would send its message to
+            // nothing; say so instead.
+            self.push_notice(Tone::Info, t!("subagent-run-finished", agent = agent));
+            return;
+        }
         self.steering = Some((id, agent, None));
         self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.focus_composer = true;
