@@ -3906,6 +3906,9 @@ impl HubView {
                 lane.label.clone()
             };
             let lane_open_base = base.map(|dir| dir.to_path_buf());
+            // The card belongs to the run, not the lane: the lane's place is
+            // its way into the run's children once the ids fail to join.
+            let lane_open_run = run.id.clone();
             let lane_open_id = lane.id.clone();
             let lane_open_child = lane.id.clone();
             let lane_open_position = position;
@@ -3949,7 +3952,7 @@ impl HubView {
                                         .join("run-0")
                                         .join("session.jsonl"),
                                     Some(crate::chat::RunTarget {
-                                        run_id: lane_open_id.clone(),
+                                        run_id: lane_open_run.clone(),
                                         child_id: Some(lane_open_child.clone()),
                                         child_index: Some(lane_open_position),
                                     }),

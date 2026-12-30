@@ -6195,8 +6195,12 @@ impl ChatView {
             let Row::Tool { subagent: Some(run), .. } = row else {
                 return None;
             };
+            // The positional fallback only means anything inside the run the
+            // id named: two cards can each hold a child at place two, and
+            // newest-first would otherwise tint and open the wrong one.
             let hit = run.id.as_deref() == Some(run_id)
-                || Self::card_child(run, child_id, child_index).is_some();
+                && (child_id.is_none() && child_index.is_none()
+                    || Self::card_child(run, child_id, child_index).is_some());
             hit.then_some(index)
         })
     }
