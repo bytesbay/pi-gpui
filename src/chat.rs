@@ -1665,18 +1665,38 @@ impl ChatView {
             }
         }
         // While steering, the composer's text is the message for the run, not
-        // a new prompt; Enter sends it and the mode ends either way.
-        if let Some((run, _, child)) = self.steering.take() {
+        // a new prompt; Enter sends it and the mode ends once it lands. The
+        // same busy-state guards as a normal submit apply, and a failed send
+        // puts the message back rather than losing it.
+        if self.steering.is_some() {
             let text = self.composer.read(cx).submit_text();
-            self.composer.update(cx, |composer, cx| composer.clear(cx));
-            let lane = child.map(|id| format!(" --child {id}")).unwrap_or_default();
-            if !text.trim().is_empty()
-                && let Err(error) = self.send(json!({
-                    "type": "prompt",
-                    "message": format!("/subagents-steer {run}{lane} {text}"),
-                }))
+            if text.trim().is_empty()
+                || !matches!(self.connection, Connection::Ready(_))
+                || self.compacting
+                || self.navigating.is_some()
+                || self.reloading.is_some()
             {
-                self.push_notice(Tone::Error, error);
+                return;
+            }
+            let Some((run, _, child)) = self.steering.clone() else {
+                return;
+            };
+            let lane = child.map(|id| format!(" --child {id}")).unwrap_or_default();
+            // One line of command text, whatever the composer held: a steer
+            // is one instruction to the runner, not a multi-line prompt.
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            match self.send(json!({
+                "type": "prompt",
+                "message": format!("/subagents-steer {run}{lane} {flat}"),
+            })) {
+                Ok(_) => {
+                    self.steering = None;
+                    self.composer.update(cx, |composer, cx| composer.clear(cx));
+                }
+                Err(error) => {
+                    self.composer.update(cx, |composer, cx| composer.set_text(text, cx));
+                    self.push_notice(Tone::Error, error);
+                }
             }
             return;
         }
