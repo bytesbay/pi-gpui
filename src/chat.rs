@@ -17,7 +17,7 @@ mod usage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -907,6 +907,8 @@ pub struct ChatView {
     bash_settled: bool,
     rows: Vec<Row>,
     list_state: ListState,
+    /// This view's strip id: constant ids collide across split panes.
+    strip_id: ElementId,
     active_assistant: Option<usize>,
     tool_rows: HashMap<String, usize>,
     next_request_id: u64,
@@ -969,6 +971,9 @@ fn remeasure_chat_row(list: &ListState, index: usize) {
 fn reading_history(list: &ListState) -> bool {
     list.logical_scroll_top().item_ix < list.item_count()
 }
+
+/// One id per chat view, so a strip in each split pane keeps its own state.
+static VIEW_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl ChatView {
     /// Starts pi right away: a new session, or `session_file` resumed with its history.
@@ -1162,6 +1167,9 @@ impl ChatView {
             bash_settled: false,
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
+            strip_id: ElementId::Name(
+                format!("subagent-strip:{}", VIEW_SEQ.fetch_add(1, Ordering::SeqCst)).into(),
+            ),
             active_assistant: None,
             tool_rows: HashMap::new(),
             next_request_id: 0,
@@ -4141,8 +4149,8 @@ impl ChatView {
                 }
             }
         }
-        for child in children.iter() {
-            card = card.child(self.render_subagent_child(index, child, cx));
+        for (position, child) in children.iter().enumerate() {
+            card = card.child(self.render_subagent_child(index, position, child, cx));
         }
         // The footer counts tokens only when there are tokens to count: a
         // synthetic card knows none of them yet.
@@ -4171,6 +4179,7 @@ impl ChatView {
     fn render_subagent_child(
         &self,
         index: usize,
+        position: usize,
         child: &subagents::SubagentChild,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -4254,7 +4263,7 @@ impl ChatView {
         let mut row = h_flex()
             .gap(px(6.))
             .h(ui_px(20., cx))
-            .id(("subagent-child", index))
+            .id(ElementId::Name(format!("subagent-child:{index}:{position}").into()))
             .child(mark)
             .child(
                 div()
@@ -6062,7 +6071,7 @@ impl ChatView {
                 // the screen; the rest scrolls inside the strip.
                 .child(
                     div()
-                        .id("subagent-strip")
+                        .id(self.strip_id.clone())
                         .max_h(ui_px(132., cx))
                         .overflow_y_scroll()
                         .children(rows),
