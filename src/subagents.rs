@@ -18,7 +18,7 @@ use serde_json::Value;
 
 /// Whether `name` is one of pi-subagents' delegation tools.
 pub fn is_subagent_tool(name: &str) -> bool {
-    matches!(name, "subagent" | "subagent_workflow")
+    matches!(name, "subagent" | "subagent_workflow" | "subagent_launch")
 }
 
 /// How a run dispatched its children.
@@ -120,6 +120,9 @@ impl SubagentChild {
 pub struct SubagentRun {
     pub mode: Mode,
     pub children: Vec<SubagentChild>,
+    /// The async run id, when the payload carried one. A detached run reports
+    /// no children up front; the id is what joins it to the live status.
+    pub id: Option<String>,
 }
 
 impl SubagentRun {
@@ -207,7 +210,14 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
         mode = Mode::Workflow;
     }
 
-    if children.is_empty() {
+    // A detached run reports nothing but its id until a child finishes; the
+    // card still renders, joining the live status by id at draw time.
+    let run_id = object
+        .get("runId")
+        .or_else(|| object.get("asyncId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if children.is_empty() && run_id.is_none() {
         return None;
     }
     // The tasks ride on the call's args, in launch order, because the payload
@@ -221,7 +231,11 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
             }
         }
     }
-    Some(SubagentRun { mode, children: ordered })
+    Some(SubagentRun {
+        mode,
+        children: ordered,
+        id: run_id,
+    })
 }
 
 /// A child's row from `details.progress[]` (`AgentProgress`).
@@ -415,6 +429,55 @@ pub struct BackgroundRun {
     pub state: String,
     /// What the child is doing now: its current tool, else its activity state.
     pub detail: Option<String>,
+    /// The run's own children, when the snapshot lists them (a workflow lane
+    /// per child). A single run carries none and is its own lane.
+    pub children: Vec<BackgroundChild>,
+}
+
+/// One child as the runner's status snapshot sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundChild {
+    pub id: String,
+    pub label: String,
+    pub state: String,
+}
+
+/// The children of a live run as card rows: the snapshot's lanes, or the run
+/// itself when it is a single child. Each lane's session path follows from
+/// its id, the same way the receipt's does.
+pub fn child_cards(
+    live: &BackgroundRun,
+    session_base: Option<&std::path::Path>,
+) -> Vec<SubagentChild> {
+    let lanes: Vec<BackgroundChild> = if live.children.is_empty() {
+        vec![BackgroundChild {
+            id: live.id.clone(),
+            label: live.label.clone(),
+            state: live.state.clone(),
+        }]
+    } else {
+        live.children.clone()
+    };
+    lanes
+        .iter()
+        .map(|lane| SubagentChild {
+            id: Some(lane.id.clone()),
+            agent: if lane.label.is_empty() {
+                live.label.clone()
+            } else {
+                lane.label.clone()
+            },
+            status: status_from_state(&lane.state),
+            session_file: session_base.map(|base| {
+                base.join(&lane.id)
+                    .join("run-0")
+                    .join("session.jsonl")
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            ..Default::default()
+        })
+        .collect()
 }
 
 impl BackgroundRun {
@@ -465,9 +528,11 @@ pub fn synthetic_from_receipt(
             })
         })
         .collect();
+    let id = children.first().and_then(|child| child.id.clone());
     (!children.is_empty()).then_some(SubagentRun {
         mode: Mode::default(),
         children,
+        id,
     })
 }
 
@@ -605,6 +670,27 @@ pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
                     activity.and_then(|activity| activity.get("state").and_then(Value::as_str))
                 })
                 .map(str::to_string);
+            let children = run
+                .get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|child| {
+                    Some(BackgroundChild {
+                        id: child.get("id")?.as_str()?.to_string(),
+                        label: child
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        state: child
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    })
+                })
+                .collect();
             Some(BackgroundRun {
                 id,
                 kind: run
@@ -623,6 +709,7 @@ pub fn parse_live_status(text: &str) -> Vec<BackgroundRun> {
                     .unwrap_or("running")
                     .to_string(),
                 detail,
+                children,
             })
         })
         .collect()
@@ -843,6 +930,60 @@ mod tests {
         );
         assert!(synthetic_from_receipt("no receipt", Some(session)).is_none());
         assert!(synthetic_from_receipt("Async: scout [x]\n", None).is_none());
+    }
+
+    #[test]
+    fn a_detached_payload_keeps_its_run_id_without_children() {
+        // What a detached fan-out reports at the end of its call: the id and
+        // nothing else. The card renders from the id once the status arrives.
+        let details = json!({
+            "mode": "workflow",
+            "runId": "9b2938bf-7237",
+            "results": []
+        });
+        let run = parse(&details, &json!({})).expect("a run");
+        assert_eq!(run.id.as_deref(), Some("9b2938bf-7237"));
+        assert!(run.children.is_empty());
+        // Without an id there is nothing to join, so the row stays plain.
+        assert!(parse(&json!({ "mode": "workflow" }), &json!({})).is_none());
+    }
+
+    #[test]
+    fn live_children_become_card_lanes() {
+        let text = json!({
+            "runs": [{
+                "id": "wf-1", "kind": "workflow", "label": "scout, scout", "state": "running",
+                "children": [
+                    { "id": "c-1", "label": "scout", "state": "running" },
+                    { "id": "c-2", "label": "scout", "state": "complete" }
+                ]
+            }]
+        })
+        .to_string();
+        let runs = parse_live_status(&text);
+        assert_eq!(runs[0].children.len(), 2);
+        let cards = child_cards(&runs[0], Some(std::path::Path::new("/s/proj/run")));
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].agent, "scout");
+        assert_eq!(cards[0].status, Status::Running);
+        assert_eq!(cards[1].status, Status::Completed);
+        assert_eq!(
+            cards[0].session_file.as_deref(),
+            Some("/s/proj/run/c-1/run-0/session.jsonl")
+        );
+        // A single run is its own lane.
+        let single = BackgroundRun {
+            id: "run-9".into(),
+            kind: "subagent".into(),
+            label: "worker".into(),
+            state: "running".into(),
+            detail: None,
+            children: Vec::new(),
+        };
+        let cards = child_cards(&single, None);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id.as_deref(), Some("run-9"));
+        assert_eq!(cards[0].session_file, None);
     }
 
     #[test]

@@ -2396,7 +2396,19 @@ impl ChatView {
                     // the update and end events do not carry them.
                     if subagents::is_subagent_tool(name) {
                         match subagents::parse(&result["details"], &call.args) {
-                            Some(run) => *subagent = Some(run),
+                            Some(mut run) => {
+                                // A detached payload names the run but no
+                                // children; the receipt's Async lines do.
+                                if run.children.is_empty()
+                                    && let Some(synth) = subagents::synthetic_from_receipt(
+                                        &text,
+                                        self.session_file.as_deref(),
+                                    )
+                                {
+                                    run.children = synth.children;
+                                }
+                                *subagent = Some(run);
+                            }
                             // A detached run reports no results: its receipt
                             // names the children, and the card starts from
                             // there instead of staying blank.
@@ -4046,6 +4058,7 @@ impl ChatView {
         &self,
         index: usize,
         run: &subagents::SubagentRun,
+        tasks: &[String],
         colors: &crate::ui::ThemeColors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -4055,27 +4068,42 @@ impl ChatView {
             .gap(px(2.))
             .border_t_1()
             .border_color(colors.border_variant);
-        // A synthetic child carries the run's id: the live status, when the
-        // bridge reports it, replaces the detached label with the real state.
-        let children: Vec<subagents::SubagentChild> = run
-            .children
-            .iter()
-            .map(|child| {
-                let mut child = child.clone();
-                if let Some(id) = &child.id
-                    && let Some(live) = self.subagent_runs.iter().find(|run| &run.id == id)
-                {
-                    child.status = subagents::status_from_state(&live.state);
-                }
-                child
-            })
-            .collect();
+        // A child's id joins it to the live status, which replaces the
+        // detached label with the real state. A run whose payload named no
+        // children takes its lanes from the snapshot instead.
+        let mut children: Vec<subagents::SubagentChild> = if run.children.is_empty() {
+            let base = self.session_file.as_deref().and_then(|file| file.parent());
+            run.id
+                .as_deref()
+                .and_then(|id| self.subagent_runs.iter().find(|live| &live.id == id))
+                .map(|live| subagents::child_cards(live, base))
+                .unwrap_or_default()
+        } else {
+            run.children
+                .iter()
+                .map(|child| {
+                    let mut child = child.clone();
+                    if let Some(id) = &child.id
+                        && let Some(live) = self.subagent_runs.iter().find(|run| &run.id == id)
+                    {
+                        child.status = subagents::status_from_state(&live.state);
+                    }
+                    child
+                })
+                .collect()
+        };
+        // The call's tasks stand in for lanes the snapshot does not name.
+        for (position, child) in children.iter_mut().enumerate() {
+            if child.task.is_none() {
+                child.task = tasks.get(position).cloned();
+            }
+        }
         for child in children.iter() {
             card = card.child(self.render_subagent_child(index, child, cx));
         }
         // The footer counts tokens only when there are tokens to count: a
         // synthetic card knows none of them yet.
-        if run.children.len() > 1 && run.total_tokens() > 0 {
+        if children.len() > 1 && run.total_tokens() > 0 {
             card = card.child(
                 h_flex()
                     .justify_end()
@@ -4083,7 +4111,7 @@ impl ChatView {
                     .child(
                         Label::new(t!(
                             "subagent-run-total",
-                            count = run.children.len(),
+                            count = children.len(),
                             tokens = format_tokens(run.total_tokens())
                         ))
                         .size(LabelSize::XSmall)
@@ -4930,8 +4958,16 @@ impl ChatView {
                 // it out, and the row stays an ordinary tool row.
                 let subagent_card = subagent
                     .as_ref()
-                    .filter(|run| !run.children.is_empty())
-                    .map(|run| self.render_subagent_card(index, run, &colors, cx));
+                    .filter(|run| !run.children.is_empty() || run.id.is_some())
+                    .map(|run| {
+                        self.render_subagent_card(
+                            index,
+                            run,
+                            &subagents::child_tasks(&call.args),
+                            &colors,
+                            cx,
+                        )
+                    });
                 let plugin_view = view
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));
@@ -6644,7 +6680,15 @@ fn history_rows(
                     // A saved delegation result carries the run's last state.
                     if subagents::is_subagent_tool(name) {
                         match subagents::parse(&message["details"], &call.args) {
-                            Some(run) => *subagent = Some(run),
+                            Some(mut run) => {
+                                if run.children.is_empty()
+                                    && let Some(synth) =
+                                        subagents::synthetic_from_receipt(&text, session)
+                                {
+                                    run.children = synth.children;
+                                }
+                                *subagent = Some(run);
+                            }
                             None if subagent.is_none() => {
                                 *subagent = subagents::synthetic_from_receipt(&text, session);
                             }
