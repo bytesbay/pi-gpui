@@ -171,6 +171,7 @@ impl ChatView {
                     tasks: subagents::child_tasks(&full_args),
                     receipt: full_receipt.clone(),
                     body: false,
+                    status_key: None,
                 });
             }
             self.start_subagent_tick(cx);
@@ -223,6 +224,51 @@ impl ChatView {
                         return;
                     };
                     viewer.loading = false;
+                    // The header mark follows the run: a child opened as
+                    // running settles with it, a story follows its lanes.
+                    if let Some((run_id, child_id)) = source.status_key.clone() {
+                        let run = this
+                            .subagent_runs
+                            .iter()
+                            .find(|run| run.id == run_id);
+                        let status = match (run, child_id.as_deref()) {
+                            (Some(run), Some(child_id)) => run
+                                .children
+                                .iter()
+                                .find(|child| child.id == child_id)
+                                .map(|child| {
+                                    crate::subagents::status_from_state(&child.state)
+                                }),
+                            (Some(run), None) if run.children.is_empty() => {
+                                Some(crate::subagents::status_from_state(&run.state))
+                            }
+                            (Some(run), None) => {
+                                let live = run.children.iter().any(|child| {
+                                    let status =
+                                        crate::subagents::status_from_state(&child.state);
+                                    status.is_live()
+                                        || status == crate::subagents::Status::Paused
+                                });
+                                if live {
+                                    Some(crate::subagents::Status::Running)
+                                } else if run.children.iter().any(|child| {
+                                    matches!(
+                                        crate::subagents::status_from_state(&child.state),
+                                        crate::subagents::Status::Failed
+                                            | crate::subagents::Status::Stopped
+                                    )
+                                }) {
+                                    Some(crate::subagents::Status::Failed)
+                                } else {
+                                    Some(crate::subagents::Status::Completed)
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(status) = status {
+                            viewer.subagent_status = Some(tool_status_for(status));
+                        }
+                    }
                     if source.body {
                         let lines: Vec<SharedString> = text
                             .lines()
@@ -259,12 +305,14 @@ impl ChatView {
 
     /// A child's session file as the transcript: read from the start, not the
     /// end, and formatted into what was asked, answered and called.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn open_subagent_log(
         &mut self,
         row: usize,
         agent: String,
         file: std::path::PathBuf,
         status: Option<ToolStatus>,
+        status_key: Option<(String, Option<String>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -273,6 +321,7 @@ impl ChatView {
             Vec::new(),
             None,
             status,
+            status_key,
             row,
             window,
             cx,
@@ -289,6 +338,7 @@ impl ChatView {
         tasks: Vec<String>,
         title: Option<String>,
         status: Option<ToolStatus>,
+        status_key: Option<(String, Option<String>)>,
         highlight: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -320,6 +370,7 @@ impl ChatView {
                 tasks,
                 receipt: Arc::from(""),
                 body: true,
+                status_key,
             }),
             file: None,
             focus,
@@ -817,6 +868,9 @@ struct FullSource {
     /// The body shows the combined text (a child's own view), not only the
     /// copy (a delegation row's parts).
     body: bool,
+    /// Which live run (and which lane of it, when one) this pane tells the
+    /// header mark to follow; the tick refreshes the mark from it.
+    status_key: Option<(String, Option<String>)>,
 }
 
 /// The delegation row's whole story: each child's section — the task standing

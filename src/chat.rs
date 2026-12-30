@@ -635,6 +635,7 @@ type LaneStory = (
     Vec<String>,
     usize,
     bool,
+    String,
 );
 
 /// Which run — and which lane of it — a run panel button pointed at.
@@ -4326,15 +4327,21 @@ impl ChatView {
             // The header's mark must say what the child was at the moment it
             // was opened; the tick keeps it true while the pane lives.
             let status = tool_status_for(child.status);
+            let child_id = child.id.clone();
             row = row
                 .cursor_pointer()
                 .tooltip(Tooltip::text(t!("subagent-child-open")))
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    let run_id = this.rows.get(index).and_then(|row| match row {
+                        Row::Tool { subagent: Some(run), .. } => run.id.clone(),
+                        _ => None,
+                    });
                     this.open_subagent_log(
                         index,
                         agent.clone(),
                         session.clone(),
                         Some(status),
+                        run_id.map(|run_id| (run_id, child_id.clone())),
                         window,
                         cx,
                     )
@@ -6183,10 +6190,10 @@ impl ChatView {
                     let any_live = run.children.iter().any(|child| {
                         child.status.is_live() || child.status == subagents::Status::Paused
                     });
-                    Some((children, tasks, index, any_live))
+                    Some((children, tasks, index, any_live, run.id.clone().unwrap_or_default()))
                 },
             );
-            if let Some((children, tasks, index, any_live)) = story {
+            if let Some((children, tasks, index, any_live, run_id)) = story {
                 let status = if any_live {
                     ToolStatus::Running
                 } else {
@@ -6197,6 +6204,7 @@ impl ChatView {
                     tasks,
                     Some(agent),
                     Some(status),
+                    Some((run_id, None)),
                     index,
                     window,
                     cx,
@@ -6206,6 +6214,7 @@ impl ChatView {
         }
         let mut file = fallback;
         let mut status = None;
+        let mut status_key = None;
         if let Some(id) = run_id.as_deref()
             && let Some(index) = self.focus_run_card(id, child_id.as_deref(), child_index)
         {
@@ -6214,6 +6223,7 @@ impl ChatView {
             // scrollback has no measured bounds yet, so reveal it on the
             // frame after this one, the way the search reveal does.
             self.reveal_within = Some((index, 0.0));
+            status_key = Some((id.to_string(), child_id.clone()));
             if let Some(Row::Tool { status: row_status, .. }) = self.rows.get(index) {
                 status = Some(*row_status);
             }
@@ -6223,13 +6233,22 @@ impl ChatView {
                 // The lane's own state is truer than the tool row's, which
                 // ended the moment the fan-out detached.
                 status = Some(tool_status_for(child.status));
+                status_key = Some((id.to_string(), child.id.clone()));
                 file = child
                     .session_file
                     .clone()
                     .map_or(file, std::path::PathBuf::from);
             }
         }
-        self.open_subagent_log(usize::MAX, agent, file, status, window, cx);
+        self.open_subagent_log(
+            usize::MAX,
+            agent,
+            file,
+            status,
+            status_key,
+            window,
+            cx,
+        );
     }
 
     /// The newest row whose card shows this run, or one of its lanes.
