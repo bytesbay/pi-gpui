@@ -40,9 +40,12 @@ pub(super) struct LogViewer {
     /// formatted into what was asked, answered and called.
     subagent: bool,
     /// A delegation row's whole story — the tasks, each child's transcript and
-    /// what the row delivered back — for copy and open-in-editor. Read once
-    /// when the row opens; the parts stay as pi reported them.
+    /// what the row delivered back — for copy and open-in-editor. Re-read once
+    /// a second while the view stays open; the parts stay as pi reported them.
     full: Option<Arc<str>>,
+    /// What a live subagent view re-reads while it stays open.
+    full_source: Option<FullSource>,
+    _tick: Task<()>,
     /// The file the output is read from: the tool's log, or a child's session.
     file: Option<std::path::PathBuf>,
     list: ListState,
@@ -118,9 +121,11 @@ impl ChatView {
             error: None,
             subagent: false,
             full: None,
+            full_source: None,
             file: log.file.clone(),
             focus,
             _load: Task::ready(()),
+            _tick: Task::ready(()),
         });
         self.sync_log_viewer();
         if load_file {
@@ -149,70 +154,80 @@ impl ChatView {
                     .map(|session| subagents::receipt_children(&full_receipt, session))
                     .unwrap_or_default(),
             };
-            self.load_subagent_full(row, children, full_args, full_receipt, cx);
+            if let Some(viewer) = self.log_viewer.as_mut() {
+                viewer.full_source = Some(FullSource {
+                    children,
+                    tasks: subagents::child_tasks(&full_args),
+                    receipt: full_receipt.clone(),
+                    body: false,
+                });
+            }
+            self.start_subagent_tick(cx);
         }
         cx.notify();
     }
 
-    /// The delegation row's whole story, read once: what each child was asked,
-    /// its transcript from its own session file, and what the row delivered
-    /// back to the session. Copy and open-in-editor hand this over instead of
-    /// a single part.
-    fn load_subagent_full(
-        &mut self,
-        row: usize,
-        children: Vec<(String, Option<std::path::PathBuf>)>,
-        args: Value,
-        receipt: Arc<str>,
-        cx: &mut Context<Self>,
-    ) {
-        let tasks = subagents::child_tasks(&args);
-        let read = cx.background_spawn(async move {
-            let mut out = String::new();
-            if children.is_empty() {
-                // A receipt without children names nothing; the tasks are the
-                // only part of the story the row still holds.
-                for task in &tasks {
-                    out.push_str(&format!("> {task}\n"));
-                }
-                out.push('\n');
-            }
-            for (index, (agent, file)) in children.iter().enumerate() {
-                out.push_str(&format!("== {agent} ==\n"));
-                let mut transcript = String::new();
-                if let Some(file) = file
-                    && let Ok((text, _)) = read_head(file)
-                {
-                    transcript = crate::subagents::format_transcript(&text);
-                }
-                // The child's own session opens with the task it was given, so
-                // the call's copy of it would only repeat it; it stands in when
-                // the session is not there (yet).
-                if transcript.is_empty()
-                    && let Some(task) = tasks.get(index)
-                {
-                    out.push_str(&format!("> {task}\n"));
-                }
-                out.push_str(&transcript);
-                out.push('\n');
-            }
-            out.push_str(&receipt);
-            out
-        });
+    /// Keeps an open subagent view in step with its children's sessions: the
+    /// first read lands at once, then once a second while the view stays open,
+    /// and the loop ends when the view closes or another one takes its place.
+    fn start_subagent_tick(&mut self, cx: &mut Context<Self>) {
+        self.subagent_tick += 1;
+        let tick_gen = self.subagent_tick;
         let Some(viewer) = self.log_viewer.as_mut() else {
             return;
         };
-        viewer._load = cx.spawn(async move |this, cx| {
-            let out = read.await;
-            this.update(cx, |this, cx| {
-                let Some(viewer) = this.log_viewer.as_mut().filter(|viewer| viewer.row == row)
+        viewer._tick = cx.spawn(async move |this, cx| {
+            loop {
+                let Some(source) = this
+                    .update(cx, |this, _| {
+                        if this.subagent_tick != tick_gen
+                            || !this.log_viewer.as_ref().is_some_and(|v| v.subagent)
+                        {
+                            return None;
+                        }
+                        this.log_viewer.as_ref().and_then(|v| v.full_source.clone())
+                    })
+                    .ok()
+                    .flatten()
                 else {
                     return;
                 };
-                viewer.full = Some(Arc::from(out));
-                cx.notify();
-            })
-            .ok();
+                let text = cx
+                    .background_spawn(async move {
+                        subagent_full_text(&source.children, &source.tasks, &source.receipt)
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let Some(viewer) = this.log_viewer.as_mut().filter(|v| v.subagent) else {
+                        return;
+                    };
+                    viewer.loading = false;
+                    if source.body {
+                        let lines: Vec<SharedString> = text
+                            .lines()
+                            .map(|line| SharedString::from(line.to_string()))
+                            .collect();
+                        // Appended lines keep the scroll position; a rewritten
+                        // view starts over at the top.
+                        let previous = viewer.lines.len();
+                        let appended = lines.len() >= previous
+                            && previous > 0
+                            && lines[..previous - 1] == viewer.lines[..previous - 1];
+                        if appended {
+                            viewer
+                                .list
+                                .splice(previous - 1..previous, lines.len() - previous + 1);
+                        } else {
+                            viewer.list.reset(lines.len());
+                        }
+                        viewer.lines = lines;
+                        viewer.text = Arc::from(text.as_str());
+                    }
+                    viewer.full = Some(Arc::from(text.as_str()));
+                    cx.notify();
+                });
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
         });
     }
 
@@ -221,6 +236,7 @@ impl ChatView {
     pub(super) fn open_subagent_log(
         &mut self,
         row: usize,
+        agent: String,
         file: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -241,11 +257,18 @@ impl ChatView {
             error: None,
             subagent: true,
             full: None,
-            file: Some(file),
+            full_source: Some(FullSource {
+                children: vec![(agent, Some(file))],
+                tasks: Vec::new(),
+                receipt: Arc::from(""),
+                body: true,
+            }),
+            file: None,
             focus,
             _load: Task::ready(()),
+            _tick: Task::ready(()),
         });
-        self.load_log_file(cx);
+        self.start_subagent_tick(cx);
         cx.notify();
     }
 
@@ -319,12 +342,9 @@ impl ChatView {
             return;
         };
         let is_edit = name == "edit";
-        let subagent = viewer.subagent;
         viewer.loading = true;
         let row = viewer.row;
-        let read = cx.background_spawn(async move {
-            if subagent { read_head(&file) } else { read_tail(&file) }
-        });
+        let read = cx.background_spawn(async move { read_tail(&file) });
         viewer._load = cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -335,11 +355,6 @@ impl ChatView {
                 viewer.loading = false;
                 match result {
                     Ok((text, cut_bytes)) => {
-                        let text = if subagent {
-                            crate::subagents::format_transcript(&text)
-                        } else {
-                            text
-                        };
                         viewer.lines = text
                             .lines()
                             .map(|line| SharedString::from(line.to_string()))
@@ -684,6 +699,58 @@ impl ChatView {
 }
 
 /// The file, or its last `MAX_FILE_BYTES` and how many bytes came before.
+/// What a live subagent view re-reads while it stays open: its children's
+/// sessions, the tasks the row asked for, and the receipt closing the story.
+#[derive(Clone)]
+struct FullSource {
+    children: Vec<(String, Option<std::path::PathBuf>)>,
+    tasks: Vec<String>,
+    receipt: Arc<str>,
+    /// The body shows the combined text (a child's own view), not only the
+    /// copy (a delegation row's parts).
+    body: bool,
+}
+
+/// The delegation row's whole story: each child's section — the task standing
+/// in when the child's session cannot carry it yet, its transcript when it can
+/// — then the receipt closing the story.
+fn subagent_full_text(
+    children: &[(String, Option<std::path::PathBuf>)],
+    tasks: &[String],
+    receipt: &str,
+) -> String {
+    let mut out = String::new();
+    if children.is_empty() {
+        // A receipt without children names nothing; the tasks are the only
+        // part of the story the row still holds.
+        for task in tasks {
+            out.push_str(&format!("> {task}\n"));
+        }
+        out.push('\n');
+    }
+    for (index, (agent, file)) in children.iter().enumerate() {
+        out.push_str(&format!("== {agent} ==\n"));
+        let mut transcript = String::new();
+        if let Some(file) = file
+            && let Ok((text, _)) = read_head(file)
+        {
+            transcript = crate::subagents::format_transcript(&text);
+        }
+        // The child's own session opens with the task it was given, so the
+        // call's copy of it would only repeat it; it stands in when the
+        // session is not there (yet).
+        if transcript.is_empty()
+            && let Some(task) = tasks.get(index)
+        {
+            out.push_str(&format!("> {task}\n"));
+        }
+        out.push_str(&transcript);
+        out.push('\n');
+    }
+    out.push_str(receipt);
+    out
+}
+
 /// Reads a file from its start, up to what the viewer shows.
 fn read_head(path: &Path) -> Result<(String, u64), String> {
     let size = crate::place::metadata(path)
@@ -768,4 +835,44 @@ fn colors_by_line(
             of_line
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_story_carries_each_child_and_the_receipt() {
+        let dir = std::env::temp_dir().join(format!("pi-gpui-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let child = dir.join("session.jsonl");
+        std::fs::write(
+            &child,
+            r#"{"message":{"role":"user","content":[{"type":"text","text":"do it"}]}}"#,
+        )
+        .unwrap();
+        let text = subagent_full_text(
+            &[("scout".into(), Some(child.clone()))],
+            &["do it".to_string()],
+            "receipt",
+        );
+        // The child's session carries the task itself, so the call's copy is
+        // not repeated; the receipt still closes the story.
+        assert!(text.starts_with("== scout ==\n"));
+        assert_eq!(text.matches("> do it").count(), 1);
+        assert!(text.ends_with("receipt"));
+        // Without a readable session, the task stands in, once.
+        let missing = subagent_full_text(
+            &[("scout".into(), Some(dir.join("gone.jsonl")))],
+            &["do it".to_string()],
+            "",
+        );
+        assert_eq!(missing, "== scout ==\n> do it\n\n");
+        // A receipt without children falls back to the tasks alone.
+        assert_eq!(
+            subagent_full_text(&[], &["do it".to_string()], "receipt"),
+            "> do it\n\nreceipt"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

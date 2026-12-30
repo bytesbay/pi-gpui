@@ -874,6 +874,9 @@ pub struct ChatView {
     /// Background (detached) runs the bridge still reports as live, published
     /// under `subagents::LIVE_STATUS_KEY` while they move.
     subagent_runs: Vec<subagents::BackgroundRun>,
+    /// Bumped whenever a subagent view starts its refresh loop, so a loop that
+    /// outlived its view ends instead of racing its replacement.
+    subagent_tick: u64,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
@@ -1125,6 +1128,7 @@ impl ChatView {
             running: false,
             queue: Vec::new(),
             subagent_runs: Vec::new(),
+            subagent_tick: 0,
             last_queued: 0,
             queue_held: false,
             running_bash: None,
@@ -4146,11 +4150,12 @@ impl ChatView {
         // A child with a session file of its own opens as the transcript.
         if let Some(session) = child.session_file.as_deref() {
             let session = std::path::PathBuf::from(session);
+            let agent = child.agent.clone();
             row = row
                 .cursor_pointer()
                 .tooltip(Tooltip::text(t!("subagent-child-open")))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_subagent_log(index, session.clone(), window, cx)
+                    this.open_subagent_log(index, agent.clone(), session.clone(), window, cx)
                 }));
         }
         row.into_any_element()
