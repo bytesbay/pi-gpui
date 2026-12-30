@@ -6136,7 +6136,9 @@ impl ChatView {
                         ));
                         tasks.push(child.task.clone().unwrap_or_default());
                     }
-                    let any_live = run.children.iter().any(|child| child.status.is_live());
+                    let any_live = run.children.iter().any(|child| {
+                        child.status.is_live() || child.status == subagents::Status::Paused
+                    });
                     Some((children, tasks, index, any_live))
                 },
             );
@@ -6176,6 +6178,7 @@ impl ChatView {
                 status = Some(match child.status {
                     subagents::Status::Running
                     | subagents::Status::Pending
+                    | subagents::Status::Paused
                     | subagents::Status::Detached => ToolStatus::Running,
                     subagents::Status::Failed | subagents::Status::Stopped => ToolStatus::Failed,
                     _ => ToolStatus::Done,

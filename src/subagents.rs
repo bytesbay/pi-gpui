@@ -60,17 +60,7 @@ pub enum Status {
 
 impl Status {
     fn parse(raw: Option<&str>) -> Option<Self> {
-        match raw {
-            Some("pending") => Some(Self::Pending),
-            Some("running") => Some(Self::Running),
-            Some("completed") => Some(Self::Completed),
-            Some("failed") => Some(Self::Failed),
-            Some("paused") => Some(Self::Paused),
-            Some("stopped") => Some(Self::Stopped),
-            Some("rejected") => Some(Self::Failed),
-            Some("detached") => Some(Self::Detached),
-            _ => None,
-        }
+        raw.map(status_from_state)
     }
 
     /// Whether the child is still part of a live run.
@@ -520,9 +510,16 @@ pub fn status_from_state(state: &str) -> Status {
     match state {
         "queued" | "pending" => Status::Pending,
         "running" => Status::Running,
-        "complete" => Status::Completed,
         "paused" => Status::Paused,
-        "stopped" => Status::Stopped,
+        "detached" => Status::Detached,
+        "stopped" | "cancelled" => Status::Stopped,
+        "failed" | "error" | "partial" | "rejected" => Status::Failed,
+        // Both spellings are real: the snapshot says "complete", the payload
+        // has said "completed" for as long as either has existed.
+        "complete" | "completed" => Status::Completed,
+        // A lane that has not reported yet is waiting, not failed.
+        "" => Status::Pending,
+        // A word we do not know is not "still going": say failed so it settles.
         _ => Status::Failed,
     }
 }
