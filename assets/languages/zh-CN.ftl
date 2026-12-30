@@ -78,6 +78,9 @@ titlebar-close = 关闭
 panel-projects = 项目
 panel-files = 文件
 panel-changes = 更改
+panel-runs = 运行
+runs-empty = 没有后台运行
+runs-finished = 已完成 · { $count }
 
 ## Tabs and the sidebar
 

@@ -89,6 +89,9 @@ titlebar-close = Close
 panel-projects = Projects
 panel-files = Files
 panel-changes = Changes
+panel-runs = Runs
+runs-empty = No background runs
+runs-finished = Finished · { $count }
 
 ## Tabs and the sidebar
 

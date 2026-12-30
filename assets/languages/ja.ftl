@@ -80,6 +80,9 @@ titlebar-close = 閉じる
 panel-projects = プロジェクト
 panel-files = ファイル
 panel-changes = 変更
+panel-runs = ラン
+runs-empty = バックグラウンドランはありません
+runs-finished = 完了 · { $count }
 
 ## タブとサイドバー
 

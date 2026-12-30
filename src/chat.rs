@@ -6001,9 +6001,26 @@ impl ChatView {
         )
     }
 
+    /// The runs the bridge reports right now, live and settled.
+    pub fn background_runs(&self) -> &[subagents::BackgroundRun] {
+        &self.subagent_runs
+    }
+
+    /// Open a child's transcript from outside the transcript: the runs panel
+    /// knows its children but has no row of its own to open from.
+    pub fn open_child_transcript(
+        &mut self,
+        agent: String,
+        file: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_subagent_log(usize::MAX, agent, file, window, cx);
+    }
+
     /// Stop a background run with pi-subagents' own command; the runner picks
     /// it up in-process and the next snapshot drops the row.
-    fn stop_background_run(&mut self, id: String) {
+    pub fn stop_background_run(&mut self, id: String) {
         if let Err(error) =
             self.send(json!({ "type": "prompt", "message": format!("/subagents-stop {id}") }))
         {
@@ -6013,7 +6030,7 @@ impl ChatView {
 
     /// Put the composer into steer mode for a run: what it takes now is the
     /// message for the child, until Enter sends it or Esc backs out.
-    fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
+    pub fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
         self.steering = Some((id, agent, None));
         self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.focus_composer = true;

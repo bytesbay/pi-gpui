@@ -78,6 +78,9 @@ titlebar-close = Fechar
 panel-projects = Projetos
 panel-files = Arquivos
 panel-changes = Alterações
+panel-runs = Execuções
+runs-empty = Sem execuções em segundo plano
+runs-finished = Concluídas · { $count }
 
 ## Tabs and the sidebar
 
