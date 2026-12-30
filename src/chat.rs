@@ -616,6 +616,15 @@ enum Tone {
 
 /// Rows are append-only. Indices therefore stay stable, which keeps
 /// `ListState::splice` bookkeeping trivial.
+/// What a run-level open assembled: the lanes in order, their tasks, the
+/// card row they live in, and whether any lane is still live.
+type LaneStory = (
+    Vec<(String, Option<std::path::PathBuf>)>,
+    Vec<String>,
+    usize,
+    bool,
+);
+
 /// Which run — and which lane of it — a run panel button pointed at.
 pub struct RunTarget {
     pub run_id: String,
@@ -6080,6 +6089,70 @@ impl ChatView {
         // transcript lands where the run is and the row says which one. The
         // card's own child row knows the lane's real session file; the
         // snapshot's lane list does not, so resolve it here.
+        // A run-level open shows the whole story: every lane in order, each
+        // under its own header. The run's own label is only their join and
+        // its session file usually does not exist for a fan-out.
+        if child_id.is_none() {
+            let story: Option<LaneStory> = run_id
+                .as_deref()
+                .and_then(|id| self.focus_run_card(id, None, None))
+                .and_then(
+                |index| {
+                    let Row::Tool { subagent: Some(run), .. } = self.rows.get(index)? else {
+                        return None;
+                    };
+                    if run.children.is_empty() {
+                        return None;
+                    }
+                    let mut children = Vec::new();
+                    let mut tasks = Vec::new();
+                    for (position, child) in run.children.iter().enumerate() {
+                        let base = if child.agent.is_empty() {
+                            format!("lane {}", position + 1)
+                        } else {
+                            child.agent.clone()
+                        };
+                        let duplicate = run.children.iter().any(|c| c.agent == child.agent);
+                        let before = run.children[..position]
+                            .iter()
+                            .filter(|c| c.agent == child.agent)
+                            .count();
+                        let label = if duplicate {
+                            format!("{base} {}", before + 1)
+                        } else {
+                            base
+                        };
+                        children.push((
+                            label,
+                            child
+                                .session_file
+                                .clone()
+                                .map(std::path::PathBuf::from),
+                        ));
+                        tasks.push(child.task.clone().unwrap_or_default());
+                    }
+                    let any_live = run.children.iter().any(|child| child.status.is_live());
+                    Some((children, tasks, index, any_live))
+                },
+            );
+            if let Some((children, tasks, index, any_live)) = story {
+                let status = if any_live {
+                    ToolStatus::Running
+                } else {
+                    ToolStatus::Done
+                };
+                self.open_subagent_story(
+                    children,
+                    tasks,
+                    Some(agent),
+                    Some(status),
+                    index,
+                    window,
+                    cx,
+                );
+                return;
+            }
+        }
         let mut file = fallback;
         let mut status = None;
         if let Some(id) = run_id.as_deref()

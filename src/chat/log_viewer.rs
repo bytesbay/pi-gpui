@@ -42,6 +42,8 @@ pub(super) struct LogViewer {
     /// The run's state when a panel opened a child that has no row of its
     /// own; the header's status mark reads this instead of a row's.
     subagent_status: Option<ToolStatus>,
+    /// What a story pane is called in its header, over the first child's.
+    story_title: Option<String>,
     /// A delegation row's whole story — the tasks, each child's transcript and
     /// what the row delivered back — for copy and open-in-editor. Re-read once
     /// a second while the view stays open; the parts stay as pi reported them.
@@ -127,6 +129,7 @@ impl ChatView {
             error: None,
             subagent: false,
             subagent_status: None,
+            story_title: None,
             full: None,
             full_source: None,
             follow: false,
@@ -265,13 +268,38 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if row != usize::MAX {
-            self.card_highlight = Some(row);
+        self.open_subagent_story(
+            vec![(agent, Some(file))],
+            Vec::new(),
+            None,
+            status,
+            row,
+            window,
+            cx,
+        );
+    }
+
+    /// A whole story in one pane: several sessions in order, each under its
+    /// own header. The run panel's parent button opens a fan-out this way,
+    /// because a fan-out's story is its lanes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_subagent_story(
+        &mut self,
+        children: Vec<(String, Option<std::path::PathBuf>)>,
+        tasks: Vec<String>,
+        title: Option<String>,
+        status: Option<ToolStatus>,
+        highlight: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if highlight != usize::MAX {
+            self.card_highlight = Some(highlight);
         }
         let focus = cx.focus_handle();
         window.focus(&focus);
         self.log_viewer = Some(LogViewer {
-            row,
+            row: usize::MAX,
             part: LogPart::Output,
             line_colors: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -284,11 +312,12 @@ impl ChatView {
             error: None,
             subagent: true,
             subagent_status: status,
+            story_title: title,
             follow: true,
             full: None,
             full_source: Some(FullSource {
-                children: vec![(agent, Some(file))],
-                tasks: Vec::new(),
+                children,
+                tasks,
                 receipt: Arc::from(""),
                 body: true,
             }),
@@ -432,9 +461,14 @@ impl ChatView {
             }) => (name.clone(), detail.clone(), call.clone(), *status, log.clone()),
             _ if viewer.subagent => (
                 viewer
-                    .full_source
-                    .as_ref()
-                    .and_then(|source| source.children.first().map(|(agent, _)| agent.clone()))
+                    .story_title
+                    .clone()
+                    .or_else(|| {
+                        viewer
+                            .full_source
+                            .as_ref()
+                            .and_then(|source| source.children.first().map(|(agent, _)| agent.clone()))
+                    })
                     .unwrap_or_default(),
                 String::new(),
                 ToolCall {
