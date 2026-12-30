@@ -84,6 +84,7 @@ export default function (pi: any) {
 	let liveCtx: any;
 	let liveUnsubs: Array<() => void> = [];
 	let liveSeq = 0;
+	let liveGen = 0;
 	let liveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const requestStatus = (): Promise<any> =>
@@ -107,18 +108,22 @@ export default function (pi: any) {
 		});
 
 	const publishLive = async (ctx: any) => {
+		const gen = (liveGen += 1);
 		try {
 			const data = await requestStatus();
+			// A timeout or a failed reply resolves undefined: publishing an
+			// empty list for it would tell the app every run had ended.
+			if (data === undefined) return;
 			const runs = data?.asyncSnapshot?.runs;
-			ctx.ui.setStatus(
-				LIVE_STATUS_KEY,
-				JSON.stringify({ version: 1, runs: Array.isArray(runs) ? runs : [] }),
-			);
+			if (!Array.isArray(runs)) return;
+			// A newer request, or a shutdown, happened while this one waited.
+			if (gen !== liveGen) return;
+			ctx.ui.setStatus(LIVE_STATUS_KEY, JSON.stringify({ version: 1, runs }));
 		} catch {}
 	};
 
-	// The runner coalesces its own reads; one pending request at a time keeps
-	// a burst of child events to a single snapshot.
+	// Debounces the trigger; publishLive's generation counter drops replies
+	// that arrive out of order or after a newer request was issued.
 	const scheduleLive = (ctx: any) => {
 		if (liveTimer) clearTimeout(liveTimer);
 		liveTimer = setTimeout(() => {
@@ -128,8 +133,12 @@ export default function (pi: any) {
 	};
 
 	liveUnsubs.push(
-		pi.events.on("subagents:rpc:v1:ready", () => scheduleLive(liveCtx)),
-		pi.events.on("subagent:jobs-changed", () => scheduleLive(liveCtx)),
+		pi.events.on("subagents:rpc:v1:ready", () => {
+			if (liveCtx) scheduleLive(liveCtx);
+		}),
+		pi.events.on("subagent:jobs-changed", () => {
+			if (liveCtx) scheduleLive(liveCtx);
+		}),
 	);
 
 	pi.on("session_shutdown", () => {
@@ -137,6 +146,8 @@ export default function (pi: any) {
 		liveUnsubs = [];
 		if (liveTimer) clearTimeout(liveTimer);
 		liveTimer = undefined;
+		// Anything still awaiting its reply must not republish after this.
+		liveGen += 1;
 		try {
 			liveCtx?.ui?.setStatus(LIVE_STATUS_KEY, "");
 		} catch {}
