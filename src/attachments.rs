@@ -395,13 +395,19 @@ impl Picture {
 /// created in the temp folder become `[Image]` or `[file name]`, as they
 /// looked in the message field. The message itself keeps the real paths.
 pub fn display_text(text: &str) -> String {
+    display_parts(text).0
+}
+
+/// The same, and where in it the attachments are.
+pub fn display_parts(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut places = Vec::new();
     let text = shorten_uploads(text);
     let text = text.as_str();
     let temp = std::env::temp_dir();
     let temp = temp.to_string_lossy();
     let temp = temp.trim_end_matches('/');
     if !text.contains(temp) {
-        return text.to_string();
+        return (text.to_string(), places);
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -432,7 +438,9 @@ pub fn display_text(text: &str) -> String {
         };
         match replaced {
             Some((label, consumed)) => {
+                let start = out.len();
                 out.push_str(&label);
+                places.push(start..out.len());
                 rest = &after[consumed..];
             }
             None => {
@@ -442,5 +450,5 @@ pub fn display_text(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    (out, places)
 }

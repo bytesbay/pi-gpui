@@ -21,6 +21,7 @@ use gpui::{
 
 use crate::quote::Quotes;
 use crate::settings::Settings;
+use crate::text_input::chips::{self, Chips, PaintedChip};
 use crate::text_input::{TextLayout, paragraph_range_at, quotes, word_range_at};
 use crate::ui::{ActiveTheme as _, Color, LabelSize};
 
@@ -389,6 +390,7 @@ pub struct SelectableText {
     wrap_when_wider: bool,
     spans: Rc<[(Range<usize>, SpanStyle)]>,
     quotes: Rc<Quotes>,
+    chips: Chips,
 }
 
 impl SelectableText {
@@ -413,6 +415,7 @@ impl SelectableText {
             wrap_when_wider: false,
             spans: Rc::from([]),
             quotes: Rc::default(),
+            chips: Chips::default(),
         }
     }
 
@@ -453,6 +456,12 @@ impl SelectableText {
         self
     }
 
+    /// Tags in the text. Selecting and copying work on the text itself.
+    pub(crate) fn chips(mut self, chips: Chips) -> Self {
+        self.chips = chips;
+        self
+    }
+
     /// An exact font size and line height, used as they are: the interface
     /// scale is not applied. For text sized by a setting of its own, such as
     /// messages and code; interface text takes [`Self::size`].
@@ -488,6 +497,21 @@ impl SelectableText {
     pub fn monospace(mut self) -> Self {
         self.monospace = true;
         self
+    }
+
+    /// The text as it is drawn, with its runs, font size and line height.
+    fn shown_text(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> (SharedString, Vec<TextRun>, Pixels, Pixels) {
+        let (runs, font_size, line_height) = self.text_params(window, cx);
+        if self.chips.0.is_empty() {
+            return (self.text.clone(), runs, font_size, line_height);
+        }
+        let colors = &cx.theme().colors;
+        let (text, runs) = chips::draw(&self.text, &runs, &self.chips, colors);
+        (text, runs, font_size, line_height)
     }
 
     /// Runs, font size and line height derived from the inherited text style.
@@ -586,10 +610,10 @@ impl SelectableText {
 
     /// Width of the text on one line per hard line break, with its styles.
     pub fn natural_width(&self, window: &mut Window, cx: &App) -> Pixels {
-        let (runs, font_size, line_height) = self.text_params(window, cx);
+        let (text, runs, font_size, line_height) = self.shown_text(window, cx);
         window
             .text_system()
-            .shape_text(self.text.clone(), font_size, &runs, None, None)
+            .shape_text(text, font_size, &runs, None, None)
             .map(|lines| {
                 lines
                     .iter()
@@ -600,17 +624,20 @@ impl SelectableText {
     }
 
     fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> Option<TextLayout> {
-        let (runs, font_size, line_height) = self.text_params(window, cx);
+        let (text, runs, font_size, line_height) = self.shown_text(window, cx);
+        let quotes = self.chips.shown_quotes(&self.quotes);
         let lines = shape_lines(
-            &self.text,
+            &text,
             font_size,
             &runs,
             width,
             self.wrap_when_wider,
-            &self.quotes,
+            &quotes,
             window,
         );
-        Some(TextLayout::new(lines?, line_height).with_quotes(&self.quotes, px(0.)))
+        let mut layout = TextLayout::new(lines?, line_height).with_quotes(&quotes, px(0.));
+        layout.chips = self.chips.clone();
+        Some(layout)
     }
 }
 
@@ -682,11 +709,10 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let (runs, font_size, line_height) = self.text_params(window, cx);
-        let text = self.text.clone();
+        let (text, runs, font_size, line_height) = self.shown_text(window, cx);
         let no_wrap = self.no_wrap;
         let wrap_when_wider = self.wrap_when_wider;
-        let quotes = self.quotes.clone();
+        let quotes = self.chips.shown_quotes(&self.quotes);
         let mut style = Style::default();
         if no_wrap {
             // Natural width; a scrolling parent shows what does not fit.
@@ -862,6 +888,10 @@ impl Element for SelectableText {
         for mark in prepaint.marks.drain(..) {
             window.paint_quad(mark);
         }
+        let mut chips = PaintedChip::all(&layout, bounds, &(px(0.)..layout.height), cx);
+        for pill in chips.iter_mut().flat_map(|chip| chip.pills.drain(..)) {
+            window.paint_quad(pill);
+        }
         for bar in layout.quote_bars() {
             window.paint_quad(fill(bar + origin, cx.theme().colors.border));
         }
@@ -888,6 +918,10 @@ impl Element for SelectableText {
             ) {
                 eprintln!("pi-gpui: failed to paint text: {error}");
             }
+        }
+
+        for chip in chips {
+            chip.paint_icon(window, cx);
         }
 
         // Over the text, so code backgrounds do not hide it.

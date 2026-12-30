@@ -42,6 +42,7 @@ use crate::remote_path;
 use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::sessions;
+use crate::text_input::chips::Chip;
 use crate::text_input::{self, Commands, TextInput};
 use crate::ui::AnimationTicker;
 use crate::ui::prelude::*;
@@ -4414,37 +4415,44 @@ impl ChatView {
                             // The skills the message loads are shown by name;
                             // their instructions are for pi, not for reading.
                             let (skills, body) = sessions::split_skill_blocks(text);
-                            this.when(!skills.is_empty(), |this| {
+                            // Above the text only when it does not name them
+                            // itself: pi takes the one at the start out.
+                            let unnamed: Vec<&str> = skills
+                                .iter()
+                                .copied()
+                                .filter(|skill| !body.contains(&format!("/skill:{skill}")))
+                                .collect();
+                            let chip_colors = colors.chips();
+                            let skill_color = chip_colors.skill;
+                            this.when(!unnamed.is_empty(), |this| {
                                 this.child(
                                     h_flex()
                                         .flex_wrap()
                                         .gap(px(4.))
                                         .when(!body.is_empty(), |this| this.mb(px(6.)))
-                                        .children(skills.iter().map(|skill| {
+                                        .children(unnamed.iter().map(|skill| {
                                             h_flex()
                                                 .h(ui_px(20., cx))
                                                 .px(px(6.))
                                                 .gap(px(4.))
                                                 .rounded(px(4.))
                                                 .border_1()
-                                                .border_color(colors.border_variant)
-                                                .bg(colors.element_background)
+                                                .border_color(skill_color.opacity(0.3))
+                                                .bg(skill_color.opacity(0.12))
+                                                .text_color(skill_color)
                                                 .child(
-                                                    Icon::new(IconName::Sparkle)
-                                                        .size(IconSize::XSmall)
-                                                        .color(Color::Muted),
+                                                    gpui::svg()
+                                                        .path(IconName::Sparkle.path())
+                                                        .size(ui_px(12., cx))
+                                                        .text_color(skill_color),
                                                 )
-                                                .child(
-                                                    Label::new(skill.to_string())
-                                                        .size(LabelSize::XSmall)
-                                                        .color(Color::Muted),
-                                                )
+                                                .child(skill.to_string())
                                         })),
                                 )
                             })
                             .when(!body.is_empty(), |this| {
-                                let display = attachments::display_text(body);
-                                let mention_color = cx.theme().colors.text_accent;
+                                let (display, attached) = attachments::display_parts(body);
+                                let chips = Chip::in_message(&display, &attached, &skills);
                                 let spans = mention::find_mentions(&display)
                                     .into_iter()
                                     .map(|range| {
@@ -4452,8 +4460,7 @@ impl ChatView {
                                         (
                                             range,
                                             crate::selectable::SpanStyle {
-                                                color: Some(mention_color),
-                                                background: Some(mention_color.opacity(0.12)),
+                                                color: Some(chip_colors.file),
                                                 mention: Some(token.into()),
                                                 ..Default::default()
                                             },
@@ -4463,7 +4470,8 @@ impl ChatView {
                                 this.child(
                                     SelectableText::new(key("user"), display, &self.selection)
                                         .spans(spans)
-                                        .quotes(),
+                                        .quotes()
+                                        .chips(chips),
                                 )
                             })
                         }),

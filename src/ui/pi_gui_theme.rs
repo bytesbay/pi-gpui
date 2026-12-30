@@ -6,7 +6,7 @@
 
 use gpui::{Hsla, Rgba, SharedString};
 
-use super::theme::{SyntaxColors, Theme, ThemeColors};
+use super::theme::{ChipColors, SyntaxColors, Theme, ThemeColors};
 
 type Rgb = [f64; 3];
 
@@ -153,9 +153,32 @@ pub fn theme(preset_id: &str, dark: bool) -> Theme {
     let tokens = Tokens::derive(seed, !dark);
     let mut colors = tokens.colors();
     colors.syntax = SyntaxColors::for_pi_gui_preset(preset_id, dark);
+    if preset_id == "ayu" {
+        colors.own_chips = Some(ayu_chips(seed, dark));
+    }
     Theme {
         name: SharedString::new_static(name),
         colors,
+    }
+}
+
+/// Ayu's blue for names, green for what is quoted and purple for constants,
+/// readable as text. Its code here has GitHub's colors, which are not Ayu's.
+fn ayu_chips(seed: &Seed, dark: bool) -> ChipColors {
+    let [file, image, skill, command] = if dark {
+        ["#59c2ff", "#aad94c", "#d2a6ff", seed.accent]
+    } else {
+        ["#399ee6", "#86b300", "#a37acc", seed.accent]
+    }
+    .map(|color| {
+        let (ink, surface) = (parse(seed.ink), parse(seed.surface));
+        hsla(deepen_for_contrast(parse(color), ink, surface, 3.), 1.)
+    });
+    ChipColors {
+        file,
+        image,
+        skill,
+        command,
     }
 }
 
@@ -300,6 +323,7 @@ impl Tokens {
                 hsla(mix(self.main, self.text_strong, 0.035), 1.)
             },
             syntax: SyntaxColors::github_dark(),
+            own_chips: None,
         }
     }
 }

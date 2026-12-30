@@ -275,7 +275,7 @@ pub(super) fn format_insertion(entry: &MentionEntry) -> String {
 }
 
 /// Extracts the path inside a `@path` or `@"path with spaces"` token.
-pub(super) fn parse_mention_path(token: &str) -> &str {
+pub(crate) fn parse_mention_path(token: &str) -> &str {
     let rest = token.strip_prefix('@').unwrap_or(token);
     if let Some(quoted) = rest.strip_prefix('"') {
         quoted.strip_suffix('"').unwrap_or(quoted)

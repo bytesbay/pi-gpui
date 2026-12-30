@@ -39,6 +39,52 @@ pub struct ThemeColors {
     /// Behind fenced code in answers.
     pub code_block_background: Hsla,
     pub syntax: SyntaxColors,
+    /// For themes that have colors of their own for the tags.
+    pub own_chips: Option<ChipColors>,
+}
+
+/// The tags in a message, one color per kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChipColors {
+    pub file: Hsla,
+    pub image: Hsla,
+    pub skill: Hsla,
+    pub command: Hsla,
+}
+
+impl ThemeColors {
+    /// The theme's own, else those its code has that differ from each other.
+    pub fn chips(&self) -> ChipColors {
+        if let Some(chips) = self.own_chips {
+            return chips;
+        }
+        let syntax = &self.syntax;
+        let command = self.text_accent;
+        let file = syntax.string;
+        let other = |used: &[Hsla], colors: [Hsla; 4]| {
+            let free = colors.iter().find(|color| !used.contains(color));
+            *free.unwrap_or(&colors[0])
+        };
+        let skill = other(
+            &[command, file],
+            [
+                syntax.function,
+                syntax.keyword,
+                syntax.constant,
+                syntax.number,
+            ],
+        );
+        let image = other(
+            &[command, file, skill],
+            [syntax.tag, syntax.r#type, syntax.number, syntax.keyword],
+        );
+        ChipColors {
+            file,
+            image,
+            skill,
+            command,
+        }
+    }
 }
 
 /// Code colors, one per scope group (see `highlight.rs`). The palettes are
@@ -262,6 +308,7 @@ impl Theme {
                 info_background: hex(0x0d2f4eff),
                 code_block_background: hex(0x0d1016ff),
                 syntax: SyntaxColors::github_dark(),
+                own_chips: None,
             },
         }
     }
@@ -306,6 +353,7 @@ impl Theme {
                 info_background: hex(0x74ade826),
                 code_block_background: hex(0x282c33ff),
                 syntax: SyntaxColors::github_dark(),
+                own_chips: None,
             },
         }
     }
@@ -370,18 +418,18 @@ fn hex(value: u32) -> Hsla {
 mod tests {
     use super::*;
 
-    /// The message field colors `@files` like this. Skills and commands may
-    /// share a color, a skill has a tag of its own.
     #[test]
-    fn files_differ_from_skills_and_commands_in_every_theme() {
+    fn every_kind_of_tag_has_its_own_color_in_every_theme() {
         let mut themes = vec![Theme::ayu_dark(), Theme::one_dark()];
         for (id, _) in crate::ui::pi_gui_theme::presets() {
             themes.extend([true, false].map(|dark| crate::ui::pi_gui_theme::theme(id, dark)));
         }
         for theme in themes {
-            let colors = &theme.colors;
-            let others = [colors.syntax.function, colors.text_accent, colors.text];
-            assert!(!others.contains(&colors.syntax.string), "{}", theme.name);
+            let chips = theme.colors.chips();
+            let colors = [chips.file, chips.image, chips.skill, chips.command];
+            for (index, color) in colors.iter().enumerate() {
+                assert!(!colors[..index].contains(color), "{}", theme.name);
+            }
         }
     }
 }
