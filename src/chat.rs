@@ -108,6 +108,8 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// Upper bound of pi records applied per UI update, so a burst cannot hold
 /// the foreground thread long enough to delay input.
 const MAX_RECORDS_PER_UPDATE: usize = 256;
+/// Streaming deltas are batched for this long before the next UI update.
+const STREAM_BATCH_WINDOW: Duration = Duration::from_millis(30);
 const LIST_OVERDRAW: f32 = 600.;
 /// Horizontal row padding at scale 1; the fork button sits in the left one.
 const ROW_GUTTER: f32 = 28.;
@@ -6095,7 +6097,12 @@ async fn pump_events(
     cx: &mut AsyncApp,
 ) {
     while let Some(first) = receiver.next().await {
+        let streaming =
+            matches!(&first, JsonlMessage::Record(record) if record["type"] == "message_update");
         let mut batch = vec![first];
+        if streaming {
+            cx.background_executor().timer(STREAM_BATCH_WINDOW).await;
+        }
         while batch.len() < MAX_RECORDS_PER_UPDATE {
             match receiver.try_next() {
                 Ok(Some(message)) => batch.push(message),
