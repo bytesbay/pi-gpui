@@ -1,4 +1,4 @@
-// node --test examples/plugins/subagents/pi-extension.test.mjs
+// node --test tests/plugins/subagents.test.mjs
 //
 // The extension with made-up events of pi-subagents 0.91: no agent is started.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import extension from "./pi-extension.ts";
+import extension from "../../plugins/subagents/pi-extension.ts";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 

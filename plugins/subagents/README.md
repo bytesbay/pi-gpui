@@ -8,20 +8,13 @@ Shows what [pi-subagents](https://github.com/nicobailon/pi-subagents) does: who 
 - What an agent said can be read while it works, copied, or opened in an editor. An agent that is done opens as a session of its own.
 - After a restart the agents of a session come back from its file.
 
-## Install
+The plugin comes with the app. All it needs is pi-subagents in pi (`pi install npm:pi-subagents`). Without it nothing is reported, and the app looks as before.
 
-pi-subagents has to be installed in pi (`pi install npm:pi-subagents`). Then copy this folder to the app's plugin folder and restart the app:
-
-- macOS: `~/Library/Application Support/pi-gpui/plugins/`
-- Linux: `~/.config/pi-gpui/plugins/`
-
-For a project on another machine, copy `pi-extension.ts` to `~/.pi/agent/extensions/subagents-tasks.ts` there: the app does not copy extensions to other machines.
-
-It adds nothing to pi in a terminal. Without pi-subagents it reports nothing, and the app looks as before.
+For a project on another machine, copy `pi-extension.ts` to `~/.pi/agent/extensions/subagents-tasks.ts` there: the app does not copy extensions of plugins to other machines.
 
 ## How it works
 
-`pi-extension.ts` runs in the same pi as pi-subagents. It uses the [event bus protocol](https://github.com/nicobailon/pi-subagents/blob/main/docs/extension-api.md) pi-subagents has for other extensions, version 1: it asks for `status` when an event says that something changed, and sends `stop` and `steer`. The tasks go to the app through [`pi-gpui:tasks`](../../../docs/PLUGINS.md#background-tasks). It starts no agents and writes no files.
+`pi-extension.ts` runs in the same pi as pi-subagents. It uses the [event bus protocol](https://github.com/nicobailon/pi-subagents/blob/main/docs/extension-api.md) pi-subagents has for other extensions, version 1: it asks for `status` when an event says that something changed, and sends `stop` and `steer`. The tasks go to the app through [`pi-gpui:tasks`](../../docs/PLUGINS.md#background-tasks). It starts no agents and writes no files.
 
 Made for pi-subagents 0.91. Limits:
 
@@ -32,7 +25,7 @@ Made for pi-subagents 0.91. Limits:
 ## Test
 
 ```sh
-node --test examples/plugins/subagents/pi-extension.test.mjs
+node --test tests/plugins/subagents.test.mjs
 ```
 
 It needs Node 22.18 or newer and uses made-up events, so no agent runs.

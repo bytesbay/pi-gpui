@@ -19,7 +19,7 @@ A plugin is a folder with `plugin.json` and a program written in any language. T
 The app looks for plugins in:
 
 1. `~/Library/Application Support/pi-gpui/plugins/<plugin>/` (on Linux `~/.config/pi-gpui/plugins/<plugin>/`);
-2. `Contents/Resources/plugins/` in the app bundle (on Linux `share/pi-gpui/plugins/` in `pi-gpui.app`), or `plugins/` in the repository when run from a build (built-in plugins; none ship today).
+2. `Contents/Resources/plugins/` in the app bundle (on Linux `share/pi-gpui/plugins/` in `pi-gpui.app`), or `plugins/` in the repository when run from a build (built-in plugins; [Subagents](../plugins/subagents) is one).
 
 Later, plugins will be installable as pi packages (`pi install`): a plugin folder inside the package, referenced by our key in the package manifest.
 
@@ -236,7 +236,7 @@ pi.events.on("pi-gpui:task-action", (order) => {
 
 `session` lets the person read what the task said, also while it works. The app reads the file only when it is a `.jsonl` file in the folder of the session that reports it, `…/<session>/` next to `…/<session>.jsonl`, after following links. For sessions kept elsewhere use [session links](#session-links).
 
-The [Subagents plugin](../examples/plugins/subagents) is a complete example: it shows the agents of pi-subagents.
+The [Subagents plugin](../plugins/subagents), which comes with the app, is a complete example: it shows the agents of pi-subagents.
 
 ### Settings
 
