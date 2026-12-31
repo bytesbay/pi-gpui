@@ -138,14 +138,21 @@ export default function (pi: any) {
 		}, 250);
 	};
 
-	liveUnsubs.push(
-		pi.events.on("subagents:rpc:v1:ready", () => {
-			if (liveCtx) scheduleLive(liveCtx);
-		}),
-		pi.events.on("subagent:jobs-changed", () => {
-			if (liveCtx) scheduleLive(liveCtx);
-		}),
-	);
+	// Subscription is idempotent: session_shutdown tears it down, and a
+	// shutdown path that ever runs without pi re-executing the extension
+	// would otherwise leave live status silent for the process lifetime.
+	const ensureLiveListeners = () => {
+		if (liveUnsubs.length) return;
+		liveUnsubs.push(
+			pi.events.on("subagents:rpc:v1:ready", () => {
+				if (liveCtx) scheduleLive(liveCtx);
+			}),
+			pi.events.on("subagent:jobs-changed", () => {
+				if (liveCtx) scheduleLive(liveCtx);
+			}),
+		);
+	};
+	ensureLiveListeners();
 
 	pi.on("session_shutdown", () => {
 		for (const unsubscribe of liveUnsubs) unsubscribe();
@@ -153,15 +160,16 @@ export default function (pi: any) {
 		if (liveTimer) clearTimeout(liveTimer);
 		liveTimer = undefined;
 		// Anything still awaiting its reply must not republish after this.
+		// The app keeps the last snapshot when a status is unparseable by
+		// design, so clearing the status here would do nothing; the next
+		// session_start re-subscribes and republishes.
 		liveGen += 1;
-		try {
-			liveCtx?.ui?.setStatus(LIVE_STATUS_KEY, "");
-		} catch {}
 		liveCtx = undefined;
 	});
 
 	pi.on("session_start", (_event: unknown, ctx: any) => {
 		publish(ctx);
+		ensureLiveListeners();
 		liveCtx = ctx;
 		scheduleLive(ctx);
 	});
