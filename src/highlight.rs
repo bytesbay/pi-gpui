@@ -3,7 +3,7 @@
 //! `SyntaxColors`, mapped from TextMate scopes the way editor themes do.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -88,7 +88,7 @@ pub fn highlight_diff(text: &str, colors: &ThemeColors) -> DiffHighlights {
     )
         .hash(&mut hasher);
     let key = hasher.finish();
-    if let Some(cached) = DIFF_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(cached) = DIFF_CACHE.with(|cache| cache.borrow().get(key)) {
         return cached;
     }
     let mut spans = Vec::new();
@@ -104,13 +104,7 @@ pub fn highlight_diff(text: &str, colors: &ThemeColors) -> DiffHighlights {
         offset += len;
     }
     let spans = Rc::new(spans);
-    DIFF_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, spans.clone());
-    });
+    DIFF_CACHE.with(|cache| cache.borrow_mut().insert(key, spans.clone()));
     spans
 }
 
@@ -159,9 +153,40 @@ pub fn preload() {
     });
 }
 
+struct Cache<T> {
+    entries: HashMap<u64, T>,
+    order: VecDeque<u64>,
+}
+
+impl<T: Clone> Cache<T> {
+    fn get(&self, key: u64) -> Option<T> {
+        self.entries.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, value: T) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.entries.entry(key) {
+            entry.insert(value);
+            return;
+        }
+        if self.entries.len() >= CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key);
+        self.entries.insert(key, value);
+    }
+}
+
 thread_local! {
-    static CACHE: RefCell<HashMap<u64, Highlights>> = RefCell::new(HashMap::new());
-    static DIFF_CACHE: RefCell<HashMap<u64, DiffHighlights>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<Cache<Highlights>> = RefCell::new(Cache {
+        entries: HashMap::new(),
+        order: VecDeque::new(),
+    });
+    static DIFF_CACHE: RefCell<Cache<DiffHighlights>> = RefCell::new(Cache {
+        entries: HashMap::new(),
+        order: VecDeque::new(),
+    });
 }
 
 /// Colored ranges for `code`, or `None` for unknown languages. Results are
@@ -175,17 +200,11 @@ pub fn highlight(code: &str, language: Option<&str>, colors: &SyntaxColors) -> O
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (code, language, colors.keyword.to_string()).hash(&mut hasher);
     let key = hasher.finish();
-    if let Some(cached) = CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(cached) = CACHE.with(|cache| cache.borrow().get(key)) {
         return Some(cached);
     }
     let highlights = Rc::new(compute(code, language, colors)?);
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, highlights.clone());
-    });
+    CACHE.with(|cache| cache.borrow_mut().insert(key, highlights.clone()));
     Some(highlights)
 }
 
@@ -401,5 +420,21 @@ mod tests {
             Some((colors.success, Some(colors.success.opacity(0.12))))
         );
         assert_eq!(style_of("context"), None);
+    }
+
+    #[test]
+    fn cache_evicts_the_oldest_entry() {
+        let mut cache = Cache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        };
+        for key in 0..CACHE_LIMIT as u64 {
+            cache.insert(key, key);
+        }
+        cache.insert(CACHE_LIMIT as u64, 999);
+        assert_eq!(cache.get(0), None);
+        assert_eq!(cache.get(1), Some(1));
+        assert_eq!(cache.get(CACHE_LIMIT as u64), Some(999));
+        assert_eq!(cache.entries.len(), CACHE_LIMIT);
     }
 }
