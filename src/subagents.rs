@@ -431,6 +431,10 @@ fn tasks_from_args(args: &Value) -> Option<Vec<String>> {
                 .unwrap_or_default()
                 .to_string()
         })
+        // An entry without a string task stands for "no task yet", not for
+        // a task that says nothing: the card hides it and the chips must
+        // hide it too, or the two disagree.
+        .filter(|task| !task.is_empty())
         .collect::<Vec<_>>();
     (!tasks.is_empty()).then_some(tasks)
 }
