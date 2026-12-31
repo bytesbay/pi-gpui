@@ -104,7 +104,12 @@ pub struct SubagentChild {
 impl SubagentChild {
     fn usage_tokens(usage: &Value) -> u64 {
         let part = |key: &str| usage[key].as_u64().unwrap_or_default();
-        part("input") + part("output") + part("cacheRead") + part("cacheWrite")
+        // Saturating: the numbers come from session files and RPC JSON,
+        // and a corrupt one must not panic the card in a debug build.
+        part("input")
+            .saturating_add(part("output"))
+            .saturating_add(part("cacheRead"))
+            .saturating_add(part("cacheWrite"))
     }
 }
 
@@ -121,7 +126,10 @@ pub struct SubagentRun {
 impl SubagentRun {
     /// Tokens across every child, for the footer of a multi-child run.
     pub fn total_tokens(&self) -> u64 {
-        self.children.iter().map(|child| child.tokens).sum()
+        self.children
+            .iter()
+            .map(|child| child.tokens)
+            .fold(0u64, u64::saturating_add)
     }
 }
 
