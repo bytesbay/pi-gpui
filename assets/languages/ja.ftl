@@ -80,9 +80,7 @@ titlebar-close = 閉じる
 panel-projects = プロジェクト
 panel-files = ファイル
 panel-changes = 変更
-panel-runs = ラン
-runs-empty = バックグラウンドランはありません
-runs-finished = 完了 · { $count }
+panel-tasks = タスク
 
 ## タブとサイドバー
 
@@ -465,8 +463,6 @@ log-lines = { $count ->
 log-loading = 全体ログを読み込み中…
 log-file-gone = 全体ログはありません（{ $error }）。これは pi が報告した内容です。
 log-showing-the-end = 最後の 16 MB を表示中。残り { $megabytes } MB はログファイルにあります。
-log-cut-head = このセッションの最初の 16 MB を表示中。残り { $megabytes } MB は表示されません。
-log-child-gone = 子セッションを読み取れません（{ $error }）。
 log-live = ライブ: 最新の出力（pi は最大 2,000 行または 50 KB を送信）。コマンド終了時に全体ログがここで開きます。
 log-cut-and-gone = pi がこの出力を切り詰め、全体ログファイルもありません。
 log-no-output-yet = まだ出力はありません…
@@ -476,7 +472,6 @@ log-call = 呼び出し
 log-output = 出力
 log-copy-the-call = 呼び出しをコピー
 log-open-in-editor = エディターで開く
-log-follow-toggle = 最新の行を追従
 log-close = 閉じる
 
 ## チャット: ツール呼び出し内の他セッションへのリンク
@@ -723,10 +718,6 @@ settings-send-key-about = 「pi と同じ」は pi のフォルダーの keybind
 settings-send-key-pi = pi と同じ
 settings-status-bar = ステータスバー
 settings-status-bar-about = ウインドウ下部のバー。モデル、コンテキスト、プランの上限を表示します。
-settings-yes = 有効
-settings-no = 無効
-settings-notify-runs = バックグラウンドランの通知
-settings-notify-runs-about = 分割されたランが完了・失敗・停止したときにトランスクリプトへ通知を表示する。
 settings-status-bar-show = 表示
 settings-status-bar-hide = 非表示
 settings-fonts = フォント
@@ -1053,28 +1044,34 @@ terminal-add-to-message = メッセージに追加
 terminal-needs-session = 先にセッションを開いてください。テキストはそのメッセージに入ります。
 terminal-ended = シェルがコード { $code } で終了しました。
 terminal-failed = ターミナルを起動できませんでした: { $error }
-# pi-subagents 実行の委譲カード：子エージェントを1行ずつ表示。
-subagent-status-pending = 待機中
-subagent-status-running = 実行中
-subagent-status-completed = 完了
-subagent-status-failed = 失敗
-subagent-status-paused = 一時停止
-subagent-status-stopped = 停止済み
-subagent-status-detached = 切り離し
-subagent-tool-count = { $count ->
-   *[other] ツール { $count } 個
+
+## Background tasks that extensions report
+
+task-pending = 待機中
+task-running = 実行中
+task-paused = 一時停止中
+task-done = 完了
+task-failed = 失敗
+task-stopped = 停止済み
+task-stop = 停止
+task-message = メッセージを送る
+task-strip-title = バックグラウンドタスク · { $count }
+task-show-all = すべて表示
+task-none = タスクはまだありません。
+task-tool-calls = { $count ->
+   *[other] ツール呼び出し { $count } 回
 }
-subagent-run-total = { $count ->
-   *[other] 子エージェント { $count } 件 · { $tokens } トークン
-}
-subagent-strip-title = バックグラウンド実行
-subagent-strip-stop = このバックグラウンド実行を停止
-subagent-strip-steer = このバックグラウンド実行にメッセージで指示
-subagent-child-open = 子エージェントの記録を開く
-subagent-story-open = ストーリー全体（親とレーン）を開く
-subagent-steer-banner = { $agent } を操縦中 — メッセージを入力；Enter で送信、Esc でキャンセル
-subagent-steer-cancel = 操縦を中止
-subagent-steer-lane = レーン { $n }
-subagent-run-finished = { $agent } が完了
-subagent-run-failed = { $agent } が失敗
-subagent-run-stopped = { $agent } が停止
+task-tokens = { $tokens } トークン
+task-read = 実行内容を読む
+task-message-placeholder = 伝えたいことは？
+task-message-to = { $task } へのメッセージ
+task-message-too-late = { $task } はもうメッセージを受け付けません（{ $state }）。入力した文章はそのまま残っています。
+task-message-gone = { $task } はもうありません。入力した文章はそのまま残っています。
+task-message-close = 送らずに閉じる
+task-message-send = 送信
+task-reading = セッションを読み込み中…
+task-open-session = セッションを開く
+task-copy = すべてコピー
+task-session-none = 読むものはまだありません。
+task-session-outside = このファイルはこのセッションのものではないため、表示しません。
+task-session-unreadable = セッションを読み込めません：{ $error }

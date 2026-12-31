@@ -78,9 +78,7 @@ titlebar-close = Закрити
 panel-projects = Проєкти
 panel-files = Файли
 panel-changes = Зміни
-panel-runs = Запуски
-runs-empty = Немає фонових запусків
-runs-finished = Завершені · { $count }
+panel-tasks = Завдання
 
 ## Tabs and the sidebar
 
@@ -483,8 +481,6 @@ log-lines = { $count ->
 log-loading = Завантаження повного логу…
 log-file-gone = Повного логу більше немає ({ $error }); це те, що передав pi.
 log-showing-the-end = Показано останні 16 МБ; ще { $megabytes } МБ є у файлі логу.
-log-cut-head = Показано перші 16 МБ сеансу; решта { $megabytes } МБ не показана.
-log-child-gone = Сесія дитини не читається ({ $error }).
 log-live = У реальному часі: найсвіжіший вивід (pi передає до 2000 рядків або 50 КБ). Повний лог відкриється тут, коли команда завершиться.
 log-cut-and-gone = pi обрізав цей вивід, а файлу з повним логом більше немає.
 log-no-output-yet = Виводу поки немає…
@@ -494,7 +490,6 @@ log-call = Виклик
 log-output = Вивід
 log-copy-the-call = Копіювати виклик
 log-open-in-editor = Відкрити в редакторі
-log-follow-toggle = Слідувати за найновішими рядками
 log-close = Закрити
 
 ## Chat: links to other sessions in a tool call
@@ -756,10 +751,6 @@ settings-send-key-about = «Як у pi» бере клавіші з keybindings.
 settings-send-key-pi = Як у pi
 settings-status-bar = Нижній рядок
 settings-status-bar-about = Рядок унизу вікна: модель, її контекст і ліміти підписки.
-settings-yes = Увімк
-settings-no = Вимк
-settings-notify-runs = Повідомлення про фонові запуски
-settings-notify-runs-about = Показувати повідомлення в транскрипції, коли від'єднаний запуск завершиться, зазнати помилки або зупиниться.
 settings-status-bar-show = Показувати
 settings-status-bar-hide = Сховати
 settings-fonts = Шрифти
@@ -1091,32 +1082,36 @@ terminal-add-to-message = Додати до повідомлення
 terminal-needs-session = Спершу відкрийте сесію. Текст потрапить до її повідомлення.
 terminal-ended = Оболонка завершилася з кодом { $code }.
 terminal-failed = Не вдалося запустити термінал: { $error }
-# Картка делегування запуску pi-subagents: по одному рядку на кожного дочірнього агента.
-subagent-status-pending = очікує
-subagent-status-running = виконується
-subagent-status-completed = виконано
-subagent-status-failed = не вдалося
-subagent-status-paused = призупинено
-subagent-status-stopped = зупинено
-subagent-status-detached = відокремлено
-subagent-tool-count = { $count ->
-    [one] { $count } інструмент
-    [few] { $count } інструменти
-   *[many] { $count } інструментів
+
+## Background tasks that extensions report
+
+task-pending = чекає
+task-running = працює
+task-paused = на паузі
+task-done = готово
+task-failed = не вдалося
+task-stopped = зупинено
+task-stop = Зупинити
+task-message = Надіслати повідомлення
+task-strip-title = Фонові завдання · { $count }
+task-show-all = Показати всі
+task-none = Завдань поки немає.
+task-tool-calls = { $count ->
+    [one] { $count } виклик
+    [few] { $count } виклики
+   *[many] { $count } викликів
 }
-subagent-run-total = { $count ->
-    [one] { $count } дочірній агент · { $tokens } токенів
-    [few] { $count } дочірні агенти · { $tokens } токенів
-   *[many] { $count } дочірніх агентів · { $tokens } токенів
-}
-subagent-strip-title = Фонові запуски
-subagent-strip-stop = Зупинити цей фоновий запуск
-subagent-strip-steer = Керувати цим фоновим запуском повідомленням
-subagent-child-open = Відкрити журнал дочірнього агента
-subagent-story-open = Відкрити всю історію: батьківський запис і гілки
-subagent-steer-banner = Керування { $agent } — введіть повідомлення; Enter надсилає, Esc скасовує
-subagent-steer-cancel = Скасувати керування
-subagent-steer-lane = смуга { $n }
-subagent-run-finished = { $agent } завершено
-subagent-run-failed = { $agent } зазнав помилки
-subagent-run-stopped = { $agent } зупинено
+task-tokens = токенів: { $tokens }
+task-read = Прочитати, що було зроблено
+task-message-placeholder = Що йому потрібно знати?
+task-message-to = Повідомлення для { $task }
+task-message-too-late = { $task } більше не приймає повідомлень ({ $state }). Текст лишився тут.
+task-message-gone = Завдання { $task } вже немає. Текст лишився тут.
+task-message-close = Закрити без надсилання
+task-message-send = Надіслати
+task-reading = Читаю сесію…
+task-open-session = Відкрити сесію
+task-copy = Скопіювати все
+task-session-none = Поки нема чого читати.
+task-session-outside = Цей файл не належить до поточної сесії, тому він не показаний.
+task-session-unreadable = Не вдалося прочитати сесію: { $error }

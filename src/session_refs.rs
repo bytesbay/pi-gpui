@@ -197,24 +197,26 @@ pub fn copy_path(session: &SessionRef) -> PathBuf {
         .join(name)
 }
 
+/// What was said in the session `file`, its newest `limit` bytes. Blocking.
+pub fn transcript(file: &Path, limit: usize) -> Result<String> {
+    let Some((host, there)) = remote_path::split(file) else {
+        return pi_gpui_host::transcript::read(file, limit);
+    };
+    let request = json!({ "path": there, "limit": limit });
+    match machine::get(host).request("sessions.transcript", request) {
+        Ok(answer) => Ok(answer["text"].as_str().unwrap_or_default().to_string()),
+        Err(failure) if failure.code == "unknown_method" => {
+            let bytes = place::read(file, OLD_HOST_BYTES)?;
+            pi_gpui_host::transcript::from_lines(BufReader::new(&bytes[..]), limit)
+        }
+        Err(failure) => Err(failure.into()),
+    }
+}
+
 /// Writes the copy of the session `file` to `to`, for a pi that runs in
 /// `reader`. Blocking.
 pub fn write_copy(file: &Path, to: &Path, reader: &Path) -> Result<()> {
-    let transcript = match remote_path::split(file) {
-        None => pi_gpui_host::transcript::read(file, TRANSCRIPT_BYTES)?,
-        Some((host, there)) => {
-            let request = json!({ "path": there, "limit": TRANSCRIPT_BYTES });
-            match machine::get(host).request("sessions.transcript", request) {
-                Ok(answer) => answer["text"].as_str().unwrap_or_default().to_string(),
-                Err(failure) if failure.code == "unknown_method" => {
-                    let bytes = place::read(file, OLD_HOST_BYTES)?;
-                    let lines = BufReader::new(&bytes[..]);
-                    pi_gpui_host::transcript::from_lines(lines, TRANSCRIPT_BYTES)?
-                }
-                Err(failure) => return Err(failure.into()),
-            }
-        }
-    };
+    let transcript = transcript(file, TRANSCRIPT_BYTES)?;
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let (title, id) = parse_name(&name).unwrap_or_default();
     let title = shown_title(title);

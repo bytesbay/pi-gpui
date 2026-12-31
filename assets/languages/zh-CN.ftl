@@ -78,9 +78,7 @@ titlebar-close = 关闭
 panel-projects = 项目
 panel-files = 文件
 panel-changes = 更改
-panel-runs = 运行
-runs-empty = 没有后台运行
-runs-finished = 已完成 · { $count }
+panel-tasks = 任务
 
 ## Tabs and the sidebar
 
@@ -450,8 +448,6 @@ log-lines = { $count } 行
 log-loading = 正在加载完整日志…
 log-file-gone = 完整日志已不存在（{ $error }）；这里是 pi 返回的内容。
 log-showing-the-end = 显示最后 16 MB；日志文件中还有 { $megabytes } MB。
-log-cut-head = 显示会话的前 16 MB；其余 { $megabytes } MB 未显示。
-log-child-gone = 子会话无法读取（{ $error }）。
 log-live = 实时：最新的输出（pi 最多发送 2000 行或 50 KB）。命令结束后，完整日志会在这里打开。
 log-cut-and-gone = pi 截断了这段输出，而完整日志文件已不存在。
 log-no-output-yet = 还没有输出…
@@ -461,7 +457,6 @@ log-call = 调用
 log-output = 输出
 log-copy-the-call = 复制调用内容
 log-open-in-editor = 在编辑器中打开
-log-follow-toggle = 跟随最新行
 log-close = 关闭
 
 ## Chat: links to other sessions in a tool call
@@ -696,10 +691,6 @@ settings-send-key-about = “与 pi 相同”使用 pi 文件夹中 keybindings.
 settings-send-key-pi = 与 pi 相同
 settings-status-bar = 状态栏
 settings-status-bar-about = 窗口底部的状态栏，显示模型、上下文和套餐限额。
-settings-yes = 开
-settings-no = 关
-settings-notify-runs = 后台运行通知
-settings-notify-runs-about = 脱离的运行完成、失败或停止时在转录中显示通知。
 settings-status-bar-show = 显示
 settings-status-bar-hide = 隐藏
 settings-fonts = 字体
@@ -1007,28 +998,34 @@ terminal-add-to-message = 添加到消息
 terminal-needs-session = 请先打开一个会话，文本会放入它的消息中。
 terminal-ended = Shell 已退出，代码为 { $code }。
 terminal-failed = 无法启动终端：{ $error }
-# pi-subagents 运行的委派卡片：每个子代理一行。
-subagent-status-pending = 等待中
-subagent-status-running = 运行中
-subagent-status-completed = 已完成
-subagent-status-failed = 失败
-subagent-status-paused = 已暂停
-subagent-status-stopped = 已停止
-subagent-status-detached = 已分离
-subagent-tool-count = { $count ->
-   *[other] { $count } 个工具
+
+## Background tasks that extensions report
+
+task-pending = 等待中
+task-running = 运行中
+task-paused = 已暂停
+task-done = 已完成
+task-failed = 失败
+task-stopped = 已停止
+task-stop = 停止
+task-message = 发送消息
+task-strip-title = 后台任务 · { $count }
+task-show-all = 显示全部
+task-none = 还没有任务。
+task-tool-calls = { $count ->
+   *[other] { $count } 次工具调用
 }
-subagent-run-total = { $count ->
-   *[other] { $count } 个子代理 · { $tokens } token
-}
-subagent-strip-title = 后台运行
-subagent-strip-stop = 停止这个后台运行
-subagent-strip-steer = 用一条消息引导这个后台运行
-subagent-child-open = 打开子代理的记录
-subagent-story-open = 打开完整过程（父代理与各分支）
-subagent-steer-banner = 正在引导 { $agent } —— 输入消息；回车发送，Esc 取消
-subagent-steer-cancel = 停止引导
-subagent-steer-lane = 通道 { $n }
-subagent-run-finished = { $agent } 已完成
-subagent-run-failed = { $agent } 失败
-subagent-run-stopped = { $agent } 已停止
+task-tokens = { $tokens } 个 token
+task-read = 查看它做了什么
+task-message-placeholder = 想告诉它什么？
+task-message-to = 发给 { $task } 的消息
+task-message-too-late = { $task } 不再接收消息（{ $state }）。你输入的内容仍保留在这里。
+task-message-gone = { $task } 已不存在。你输入的内容仍保留在这里。
+task-message-close = 关闭但不发送
+task-message-send = 发送
+task-reading = 正在读取会话…
+task-open-session = 打开会话
+task-copy = 全部复制
+task-session-none = 还没有可读的内容。
+task-session-outside = 该文件不属于此会话，因此不会显示。
+task-session-unreadable = 无法读取会话：{ $error }

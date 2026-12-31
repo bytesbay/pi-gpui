@@ -89,9 +89,7 @@ titlebar-close = Close
 panel-projects = Projects
 panel-files = Files
 panel-changes = Changes
-panel-runs = Runs
-runs-empty = No background runs
-runs-finished = Finished · { $count }
+panel-tasks = Tasks
 
 ## Tabs and the sidebar
 
@@ -485,8 +483,6 @@ log-lines = { $count ->
 log-loading = Loading the full log…
 log-file-gone = The full log is gone ({ $error }); this is what pi reported.
 log-showing-the-end = Showing the last 16 MB; { $megabytes } MB more are in the log file.
-log-cut-head = Showing the first 16 MB of this session; the rest, { $megabytes } MB, is not shown.
-log-child-gone = The child's session is not readable ({ $error }).
 log-live = Live: the newest output (pi sends up to 2,000 lines or 50 KB). The full log opens here when the command ends.
 log-cut-and-gone = pi cut this output, and its full log file is gone.
 log-no-output-yet = No output yet…
@@ -496,7 +492,6 @@ log-call = Call
 log-output = Output
 log-copy-the-call = Copy the call
 log-open-in-editor = Open in editor
-log-follow-toggle = Follow the newest lines
 log-close = Close
 
 ## Chat: links to other sessions in a tool call
@@ -756,10 +751,6 @@ settings-send-key-about = "As in pi" takes the keys from keybindings.json in pi'
 settings-send-key-pi = As in pi
 settings-status-bar = Status bar
 settings-status-bar-about = The bar at the bottom with the model, its context and the limits of your plan.
-settings-yes = On
-settings-no = Off
-settings-notify-runs = Background run notices
-settings-notify-runs-about = Show a notice in the transcript when a detached run finishes, fails or is stopped.
 settings-status-bar-show = Show
 settings-status-bar-hide = Hide
 settings-fonts = Fonts
@@ -1089,30 +1080,35 @@ terminal-add-to-message = Add to message
 terminal-needs-session = Open a session first. The text goes into its message.
 terminal-ended = The shell ended with code { $code }.
 terminal-failed = Could not start the terminal: { $error }
-# The delegation card of a pi-subagents run: one row per child agent.
-subagent-status-pending = waiting
-subagent-status-running = running
-subagent-status-completed = done
-subagent-status-failed = failed
-subagent-status-paused = paused
-subagent-status-stopped = stopped
-subagent-status-detached = detached
-subagent-tool-count = { $count ->
-    [one] { $count } tool
-   *[other] { $count } tools
+
+## Background tasks that extensions report
+
+task-pending = waiting
+task-running = running
+task-paused = paused
+task-done = done
+task-failed = failed
+task-stopped = stopped
+task-stop = Stop
+task-message = Send a message
+task-strip-title = Background tasks · { $count }
+task-show-all = Show all
+task-none = No tasks yet.
+task-tool-calls = { $count ->
+    [one] { $count } tool call
+   *[other] { $count } tool calls
 }
-subagent-run-total = { $count ->
-    [one] { $count } child · { $tokens } tokens
-   *[other] { $count } children · { $tokens } tokens
-}
-subagent-strip-title = Background runs
-subagent-strip-stop = Stop this background run
-subagent-strip-steer = Steer this background run with a message
-subagent-child-open = Open the child's transcript
-subagent-story-open = Open the whole story, parent and lanes
-subagent-steer-banner = Steering { $agent } — type your message; Enter sends it, Esc cancels
-subagent-steer-cancel = Stop steering
-subagent-steer-lane = lane { $n }
-subagent-run-finished = { $agent } finished
-subagent-run-failed = { $agent } failed
-subagent-run-stopped = { $agent } stopped
+task-tokens = { $tokens } tokens
+task-read = Read what it did
+task-message-placeholder = What should it know?
+task-message-to = Message to { $task }
+task-message-too-late = { $task } takes no more messages ({ $state }). Your text is still here.
+task-message-gone = { $task } is not there any more. Your text is still here.
+task-message-close = Close without sending
+task-message-send = Send
+task-reading = Reading the session…
+task-open-session = Open the session
+task-copy = Copy everything
+task-session-none = Nothing to read yet.
+task-session-outside = This file is not one of this session’s, so it is not shown.
+task-session-unreadable = The session cannot be read: { $error }

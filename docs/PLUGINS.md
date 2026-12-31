@@ -182,6 +182,62 @@ After `pi-gpui:section:` comes a name of your own, so sections of several plugin
 
 In a terminal pi shows such a status as text, so report only when `ctx.mode === "rpc"`. The [Usage limits plugin](../examples/plugins/usage-limits) does this for Claude, ChatGPT and OpenRouter.
 
+### Background tasks
+
+Work that goes on next to the answer, such as other agents, can be shown as tasks. A pi extension reports them:
+
+```ts
+ctx.ui.setStatus("pi-gpui:tasks:my-plugin", JSON.stringify({
+  title: "Agents",
+  tasks: [{
+    id: "run-1",
+    title: "scout",
+    description: "Find where the login is wired",
+    state: "running",
+    activity: "read src/auth.rs",
+    callId: toolCallId,
+    background: true,
+    toolCalls: 3,
+    session: childSessionFile,
+    actions: [{ id: "steer", kind: "message" }, { id: "halt", kind: "stop" }],
+  }],
+}));
+```
+
+The app draws a line for each task in the row of its tool call, a list of the running ones with `background` above the message field, and all of them in the Tasks panel on the right. The panel is there only while an extension of an open session reports tasks, even an empty list. The app itself knows no kind of task and starts none.
+
+| Task field | Meaning |
+|---|---|
+| `id` | required, unique in the report, tasks inside others included |
+| `title` | required, a word or two: who does it |
+| `state` | required: `pending`, `running`, `paused`, `done`, `failed` or `stopped`. A task in another state is left out |
+| `description` | what it was asked to do |
+| `activity` | what it does right now, shown while it is not over |
+| `error` | why it `failed` |
+| `callId` | the id of the tool call that started it |
+| `background` | it goes on after its tool call. Default `false` |
+| `toolCalls`, `tokens`, `durationMs` | numbers, shown when they are not 0 |
+| `session` | its own session file, see below |
+| `actions` | what the person can do with it while it is not over: `{ id, kind, title? }`. `kind` is `stop`, or `message`, which asks for a text first. `title` replaces the app's own words |
+| `tasks` | the tasks it consists of, one level deep |
+
+Each report replaces the one before, so send all tasks every time; `undefined` takes them away. Report changes, not every token: a few times a second is plenty. The app shows the first 100 tasks and the first 50 inside each, and cuts long texts. A report it cannot read is ignored, and the last one stays. Tasks belong to the session whose pi reported them. When that pi ends or reloads they are gone until the extension reports again (`session_start` is a good moment). In a terminal pi shows a status as text, so report only when `ctx.mode === "rpc"`.
+
+When the person uses an action, the extension gets an event in pi:
+
+```ts
+pi.events.on("pi-gpui:task-action", (order) => {
+  if (order.source !== "my-plugin") return; // what follows "pi-gpui:tasks:"
+  order.respond(stopAgent(order.task)); // a promise; if it fails, the person sees why
+});
+```
+
+`order` has `source`, `task` (its `id`), `action` (its `id`) and `text` for a message. Call `respond` right away. The button stays off until the promise ends. That something was stopped shows only when the next report says so.
+
+`session` lets the person read what the task said, also while it works. The app reads the file only when it is a `.jsonl` file in the folder of the session that reports it, `…/<session>/` next to `…/<session>.jsonl`, after following links. For sessions kept elsewhere use [session links](#session-links).
+
+The [Subagents plugin](../examples/plugins/subagents) is a complete example: it shows the agents of pi-subagents.
+
 ### Settings
 
 A plugin declares its settings in the manifest; the Settings page shows them in a group named after the plugin, and settings.json stores them as top-level `"<plugin id>.<key>"` values (`"remote-mcp.port": 7319`), so they can be edited by hand like any other setting.

@@ -34,7 +34,6 @@ use crate::plugins::{
 use crate::remote_path;
 use crate::session_refs::{self, KnownSessions, SessionRef};
 use crate::sessions::{self, SessionSummary};
-use crate::subagents;
 use crate::settings::{
     self, AutoUpdate, BuiltinTheme, FileTabsPlacement, SendKey, Settings, StatusBar, ThemeChoice,
     ThemeMode,
@@ -548,8 +547,6 @@ pub struct HubView {
     /// The Settings tab, once opened: it stays in the tab bar, with its
     /// fields and scroll position, until it is closed.
     settings_page: Option<SettingsPage>,
-    /// The finished-runs list in the runs panel, once opened.
-    runs_finished_open: bool,
     /// Model providers on the Settings page (logging pi in), once opened.
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
@@ -625,35 +622,6 @@ pub struct HubView {
     saves: u64,
     newest_save: Arc<Mutex<u64>>,
     animation: AnimationTicker,
-}
-
-/// Whether a run's state says the runner is still working on it.
-fn run_is_live(state: &str) -> bool {
-    subagents::run_state_is_live(state)
-}
-
-/// The mark a run row wears: a spinner while the runner works, a dash once
-/// it has settled, and a red dash for the runs that ended badly.
-fn run_mark(state: &str) -> AnyElement {
-    if run_is_live(state) {
-        Spinner::new()
-            .size(IconSize::XSmall)
-            .color(Color::Accent)
-            .into_any_element()
-    } else if matches!(
-        subagents::status_from_state(state),
-        subagents::Status::Failed | subagents::Status::Stopped
-    ) {
-        Icon::new(IconName::Dash)
-            .size(IconSize::XSmall)
-            .color(Color::Error)
-            .into_any_element()
-    } else {
-        Icon::new(IconName::Dash)
-            .size(IconSize::XSmall)
-            .color(Color::Muted)
-            .into_any_element()
-    }
 }
 
 impl HubView {
@@ -895,7 +863,6 @@ impl HubView {
             command_held: false,
             sidebar_scroll: ScrollHandle::new(),
             settings_page: None,
-            runs_finished_open: false,
             providers: None,
             pending_login: None,
             pending_reload: None,
@@ -2871,7 +2838,8 @@ impl HubView {
                 self.report_session_state(&chat, cx);
                 cx.notify();
             }
-            ChatEvent::UsageChanged => cx.notify(),
+            ChatEvent::UsageChanged | ChatEvent::TasksChanged => cx.notify(),
+            ChatEvent::ShowTasks => self.show_panel(PanelKind::Tasks, cx),
             ChatEvent::Login { provider } => {
                 // The accounts of the agent folder this chat's pi uses.
                 let key = self.setup_key(chat.read(cx).workspace(), cx);
@@ -3075,15 +3043,10 @@ impl HubView {
             || !self.reloading.is_empty()
             || self.opening_session.is_some()
             || self.plugins.read(cx).has_busy_status()
-            || self
-                .active_chat()
-                .map(|chat| {
-                    chat.read(cx)
-                        .background_runs()
-                        .iter()
-                        .any(|run| run.is_live())
-                })
-                .unwrap_or(false)
+            || self.docks.is_visible(PanelKind::Tasks)
+                && active_chat
+                    .as_ref()
+                    .is_some_and(|chat| chat.read(cx).live_tasks() > 0)
             || self.workspaces.iter().any(|entry| {
                 entry.refreshing
                     || entry.chats.iter().any(|chat| {
@@ -3143,20 +3106,17 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dock = self.docks.dock(side);
-        if !dock.is_shown() {
-            return None;
-        }
-        let active = dock.active?;
+        let active = self.docks.shown(side)?;
         let colors = cx.theme().colors.clone();
         let content = match active {
             PanelKind::Sessions => self.render_sessions_panel(cx),
+            PanelKind::Tasks => self.render_tasks_panel(cx),
             PanelKind::Files => AnyView::from(self.files_panel.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             PanelKind::Diff => AnyView::from(self.diff_panel.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
-            PanelKind::Runs => self.render_runs_panel(cx),
         };
         let body = v_flex()
             .size_full()
@@ -3285,7 +3245,11 @@ impl HubView {
 
     fn shown_dock_width(&self, side: DockSide) -> f32 {
         let dock = self.docks.dock(side);
-        if dock.is_shown() { dock.width } else { 0. }
+        if self.docks.shown(side).is_some() {
+            dock.width
+        } else {
+            0.
+        }
     }
 
     /// One half of the main area: its tabs and the one on screen. `None` for
@@ -3756,283 +3720,21 @@ impl HubView {
         )
     }
 
-    /// The runs panel: what pi-subagents reports right now, live first and
-    /// settled behind a fold. Every control acts through the active chat,
-    /// the one that owns the pi connection.
-    fn render_runs_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let empty = || {
-            Label::new(t!("runs-empty"))
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-        };
-        let Some(chat_entity) = self.active_chat() else {
-            return v_flex()
-                .size_full()
-                .p(px(8.))
-                .child(empty())
-                .into_any_element();
-        };
-        let runs = chat_entity.read(cx).background_runs().to_vec();
-        // A detached run's session lives under the session's own directory:
-        // `<sessions>/<project>/<session stem>/<run id>/run-0/…`, the same
-        // base `subagents::receipt_children` offers.
-        let base = chat_entity
-            .read(cx)
-            .session_file()
-            .and_then(subagents::lanes_base);
-        let live: Vec<&subagents::BackgroundRun> =
-            runs.iter().filter(|run| run.is_live()).collect();
-        let settled: Vec<&subagents::BackgroundRun> =
-            runs.iter().filter(|run| !run.is_live()).collect();
-        let mut body = v_flex().gap(px(2.));
-        if live.is_empty() && settled.is_empty() {
-            body = body.child(empty());
-        }
-        for run in live {
-            body = body.child(self.render_run_row(run, base.as_deref(), cx));
-        }
-        if !settled.is_empty() {
-            let count = settled.len();
-            body = body.child(
-                h_flex()
-                    .gap(px(4.))
-                    .pt(px(6.))
-                    .id("runs-finished-toggle")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.runs_finished_open = !this.runs_finished_open;
-                        cx.notify();
-                    }))
-                    .child(
-                        Icon::new(if self.runs_finished_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(t!("runs-finished", count = count))
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder),
-                    ),
-            );
-            if self.runs_finished_open {
-                for run in settled {
-                    body = body.child(self.render_run_row(run, base.as_deref(), cx));
-                }
-            }
-        }
-        v_flex()
-            .id("runs-panel")
-            .size_full()
-            .p(px(8.))
-            .overflow_y_scroll()
-            .child(body)
-            .into_any_element()
-    }
-
-    /// One run's row: its state, its label, and the three controls the chat
-    /// can act on. A workflow's lanes sit under it, each openable on its own.
-    fn render_run_row(
-        &self,
-        run: &subagents::BackgroundRun,
-        base: Option<&Path>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // The label says which run this is; the detail (the tool it is on)
-        // rides under it as a tooltip, so a row never reads as just "read".
-        let detail = run.detail.clone();
-        let mut row = h_flex()
-            .gap(px(6.))
-            .min_h(ui_px(20., cx))
-            .child(run_mark(&run.state))
-            .child(
-                div()
-                    // The detail rides on the row's text box as a tooltip;
-                    // gpui wants an id before a tooltip on a Div.
-                    .id(ElementId::Name(format!("runs-label:{}", run.id).into()))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .when_some(detail, |row, tip| row.tooltip(Tooltip::text(tip)))
-                    .child(
-                        Label::new(run.label.clone())
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-            );
-        // Open, steer and stop all act through the chat that owns pi.
-        let open_base = base
-            .filter(|_| subagents::is_safe_id(&run.id))
-            .map(|dir| dir.to_path_buf());
-        let open_id = run.id.clone();
-        let open_label = run.label.clone();
-        row = row.child(
-            IconButton::new(
-                ElementId::Name(format!("runs-open:{}", run.id).into()),
-                IconName::File,
-            )
-            .size(ButtonSize::Compact)
-            .icon_size(IconSize::XSmall)
-            // Without a session file there is no transcript to open: the
-            // button says so instead of clicking into silence.
-            .disabled(base.is_none())
-            // This opens the run's whole story, not one child's transcript.
-            .tooltip(Tooltip::text(t!("subagent-story-open")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let Some(chat) = this.active_chat() else {
-                    return;
-                };
-                let Some(base) = open_base.clone() else {
-                    return;
-                };
-                chat.update(cx, |chat, cx| {
-                    chat.open_child_transcript(
-                        open_label.clone(),
-                        base.join(&open_id).join("run-0").join("session.jsonl"),
-                        Some(crate::chat::RunTarget {
-                            run_id: open_id.clone(),
-                            child_id: None,
-                            child_index: None,
-                        }),
-                        window,
-                        cx,
-                    );
-                });
-            })),
-        );
-        let steer_id = run.id.clone();
-        let steer_label = run.label.clone();
-        row = row.child(
-            IconButton::new(
-                ElementId::Name(format!("runs-steer:{}", run.id).into()),
-                IconName::Message,
-            )
-            .size(ButtonSize::Compact)
-            .disabled(!run_is_live(&run.state))
-            .icon_size(IconSize::XSmall)
-            .tooltip(Tooltip::text(t!("subagent-strip-steer")))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(chat) = this.active_chat() {
-                    chat.update(cx, |chat, cx| {
-                        chat.steer_background_run(steer_id.clone(), steer_label.clone(), cx)
-                    });
-                }
-            })),
-        );
-        let stop_id = run.id.clone();
-        row = row.child(
-            IconButton::new(
-                ElementId::Name(format!("runs-stop:{}", run.id).into()),
-                IconName::Stop,
-            )
-            .size(ButtonSize::Compact)
-            .disabled(!run_is_live(&run.state))
-            .icon_size(IconSize::XSmall)
-            .tooltip(Tooltip::text(t!("subagent-strip-stop")))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(chat) = this.active_chat() {
-                    chat.update(cx, |chat, _| chat.stop_background_run(stop_id.clone()));
-                }
-            })),
-        );
-        let mut column = v_flex().gap(px(1.)).child(row);
-        for (position, lane) in run.children.iter().enumerate() {
-            let label = if lane.label.is_empty() {
-                t!("subagent-steer-lane", n = position + 1)
-            } else {
-                lane.label.clone()
-            };
-            let lane_open_base = base
-                .filter(|_| subagents::is_safe_id(&lane.id))
-                .map(|dir| dir.to_path_buf());
-            // The card belongs to the run, not the lane: the lane's place is
-            // its way into the run's children once the ids fail to join.
-            let lane_open_run = run.id.clone();
-            let lane_open_id = lane.id.clone();
-            let lane_open_child = lane.id.clone();
-            let lane_open_position = position;
-            let lane_open_label = lane.label.clone();
-            column = column.child(
-                h_flex()
-                    .gap(px(6.))
-                    .pl(px(14.))
-                    .min_h(ui_px(18., cx))
-                    .child(run_mark(&lane.state))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(
-                                Label::new(label)
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Placeholder)
-                                    .truncate(),
-                            ),
-                    )
-                    .child(
-                        IconButton::new(
-                            ElementId::Name(format!("runs-lane-open:{}", lane.id).into()),
-                            IconName::File,
-                        )
-                        .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        // No session directory, no transcript to open.
-                        .disabled(lane_open_base.is_none())
-                        .tooltip(Tooltip::text(t!("subagent-child-open")))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let Some(chat) = this.active_chat() else {
-                                return;
-                            };
-                            let Some(base) = lane_open_base.clone() else {
-                                return;
-                            };
-                            chat.update(cx, |chat, cx| {
-                                chat.open_child_transcript(
-                                    lane_open_label.clone(),
-                                    base.join(&lane_open_id)
-                                        .join("run-0")
-                                        .join("session.jsonl"),
-                                    Some(crate::chat::RunTarget {
-                                        run_id: lane_open_run.clone(),
-                                        child_id: Some(lane_open_child.clone()),
-                                        child_index: Some(lane_open_position),
-                                    }),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        })),
-                    ),
-            );
-        }
-        column.into_any_element()
-    }
-
     /// A dock with one panel shows its title; with several, a tab per panel.
     /// Right-click a tab or the title to move the panel.
     fn render_dock_header(&self, side: DockSide, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let dock = self.docks.dock(side);
-        let active = dock.active;
-        let tabbed = dock.panels.len() > 1;
-        let live_runs = self
+        let panels = self.docks.panels(side);
+        let active = self.docks.active(side);
+        let tabbed = panels.len() > 1;
+        let live_tasks = self
             .active_chat()
-            .map(|chat| {
-                chat.read(cx)
-                    .background_runs()
-                    .iter()
-                    .filter(|run| run.is_live())
-                    .count()
-            })
-            .unwrap_or(0);
+            .map_or(0, |chat| chat.read(cx).live_tasks());
         let title =
             if tabbed {
                 h_flex()
                     .gap(px(2.))
-                    .children(dock.panels.iter().map(|&kind| {
+                    .children(panels.into_iter().map(|kind| {
                         let selected = active == Some(kind);
                         h_flex()
                             .id(ElementId::Name(format!("dock-tab:{kind:?}").into()))
@@ -4060,20 +3762,18 @@ impl HubView {
                                     Color::Muted
                                 },
                             ))
-                            // A count on the runs tab says so without a glance
-                            // into the panel.
-                            .when(kind == PanelKind::Runs && live_runs > 0, |this| {
-                                this.child(
-                                    Label::new(live_runs.to_string())
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Accent),
-                                )
-                            })
                             .when(selected, |this| {
                                 this.child(
                                     Label::new(kind.title())
                                         .size(LabelSize::Small)
                                         .weight(FontWeight::MEDIUM),
+                                )
+                            })
+                            .when(kind == PanelKind::Tasks && live_tasks > 0, |this| {
+                                this.child(
+                                    Label::new(live_tasks.to_string())
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Accent),
                                 )
                             })
                     }))
@@ -4277,11 +3977,10 @@ impl HubView {
     }
 
     fn set_dock_open(&mut self, side: DockSide, open: bool, cx: &mut Context<Self>) {
-        let dock = self.docks.dock_mut(side);
-        if dock.panels.is_empty() || dock.open == open {
+        if self.docks.panels(side).is_empty() || self.docks.dock(side).open == open {
             return;
         }
-        dock.open = open;
+        self.docks.dock_mut(side).open = open;
         if open {
             self.refresh_visible_panels(cx);
         } else {
@@ -4326,9 +4025,17 @@ impl HubView {
         match kind {
             PanelKind::Files => self.refresh_files(cx),
             PanelKind::Diff => self.refresh_diff(cx),
-            PanelKind::Sessions | PanelKind::Runs => {}
+            PanelKind::Sessions | PanelKind::Tasks => {}
         }
         cx.notify();
+    }
+
+    /// The background tasks of the session in view.
+    fn render_tasks_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.active_chat() {
+            Some(chat) => chat.update(cx, |chat, cx| chat.render_task_panel(cx)),
+            None => div().into_any_element(),
+        }
     }
 
     /// Follows the active session's project; reads the disk only while visible.
@@ -6466,26 +6173,6 @@ impl HubView {
             t!("settings-status-bar-about").into(),
             status_bar_control,
         ));
-        rows.push(row(
-            t!("settings-notify-runs").into(),
-            t!("settings-notify-runs-about").into(),
-            segmented(
-                "notify_background_runs",
-                vec![
-                    (
-                        json!(true),
-                        t!("settings-yes").to_string(),
-                        current.notify_background_runs,
-                    ),
-                    (
-                        json!(false),
-                        t!("settings-no").to_string(),
-                        !current.notify_background_runs,
-                    ),
-                ],
-                cx,
-            ),
-        ));
         sections.push(section(t!("settings-appearance").into(), rows));
         let rows = vec![
             row(
@@ -7657,7 +7344,7 @@ impl HubView {
     /// Title bar button for a dock, hidden while the dock holds no panels.
     fn render_dock_toggle(&self, side: DockSide, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dock = self.docks.dock(side);
-        if dock.panels.is_empty() {
+        if self.docks.panels(side).is_empty() {
             return None;
         }
         let (id, icon, title, keys) = match side {
@@ -7771,6 +7458,10 @@ impl Focusable for HubView {
 
 impl Render for HubView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.docks.has_tasks = self
+            .open_chats()
+            .iter()
+            .any(|chat| chat.read(cx).has_task_source());
         let corners = crate::window_frame::content_corners(window);
         let viewport_width = f32::from(window.viewport_size().width);
         let diff_width = self.docks.dock(self.docks.side_of(PanelKind::Diff)).width;

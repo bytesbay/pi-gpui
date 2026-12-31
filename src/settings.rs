@@ -54,10 +54,6 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // "pt-BR", "ja", or that of a file in the languages folder.
   "language": "system",
 
-  // Show a notice in the transcript when a detached pi-subagents run
-  // finishes, fails or is stopped.
-  "notify_background_runs": true,
-
   // New versions of the app: "auto" downloads them in the background and
   // offers to restart, "ask" shows that there is one and downloads it when
   // you click, "off" does not look for them; Check for Updates still does,
@@ -148,9 +144,6 @@ pub struct Settings {
     pub file_tabs: FileTabsPlacement,
     pub status_bar: StatusBar,
     pub send_key: SendKey,
-    /// Whether a detached pi-subagents run finishing, failing or being
-    /// stopped shows a notice in the transcript.
-    pub notify_background_runs: bool,
     pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
@@ -178,7 +171,6 @@ impl Default for Settings {
             file_tabs: FileTabsPlacement::Tabs,
             status_bar: StatusBar::Show,
             send_key: SendKey::Pi,
-            notify_background_runs: true,
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
@@ -262,9 +254,6 @@ impl Settings {
                 .as_str()
                 .and_then(AutoUpdate::from_setting)
                 .unwrap_or(defaults.auto_update),
-            notify_background_runs: value["notify_background_runs"]
-                .as_bool()
-                .unwrap_or(defaults.notify_background_runs),
             plugin_values: value
                 .as_object()
                 .into_iter()

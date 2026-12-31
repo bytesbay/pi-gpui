@@ -11,13 +11,15 @@ mod plugin_prompt;
 mod plugin_view;
 mod remote;
 mod slash;
+mod task_viewer;
+mod tasks;
 mod tree;
 mod usage;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -43,7 +45,6 @@ use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
 use crate::session_refs::{self, KnownSessions};
 use crate::sessions;
-use crate::subagents;
 use crate::text_input::chips::Chip;
 use crate::text_input::{self, Commands, TextInput};
 use crate::ui::AnimationTicker;
@@ -88,6 +89,8 @@ actions!(
         FindPrevious,
         CloseFind,
         JumpToLatest,
+        TaskMessageClose,
+        TaskViewerClose,
     ]
 );
 
@@ -169,6 +172,8 @@ pub fn bind_keys(cx: &mut App) {
         ),
         KeyBinding::new("escape", TreeClose, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", LogClose, Some(log_viewer::LOG_CONTEXT)),
+        KeyBinding::new("escape", TaskViewerClose, Some(task_viewer::VIEWER_CONTEXT)),
+        KeyBinding::new("escape", TaskMessageClose, Some(tasks::MESSAGE_CONTEXT)),
         KeyBinding::new("up", SlashUp, Some(SLASH_CONTEXT)),
         KeyBinding::new("down", SlashDown, Some(SLASH_CONTEXT)),
         KeyBinding::new("tab", SlashComplete, Some(SLASH_CONTEXT)),
@@ -368,6 +373,10 @@ pub enum ChatEvent {
     OpenFile { path: PathBuf, line: Option<u32> },
     /// The clicked file is not on disk.
     FileMissing(PathBuf),
+    /// What extensions report about background tasks changed.
+    TasksChanged,
+    /// The panel with all background tasks is wanted.
+    ShowTasks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,9 +480,6 @@ struct ToolCall {
     preview: SharedString,
     /// Of the text, for its colors.
     language: Option<String>,
-    /// The call's input, kept only for the delegation tools: the subagent
-    /// card reads the tasks from it (the payload redacts its own copy).
-    args: Value,
 }
 
 impl ToolCall {
@@ -491,11 +497,6 @@ impl ToolCall {
             preview: first_lines(&text, Self::PREVIEW_LINES, Self::PREVIEW_CHARS).into(),
             text: text.into(),
             language,
-            args: if crate::subagents::is_subagent_tool(tool) {
-                args.clone()
-            } else {
-                Value::Null
-            },
         }
     }
 
@@ -607,18 +608,6 @@ enum ToolStatus {
     Failed,
 }
 
-/// The three marks the transcript header knows, from a child's state.
-fn tool_status_for(status: subagents::Status) -> ToolStatus {
-    match status {
-        subagents::Status::Running
-        | subagents::Status::Pending
-        | subagents::Status::Paused
-        | subagents::Status::Detached => ToolStatus::Running,
-        subagents::Status::Failed | subagents::Status::Stopped => ToolStatus::Failed,
-        _ => ToolStatus::Done,
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tone {
     Info,
@@ -628,25 +617,6 @@ enum Tone {
 
 /// Rows are append-only. Indices therefore stay stable, which keeps
 /// `ListState::splice` bookkeeping trivial.
-/// What a run-level open assembled: the lanes in order, their tasks, the
-/// card row they live in, and whether any lane is still live.
-type LaneStory = (
-    Vec<(String, Option<std::path::PathBuf>)>,
-    Vec<String>,
-    usize,
-    bool,
-    String,
-);
-
-/// Which run — and which lane of it — a run panel button pointed at.
-pub struct RunTarget {
-    pub run_id: String,
-    pub child_id: Option<String>,
-    /// The lane's place in the run, when its id does not join: the snapshot
-    /// and the receipt list lanes in the same order.
-    pub child_index: Option<usize>,
-}
-
 enum Row {
     User {
         text: SharedString,
@@ -690,9 +660,6 @@ enum Row {
         log: ToolLog,
         /// Other pi sessions this call points to (see `session_links`).
         links: Vec<LinkSpec>,
-        /// The children of a pi-subagents delegation (see `subagents`), as
-        /// much as the call's `details` payload reports.
-        subagent: Option<subagents::SubagentRun>,
     },
     Notice {
         tone: Tone,
@@ -885,6 +852,13 @@ pub struct ChatView {
     reported_limits: Option<usage::Reported>,
     /// Sections extensions add to the usage popover, by their status key.
     usage_sections: BTreeMap<String, usage::Section>,
+    /// Background tasks by the extension that reports them.
+    task_lists: BTreeMap<String, crate::tasks::TaskList>,
+    task_orders: Vec<tasks::TaskOrder>,
+    task_message: Option<tasks::TaskMessage>,
+    task_viewer: Option<task_viewer::TaskViewer>,
+    /// This pi has the command that takes orders for tasks.
+    can_order_tasks: bool,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     _reserve_task: Task<()>,
@@ -902,26 +876,11 @@ pub struct ChatView {
     /// The last run was stopped or failed: the queue waits for the next one
     /// the person starts.
     queue_held: bool,
-    /// Background (detached) runs the bridge still reports as live, published
-    /// under `subagents::LIVE_STATUS_KEY` while they move.
-    subagent_runs: Vec<subagents::BackgroundRun>,
-    /// Bumped whenever a subagent view starts its refresh loop, so a loop that
-    /// outlived its view ends instead of racing its replacement.
-    subagent_tick: u64,
-    /// The run being steered, with its label for the banner: while this is
-    /// set, the composer's text is the message for that run. The third value
-    /// is one of its lanes, when the banner picked one.
-    steering: Option<(String, String, Option<String>)>,
-    /// The row whose card a run panel or card button opened; tinted while the
-    /// child transcript is open so the scrollback shows where it came from.
-    card_highlight: Option<usize>,
     running_bash: Option<RunningBash>,
     /// Set when a manual `!command` completes so the hub refreshes diff/files.
     bash_settled: bool,
     rows: Vec<Row>,
     list_state: ListState,
-    /// This view's strip id: constant ids collide across split panes.
-    strip_id: ElementId,
     active_assistant: Option<usize>,
     tool_rows: HashMap<String, usize>,
     next_request_id: u64,
@@ -984,9 +943,6 @@ fn remeasure_chat_row(list: &ListState, index: usize) {
 fn reading_history(list: &ListState) -> bool {
     list.logical_scroll_top().item_ix < list.item_count()
 }
-
-/// One id per chat view, so a strip in each split pane keeps its own state.
-static VIEW_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl ChatView {
     /// Starts pi right away: a new session, or `session_file` resumed with its history.
@@ -1059,6 +1015,9 @@ impl ChatView {
             cx.observe_global::<crate::settings::Settings>(|this, cx| {
                 this.list_state.reset(this.rows.len());
                 if let Some(viewer) = &this.log_viewer {
+                    viewer.remeasure();
+                }
+                if let Some(viewer) = &this.task_viewer {
                     viewer.remeasure();
                 }
                 cx.notify();
@@ -1150,6 +1109,11 @@ impl ChatView {
             usage_extra: None,
             reported_limits: None,
             usage_sections: BTreeMap::new(),
+            task_lists: BTreeMap::new(),
+            task_orders: Vec::new(),
+            task_message: None,
+            task_viewer: None,
+            can_order_tasks: false,
             compaction_reserve: None,
             _reserve_task: Task::ready(()),
             usage_open: false,
@@ -1170,19 +1134,12 @@ impl ChatView {
             picker_closed_at: None,
             running: false,
             queue: Vec::new(),
-            subagent_runs: Vec::new(),
-            subagent_tick: 0,
-            steering: None,
-            card_highlight: None,
             last_queued: 0,
             queue_held: false,
             running_bash: None,
             bash_settled: false,
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW)),
-            strip_id: ElementId::Name(
-                format!("subagent-strip:{}", VIEW_SEQ.fetch_add(1, Ordering::SeqCst)).into(),
-            ),
             active_assistant: None,
             tool_rows: HashMap::new(),
             next_request_id: 0,
@@ -1557,17 +1514,15 @@ impl ChatView {
         self.navigating = None;
         self.reloading = None;
         self.can_reload = false;
+        self.can_order_tasks = false;
         self.answer_clock = None;
         self.last_speed = None;
         // The new pi may not have the extension that added them.
         self.usage_sections.clear();
+        self.forget_tasks(cx);
+        self.task_viewer = None;
         self.tree = None;
         self.log_viewer = None;
-        // The rows are about to be a different set: a tint or an armed
-        // steer pointing into the old one lands on the wrong row, and the
-        // old process's run ids are not the new process's contract.
-        self.card_highlight = None;
-        self.steering = None;
         self.model_picker = None;
         self.history_index = None;
         self.history_recalled = None;
@@ -1681,42 +1636,6 @@ impl ChatView {
             if self.submit_to_dialog(&text, cx) {
                 return;
             }
-        }
-        // While steering, the composer's text is the message for the run, not
-        // a new prompt; Enter sends it and the mode ends once it lands. The
-        // same busy-state guards as a normal submit apply, and a failed send
-        // puts the message back rather than losing it.
-        if self.steering.is_some() {
-            let text = self.composer.read(cx).submit_text();
-            if text.trim().is_empty()
-                || !matches!(self.connection, Connection::Ready(_))
-                || self.compacting
-                || self.navigating.is_some()
-                || self.reloading.is_some()
-            {
-                return;
-            }
-            let Some((run, _, child)) = self.steering.clone() else {
-                return;
-            };
-            let lane = child.map(|id| format!(" --child {id}")).unwrap_or_default();
-            // One line of command text, whatever the composer held: a steer
-            // is one instruction to the runner, not a multi-line prompt.
-            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            match self.send(json!({
-                "type": "prompt",
-                "message": format!("/subagents-steer {run}{lane} {flat}"),
-            })) {
-                Ok(_) => {
-                    self.steering = None;
-                    self.composer.update(cx, |composer, cx| composer.clear(cx));
-                }
-                Err(error) => {
-                    self.composer.update(cx, |composer, cx| composer.set_text(text, cx));
-                    self.push_notice(Tone::Error, error);
-                }
-            }
-            return;
         }
         if let Some(&index) = self.slash_matches(cx).get(self.slash_highlight) {
             self.accept_slash(index, true, window, cx);
@@ -2042,7 +1961,6 @@ impl ChatView {
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
-                    subagent: None,
                 });
                 self.running_bash = Some(RunningBash {
                     id,
@@ -2070,7 +1988,8 @@ impl ChatView {
             let composer = self.composer.read(cx);
             composer.cursor() != Some(composer.text().len())
         };
-        let covered = self.tree.is_some() || self.log_viewer.is_some();
+        let covered =
+            self.tree.is_some() || self.log_viewer.is_some() || self.task_viewer.is_some();
         if (writing || self.focus_handle.is_focused(window))
             && !moves_cursor
             && !covered
@@ -2094,11 +2013,6 @@ impl ChatView {
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
-            return;
-        }
-        if self.steering.is_some() {
-            self.steering = None;
-            cx.notify();
             return;
         }
         // Esc first dismisses the question pi waits on, then stops the run.
@@ -2357,7 +2271,6 @@ impl ChatView {
                         &Value::Null,
                         &self.workspace,
                     ),
-                    subagent: None,
                 });
                 if let Some(call_id) = record["toolCallId"].as_str() {
                     self.tool_rows
@@ -2404,8 +2317,6 @@ impl ChatView {
                         images,
                         log,
                         links,
-                        call,
-                        subagent,
                         ..
                     }) = self.rows.get_mut(index)
                 {
@@ -2431,7 +2342,7 @@ impl ChatView {
                     } else {
                         preview_lines(&text)
                     };
-                    log.text = Arc::from(text.as_str());
+                    log.text = Arc::from(text);
                     if let Some(file) = result["details"]["fullOutputPath"].as_str() {
                         log.file = Some(remote_path::beside(&self.workspace, file));
                     }
@@ -2459,37 +2370,6 @@ impl ChatView {
                         } else {
                             ToolStatus::Done
                         };
-                    }
-                    // A delegation keeps its latest snapshot: the card reads
-                    // the run as pi-subagents reports it, event by event. The
-                    // tasks come from the row's own copy of the call's args —
-                    // the update and end events do not carry them.
-                    if subagents::is_subagent_tool(name) {
-                        match subagents::parse(&result["details"], &call.args) {
-                            Some(mut run) => {
-                                // A detached payload names the run but no
-                                // children; the receipt's Async lines do.
-                                if run.children.is_empty()
-                                    && let Some(synth) = subagents::synthetic_from_receipt(
-                                        &text,
-                                        self.session_file.as_deref(),
-                                    )
-                                {
-                                    run.children = synth.children;
-                                }
-                                *subagent = Some(run);
-                            }
-                            // A detached run reports no results: its receipt
-                            // names the children, and the card starts from
-                            // there instead of staying blank.
-                            None if subagent.is_none() => {
-                                *subagent = subagents::synthetic_from_receipt(
-                                    &text,
-                                    self.session_file.as_deref(),
-                                );
-                            }
-                            None => {}
-                        }
                     }
                     changed.push(index);
                 }
@@ -2569,6 +2449,10 @@ impl ChatView {
             return;
         }
         let command = record["command"].as_str().unwrap_or("?");
+        if self.finish_task_order(record["id"].as_str()) {
+            cx.notify();
+            return;
+        }
         // Only "started" leads to agent_start; anything else ends the wait here.
         if command == "prompt" && record["data"]["disposition"] != "started" {
             self.pending_prompt = false;
@@ -2664,8 +2548,11 @@ impl ChatView {
                     .unwrap_or_default();
                 // Notices that arrived during startup stay after the history.
                 let rules = self.plugins.read(cx).session_link_rules().to_vec();
-                let (mut rows, tool_rows) =
-                    history_rows(messages, &rules, &self.workspace, self.session_file.as_deref());
+                let (mut rows, tool_rows) = history_rows(messages, &rules, &self.workspace);
+                // A call that started meanwhile goes behind the history, too.
+                for row in self.tool_rows.values_mut() {
+                    *row += rows.len();
+                }
                 rows.append(&mut self.rows);
                 self.rows = rows;
                 if std::mem::take(&mut self.continues_after_gap) && was_cut_off(messages) {
@@ -2674,6 +2561,8 @@ impl ChatView {
                 if std::mem::take(&mut self.catching_up) {
                     self.tool_rows = tool_rows;
                     self.apply_held(messages, cx);
+                } else {
+                    self.tool_rows.extend(tool_rows);
                 }
                 self.needs_list_reset = true;
                 self.history_loaded = true;
@@ -2742,11 +2631,12 @@ impl ChatView {
                 self.push_notice(Tone::Info, t!("chat-reloaded"));
             }
             "get_commands" => {
-                self.can_reload = data["commands"].as_array().is_some_and(|commands| {
-                    commands
-                        .iter()
-                        .any(|command| command["name"].as_str() == Some(pi::RELOAD_COMMAND))
-                });
+                let has_command = |name: &str| {
+                    let mut commands = data["commands"].as_array().into_iter().flatten();
+                    commands.any(|command| command["name"].as_str() == Some(name))
+                };
+                self.can_reload = has_command(pi::RELOAD_COMMAND);
+                self.can_order_tasks = has_command(pi::TASK_COMMAND);
                 self.slash_commands = slash::builtin();
                 self.slash_commands
                     .extend(slash::from_pi(data, &self.workspace));
@@ -3499,6 +3389,7 @@ impl ChatView {
                 self.reloading = Some(id);
                 // Extensions that are still there publish theirs again.
                 self.usage_sections.clear();
+                self.forget_tasks(cx);
             }
             Err(error) => self.push_notice(Tone::Error, error),
         }
@@ -3633,8 +3524,6 @@ impl ChatView {
     /// Reloads the transcript after pi moved to another point or session.
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         self.log_viewer = None;
-        // The reloaded rows are a different set; the old tint points nowhere.
-        self.card_highlight = None;
         self.running_bash = None;
         self.rows.clear();
         self.tool_rows.clear();
@@ -4122,271 +4011,6 @@ impl ChatView {
         }
     }
 
-    /// The card inside a delegation's row: every child on one line — who it
-    /// is, what it is doing or was asked to do, and its counts — plus a
-    /// footer with the run's total when there is more than one. Display only:
-    /// the child's own transcript lives in its session file.
-    fn render_subagent_card(
-        &self,
-        index: usize,
-        run: &subagents::SubagentRun,
-        tasks: &[String],
-        colors: &crate::ui::ThemeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut card = v_flex()
-            .px(px(8.))
-            .py(px(4.))
-            .gap(px(2.))
-            .border_t_1()
-            .border_color(colors.border_variant);
-        // A child's id joins it to the live status, which replaces the
-        // detached label with the real state. A run whose payload named no
-        // children takes its lanes from the snapshot instead.
-        let mut children: Vec<subagents::SubagentChild> = if run.children.is_empty() {
-            // Lanes live under the session's own directory, the same base
-            // the receipt's lanes use; the project directory alone never
-            // contains a lane's session.
-            let base = self
-                .session_file
-                .as_deref()
-                .and_then(subagents::lanes_base);
-            run.id
-                .as_deref()
-                .and_then(|id| self.subagent_runs.iter().find(|live| live.id == id))
-                .map(|live| subagents::child_cards(live, base.as_deref()))
-                .unwrap_or_default()
-        } else {
-            run.children
-                .iter()
-                .map(|child| {
-                    let mut child = child.clone();
-                    // The snapshot is fresher than the payload, and it names
-                    // the lanes the payload had not introduced yet.
-                    if let Some(id) = &child.id
-                        && let Some((label, status)) =
-                            subagents::join_lane(&self.subagent_runs, id)
-                    {
-                        if child.agent.is_empty() {
-                            child.agent = label;
-                        }
-                        child.status = status;
-                    }
-                    child
-                })
-                .collect()
-        };
-        // The call's tasks stand in for lanes the snapshot does not name.
-        for (position, child) in children.iter_mut().enumerate() {
-            if child.task.is_none() {
-                // An empty slot stands for "no task yet", not for a task
-                // that says nothing; the card shows no line then.
-                child.task = tasks.get(position).filter(|t| !t.is_empty()).cloned();
-            }
-        }
-        // Equal agent names side by side say nothing about which is which,
-        // so the second and later ones carry their occurrence: scout 2.
-        let mut seen: std::collections::HashMap<String, usize> = Default::default();
-        let numbered = children.len() > 1;
-        for child in children.iter_mut() {
-            if numbered && !child.agent.is_empty() {
-                let count = seen.entry(child.agent.clone()).or_insert(0);
-                *count += 1;
-                if *count > 1 {
-                    child.agent = format!("{} {}", child.agent, count);
-                }
-            }
-        }
-        for (position, child) in children.iter().enumerate() {
-            card = card.child(self.render_subagent_child(index, position, child, cx));
-        }
-        // The footer counts tokens only when there are tokens to count: a
-        // synthetic card knows none of them yet.
-        if children.len() > 1 && run.total_tokens() > 0 {
-            card = card.child(
-                h_flex()
-                    .justify_end()
-                    .pt(px(2.))
-                    .child(
-                        Label::new(t!(
-                            "subagent-run-total",
-                            count = children.len(),
-                            tokens = format_tokens(run.total_tokens())
-                        ))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder),
-                    ),
-            );
-        }
-        card.into_any_element()
-    }
-
-    /// One child's line in the card. The mark's shape says the state, so the
-    /// colour is never the only signal; the middle gives way to the counts on
-    /// the right, which never move.
-    fn render_subagent_child(
-        &self,
-        index: usize,
-        position: usize,
-        child: &subagents::SubagentChild,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mark: AnyElement = match child.status {
-            subagents::Status::Running => Spinner::new()
-                .size(IconSize::XSmall)
-                .color(Color::Accent)
-                .into_any_element(),
-            subagents::Status::Completed => Icon::new(IconName::Check)
-                .size(IconSize::XSmall)
-                .color(Color::Success)
-                .into_any_element(),
-            subagents::Status::Failed => Icon::new(IconName::Close)
-                .size(IconSize::XSmall)
-                .color(Color::Error)
-                .into_any_element(),
-            _ => Icon::new(IconName::Dash)
-                .size(IconSize::XSmall)
-                .color(Color::Muted)
-                .into_any_element(),
-        };
-        // A running child says what it is doing now; a settled one says what
-        // it was asked to do, or why it ended.
-        let center = if child.status == subagents::Status::Running {
-            match (&child.current_tool, &child.current_tool_args) {
-                (Some(tool), Some(args)) => format!("{tool} {args}"),
-                (Some(tool), None) => tool.clone(),
-                // With no tool in hand, the task is what tells the lanes
-                // apart; "running" alone repeats itself three times.
-                (None, _) => child
-                    .task
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|task| !task.is_empty())
-                    .map(|task| truncate_chars(task, 120))
-                    .unwrap_or_else(|| t!("subagent-status-running")),
-            }
-        } else if child.status.is_live() {
-            t!("subagent-status-pending")
-        } else {
-            child
-                .task
-                .as_deref()
-                .map(str::trim)
-                .filter(|task| !task.is_empty())
-                .map(|task| truncate_chars(task, 120))
-                .unwrap_or_else(|| match child.status {
-                    subagents::Status::Completed => t!("subagent-status-completed"),
-                    subagents::Status::Failed => child
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| t!("subagent-status-failed")),
-                    subagents::Status::Paused => t!("subagent-status-paused"),
-                    subagents::Status::Stopped => t!("subagent-status-stopped"),
-                    subagents::Status::Detached => t!("subagent-status-detached"),
-                    _ => t!("subagent-status-pending"),
-                })
-        };
-        let mut metrics = h_flex().gap(px(8.)).flex_none();
-        if child.tool_count > 0 {
-            metrics = metrics.child(
-                Label::new(t!("subagent-tool-count", count = child.tool_count))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            );
-        }
-        if child.tokens > 0 {
-            metrics = metrics.child(
-                Label::new(format_tokens(child.tokens))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            );
-        }
-        if child.duration_ms > 0 {
-            metrics = metrics.child(
-                Label::new(format_duration(child.duration_ms))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            );
-        }
-        let mut row = h_flex()
-            .gap(px(6.))
-            .h(ui_px(20., cx))
-            .id(ElementId::Name(format!("subagent-child:{index}:{position}").into()))
-            .child(mark)
-            .child(
-                div()
-                    .max_w(px(160.))
-                    .child(
-                        Label::new(child.agent.clone())
-                            .size(LabelSize::XSmall)
-                            .weight(FontWeight::MEDIUM)
-                            .truncate(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(
-                        Label::new(center)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-            )
-            .child(metrics);
-        // A child with a session file of its own opens as the transcript.
-        if let Some(session) = child.session_file.as_deref() {
-            let session = std::path::PathBuf::from(session);
-            let agent = child.agent.clone();
-            // The header's mark says what the child was at the moment it
-            // was opened; while the run is in the live snapshot the tick
-            // keeps it true, and without a run id the mark follows the
-            // tool row that launched it.
-            let status = tool_status_for(child.status);
-            let child_id = child.id.clone();
-            row = row
-                .cursor_pointer()
-                .tooltip(Tooltip::text(t!("subagent-child-open")))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let run_id = this.rows.get(index).and_then(|row| match row {
-                        Row::Tool { subagent: Some(run), .. } => run.id.clone(),
-                        _ => None,
-                    });
-                    this.open_subagent_log(
-                        index,
-                        agent.clone(),
-                        session.clone(),
-                        Some(status),
-                        run_id.filter(|id| !id.is_empty()).map(|id| (id, child_id.clone())),
-                        window,
-                        cx,
-                    )
-                }));
-        }
-        // The payload's last output line, dim under the lane while it works:
-        // the card then shows what the child is doing, not only that it is.
-        let tail = child
-            .recent_output
-            .last()
-            .filter(|_| child.status.is_live())
-            .map(|line| truncate_chars(line.trim(), 120))
-            .filter(|line| !line.is_empty());
-        match tail {
-            Some(tail) => v_flex()
-                .gap(px(1.))
-                .child(row)
-                .child(
-                    Label::new(tail)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder)
-                        .truncate(),
-                )
-                .into_any_element(),
-            None => row.into_any_element(),
-        }
-    }
-
     pub fn toggle_model_picker(
         &mut self,
         _: &ToggleModelPicker,
@@ -4619,81 +4243,6 @@ impl ChatView {
                     self.usage_extra = Some(extra);
                 }
             }
-            "setStatus" if record["statusKey"] == subagents::LIVE_STATUS_KEY => {
-                // No news is not "every run ended": a missing or
-                // unparseable status keeps the last real snapshot instead
-                // of handing the ended-run diff an empty list to trust.
-                let Some((runs, truncated)) = record["statusText"]
-                    .as_str()
-                    .and_then(subagents::parse_live_status_full)
-                else {
-                    return;
-                };
-                // A truncated snapshot dropped runs at the projection's
-                // caps: a run missing from it may still be live, so the
-                // ended-run diff keeps the last whole snapshot instead.
-                if !truncated && runs != self.subagent_runs {
-                    // Runs that were live and have settled or vanished since
-                    // the last snapshot ended; say so, if the setting says to.
-                    let ended: Vec<(String, String)> = self
-                        .subagent_runs
-                        .iter()
-                        .filter(|old| old.is_live())
-                        .filter_map(|old| {
-                            match runs.iter().find(|run| run.id == old.id) {
-                                Some(run) if !run.is_live() => {
-                                    Some((old.label.clone(), run.state.clone()))
-                                }
-                                None => Some((old.label.clone(), "stopped".to_string())),
-                                _ => None,
-                            }
-                        })
-                        .collect();
-                    // A steer armed for a run that has settled or vanished
-                    // would message nothing: disarm with it.
-                    let settled = self.steering.as_ref().is_some_and(|(run_id, ..)| {
-                        !runs.iter().any(|run| run.id == *run_id && run.is_live())
-                    });
-                    if settled {
-                        self.steering = None;
-                    }
-                    self.subagent_runs = runs;
-                    // A card's height follows the live state: a settled
-                    // lane drops its tail line, a snapshot names lanes the
-                    // payload did not. No further tool event will come for
-                    // these rows, so measure them again here.
-                    for (index, row) in self.rows.iter().enumerate() {
-                        if matches!(row, Row::Tool { subagent: Some(_), .. }) {
-                            remeasure_chat_row(&self.list_state, index);
-                        }
-                    }
-                    cx.notify();
-                    // The hub's badge and sidebar spinner read the runs at
-                    // render time; tell it the set moved.
-                    cx.emit(ChatEvent::Changed);
-                    if !ended.is_empty()
-                        && crate::settings::Settings::get(cx).notify_background_runs
-                    {
-                        for (label, state) in ended {
-                            // The state word goes through the same table as
-                            // everything else: "completed" is a real
-                            // spelling, and a failed run reads as failed.
-                            let (text, tone) = match subagents::status_from_state(&state) {
-                                subagents::Status::Completed => (
-                                    t!("subagent-run-finished", agent = label),
-                                    Tone::Info,
-                                ),
-                                subagents::Status::Failed => (
-                                    t!("subagent-run-failed", agent = label),
-                                    Tone::Error,
-                                ),
-                                _ => (t!("subagent-run-stopped", agent = label), Tone::Info),
-                            };
-                            self.push_notice(tone, text);
-                        }
-                    }
-                }
-            }
             "setStatus" if record["statusKey"] == usage::LIMITS_KEY => {
                 self.reported_limits = record["statusText"]
                     .as_str()
@@ -4707,6 +4256,8 @@ impl ChatView {
                         Some(section) => self.usage_sections.insert(key.to_string(), section),
                         None => self.usage_sections.remove(key),
                     };
+                } else if let Some(source) = key.strip_prefix(crate::tasks::STATUS_KEY) {
+                    self.apply_tasks(source, record["statusText"].as_str(), changed, cx);
                 }
             }
             // Other statuses, setWidget, setTitle: no UI for them yet.
@@ -4734,6 +4285,7 @@ impl ChatView {
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
         self.queued_dialog_answer = None;
         self.fail_plugin_calls(cx);
+        self.forget_tasks(cx);
         let stderr_tail = stderr_tail.trim();
         let text = match status {
             // Another machine: nobody saw how pi ended, the reason says it all.
@@ -5161,36 +4713,8 @@ impl ChatView {
                 view,
                 log,
                 links,
-                subagent,
             } => {
                 let session_links = self.render_session_links(index, links, cx);
-                // The delegation card: one row per child, while pi-subagents
-                // reports the run. A payload the parser does not know leaves
-                // it out, and the row stays an ordinary tool row.
-                let subagent_card = subagent
-                    .as_ref()
-                    // A run with no lanes to show would draw a bare border
-                    // and nothing else: the receipt row below it already
-                    // carries what the call reported.
-                    .filter(|run| {
-                        // A matched live run always yields at least one lane:
-                        // child_cards synthesizes the single lane of a run
-                        // that carries none. Only a run nothing can name
-                        // would draw a bare border.
-                        !run.children.is_empty()
-                            || run.id.as_deref().is_some_and(|id| {
-                                self.subagent_runs.iter().any(|live| live.id == id)
-                            })
-                    })
-                    .map(|run| {
-                        self.render_subagent_card(
-                            index,
-                            run,
-                            &subagents::child_tasks(&call.args),
-                            &colors,
-                            cx,
-                        )
-                    });
                 let plugin_view = view
                     .as_ref()
                     .map(|call_id| self.render_plugin_view(call_id, name, cx));
@@ -5323,7 +4847,6 @@ impl ChatView {
                                 ))
                             }),
                     )
-                    .children(subagent_card)
                     .when(open && has_call, |this| {
                         this.child(self.render_tool_call(index, call, &colors, cx))
                     })
@@ -5358,6 +4881,7 @@ impl ChatView {
                                 }),
                         )
                     })
+                    .children(self.render_row_tasks(index, cx))
                     .children(session_links)
                     .children(plugin_prompt)
                     .children(plugin_view)
@@ -5586,12 +5110,6 @@ impl ChatView {
                         |this, width| this.max_w(px(width)),
                     )
                     .pt(pill_space)
-                    .when(self.card_highlight == Some(index), |this| {
-                        this.rounded(px(4.))
-                            .bg(colors.element_selected)
-                            .border_l_2()
-                            .border_color(colors.text_accent)
-                    })
                     .child(content)
                     .when(has_pill, |this| {
                         // A small pill on the row's top edge, like a chat app's
@@ -6068,453 +5586,6 @@ impl ChatView {
         )
     }
 
-    /// The strip above the composer: background (detached) runs the bridge
-    /// still reports as live, each with the controls to stop or steer it.
-    fn render_subagent_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let runs: Vec<&subagents::BackgroundRun> = self
-            .subagent_runs
-            .iter()
-            .filter(|run| run.is_live())
-            .collect();
-        if runs.is_empty() {
-            return None;
-        }
-        let colors = cx.theme().colors.clone();
-        let count = runs.len();
-        let rows = runs.into_iter().map(|run| {
-            let stop_id = run.id.clone();
-            let steer_id = run.id.clone();
-            let steer_label = run.label.clone();
-            let mark: AnyElement = if run.state == "running" {
-                Spinner::new()
-                    .size(IconSize::XSmall)
-                    .color(Color::Accent)
-                    .into_any_element()
-            } else {
-                Icon::new(IconName::Dash)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted)
-                    .into_any_element()
-            };
-            let state_label = match run.state.as_str() {
-                "queued" => t!("subagent-status-pending"),
-                "paused" => t!("subagent-status-paused"),
-                _ => t!("subagent-status-running"),
-            };
-            h_flex()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(5.))
-                .bg(colors.element_background)
-                .child(mark)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(
-                            h_flex()
-                                .gap(px(6.))
-                                .min_w(px(0.))
-                                .child(
-                                    Label::new(if run.label.is_empty() {
-                                        run.kind.clone()
-                                    } else {
-                                        run.label.clone()
-                                    })
-                                    .size(LabelSize::Small)
-                                    .truncate(),
-                                )
-                                .child(
-                                    Label::new(
-                                        run.detail.clone().unwrap_or(state_label.clone()),
-                                    )
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Placeholder)
-                                    .truncate(),
-                                ),
-                        ),
-                )
-                .child(
-                    IconButton::new(
-                        ElementId::Name(format!("subagent-stop:{}", run.id).into()),
-                        IconName::Stop,
-                    )
-                    .size(ButtonSize::Compact)
-                    .icon_size(IconSize::XSmall)
-                    .tooltip(Tooltip::text(t!("subagent-strip-stop")))
-                    .on_click(cx.listener(move |this, _, _, _| {
-                        this.stop_background_run(stop_id.clone())
-                    })),
-                )
-                .child(
-                    IconButton::new(
-                        ElementId::Name(format!("subagent-steer:{}", run.id).into()),
-                        IconName::Message,
-                    )
-                    .size(ButtonSize::Compact)
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(t!("subagent-strip-steer")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.steer_background_run(steer_id.clone(), steer_label.clone(), cx)
-                        })),
-                )
-        });
-        Some(
-            v_flex()
-                .gap(px(2.))
-                .child(
-                    Label::new(t!("subagent-strip-title", count = count))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder),
-                )
-                // Capped so a busy fan-out never shoves the composer off
-                // the screen; the rest scrolls inside the strip.
-                .child(
-                    div()
-                        .id(self.strip_id.clone())
-                        .max_h(ui_px(132., cx))
-                        .overflow_y_scroll()
-                        .children(rows),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// The runs the bridge reports right now, live and settled.
-    pub fn background_runs(&self) -> &[subagents::BackgroundRun] {
-        &self.subagent_runs
-    }
-
-    /// Open a child's transcript from outside the transcript: the runs panel
-    /// knows its children but has no row of its own to open from.
-    pub fn open_child_transcript(
-        &mut self,
-        agent: String,
-        fallback: std::path::PathBuf,
-        target: Option<RunTarget>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (run_id, child_id, child_index) = match target {
-            Some(target) => (Some(target.run_id), target.child_id, target.child_index),
-            None => (None, None, None),
-        };
-        // Point the scrollback at the card this run lives in, so closing the
-        // transcript lands where the run is and the row says which one. The
-        // card's own child row knows the lane's real session file; the
-        // snapshot's lane list does not, so resolve it here.
-        // A run-level open shows the whole story: every lane in order, each
-        // under its own header. The run's own label is only their join and
-        // its session file usually does not exist for a fan-out.
-        if child_id.is_none() {
-            let story: Option<LaneStory> = run_id
-                .as_deref()
-                .and_then(|id| self.focus_run_card(id, None, None))
-                .and_then(
-                |index| {
-                    let Row::Tool { subagent: Some(run), .. } = self.rows.get(index)? else {
-                        return None;
-                    };
-                    if run.children.is_empty() {
-                        return None;
-                    }
-                    let mut children = Vec::new();
-                    let mut tasks = Vec::new();
-                    for (position, child) in run.children.iter().enumerate() {
-                        let base = if child.agent.is_empty() {
-                            format!("lane {}", position + 1)
-                        } else {
-                            child.agent.clone()
-                        };
-                        // The card leaves the first of a repeated name
-                        // unnumbered and numbers the rest from two; the
-                        // story must read the same.
-                        let before = run.children[..position]
-                            .iter()
-                            .filter(|c| c.agent == child.agent)
-                            .count();
-                        let label = if before + 1 > 1 {
-                            format!("{base} {}", before + 1)
-                        } else {
-                            base
-                        };
-                        children.push((
-                            label,
-                            child
-                                .session_file
-                                .clone()
-                                .map(std::path::PathBuf::from),
-                        ));
-                        tasks.push(child.task.clone().unwrap_or_default());
-                    }
-                    let any_live = run.children.iter().any(|child| {
-                        child.status.is_live() || child.status == subagents::Status::Paused
-                    });
-                    Some((children, tasks, index, any_live, run.id.clone().unwrap_or_default()))
-                },
-            );
-            if let Some((children, tasks, index, any_live, run_id)) = story {
-                let status = if any_live {
-                    ToolStatus::Running
-                } else {
-                    ToolStatus::Done
-                };
-                // The lane path reveals the card; the story path owes the
-                // same: closing the pane lands where the run is.
-                self.reveal_within = Some((index, 0.0));
-                self.open_subagent_story(
-                    children,
-                    tasks,
-                    Some(agent),
-                    Some(status),
-                    // An empty id matches nothing in the snapshot: leave
-                    // the mark to the row instead of a lookup that misses.
-                    (!run_id.is_empty()).then_some((run_id, None)),
-                    index,
-                    window,
-                    cx,
-                );
-                return;
-            }
-        }
-        let mut file = fallback;
-        let mut status = None;
-        let mut status_key = None;
-        if let Some(id) = run_id.as_deref()
-            && let Some(index) = self.focus_run_card(id, child_id.as_deref(), child_index)
-        {
-            self.card_highlight = Some(index);
-            // The list is virtualized and bottom-aligned: a row far up the
-            // scrollback has no measured bounds yet, so reveal it on the
-            // frame after this one, the way the search reveal does.
-            self.reveal_within = Some((index, 0.0));
-            status_key = Some((id.to_string(), child_id.clone()));
-            if let Some(Row::Tool { status: row_status, .. }) = self.rows.get(index) {
-                status = Some(*row_status);
-            }
-            if let Some(Row::Tool { subagent: Some(run), .. }) = self.rows.get(index)
-                && let Some(child) = Self::card_child(run, child_id.as_deref(), child_index)
-            {
-                // The lane's own state is truer than the tool row's, which
-                // ended the moment the fan-out detached.
-                status = Some(tool_status_for(child.status));
-                status_key = Some((id.to_string(), child.id.clone()));
-                file = child
-                    .session_file
-                    .clone()
-                    .map_or(file, std::path::PathBuf::from);
-            }
-        } else {
-            // No card to point at: a tint left from an earlier open would
-            // mark the wrong row.
-            self.card_highlight = None;
-        }
-        self.open_subagent_log(
-            usize::MAX,
-            agent,
-            file,
-            status,
-            status_key,
-            window,
-            cx,
-        );
-    }
-
-    /// The newest row whose card shows this run, or one of its lanes.
-    fn focus_run_card(
-        &mut self,
-        run_id: &str,
-        child_id: Option<&str>,
-        child_index: Option<usize>,
-    ) -> Option<usize> {
-        self.rows.iter().enumerate().rev().find_map(|(index, row)| {
-            let Row::Tool { subagent: Some(run), .. } = row else {
-                return None;
-            };
-            // The positional fallback only means anything inside the run the
-            // id named: two cards can each hold a child at place two, and
-            // newest-first would otherwise tint and open the wrong one.
-            let hit = run.id.as_deref() == Some(run_id)
-                && (child_id.is_none() && child_index.is_none()
-                    || Self::card_child(run, child_id, child_index).is_some());
-            hit.then_some(index)
-        })
-    }
-
-    /// A run's lane by id, or by place when the ids do not join.
-    fn card_child<'a>(
-        run: &'a subagents::SubagentRun,
-        child_id: Option<&str>,
-        child_index: Option<usize>,
-    ) -> Option<&'a subagents::SubagentChild> {
-        if let Some(child_id) = child_id
-            && let Some(child) = run
-                .children
-                .iter()
-                .find(|c| c.id.as_deref() == Some(child_id))
-        {
-            return Some(child);
-        }
-        child_index.and_then(|index| run.children.get(index))
-    }
-
-    /// Stop a background run with pi-subagents' own command; the runner picks
-    /// it up in-process and the next snapshot drops the row.
-    pub fn stop_background_run(&mut self, id: String) {
-        // The run is going; a steer armed for it has nothing to send to.
-        if self
-            .steering
-            .as_ref()
-            .is_some_and(|(run_id, ..)| *run_id == id)
-        {
-            self.steering = None;
-        }
-        if let Err(error) =
-            self.send(json!({ "type": "prompt", "message": format!("/subagents-stop {id}") }))
-        {
-            self.push_notice(Tone::Error, error);
-        }
-    }
-
-    /// Put the composer into steer mode for a run: what it takes now is the
-    /// message for the child, until Enter sends it or Esc backs out.
-    pub fn steer_background_run(&mut self, id: String, agent: String, cx: &mut Context<Self>) {
-        if !self
-            .subagent_runs
-            .iter()
-            .any(|run| run.id == id && run.is_live())
-        {
-            // Arming a steer for a settled run would send its message to
-            // nothing; say how it settled instead of claiming "finished"
-            // for a run that failed or was stopped.
-            let state = self
-                .subagent_runs
-                .iter()
-                .find(|run| run.id == id)
-                .map(|run| run.state.clone())
-                .unwrap_or_default();
-            let text = match subagents::status_from_state(&state) {
-                subagents::Status::Completed => t!("subagent-run-finished", agent = agent),
-                subagents::Status::Failed => t!("subagent-run-failed", agent = agent),
-                _ => t!("subagent-run-stopped", agent = agent),
-            };
-            self.push_notice(Tone::Info, text);
-            return;
-        }
-        self.steering = Some((id, agent, None));
-        self.composer.update(cx, |composer, cx| composer.clear(cx));
-        self.focus_composer = true;
-        cx.notify();
-    }
-
-    /// The line above the composer while a run is being steered: what Enter
-    /// will send, and how to back out without sending it.
-    fn render_steer_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (id, agent, child) = self.steering.as_ref()?;
-        let colors = cx.theme().colors.clone();
-        // A multi-lane run can take the message for one lane; the chips pick
-        // it, and the run itself stays the default.
-        let lanes = self
-            .subagent_runs
-            .iter()
-            .find(|run| &run.id == id)
-            .map(|run| run.children.clone())
-            .unwrap_or_default();
-        let lane_row = (!lanes.is_empty()).then(|| {
-            h_flex()
-                .gap(px(4.))
-                .flex_wrap()
-                .children(lanes.iter().enumerate().map(|(position, lane)| {
-                    let lane_id = lane.id.clone();
-                    let label = if lane.label.is_empty() {
-                        t!("subagent-steer-lane", n = position + 1)
-                    } else {
-                        lane.label.clone()
-                    };
-                    let selected = child.as_deref() == Some(lane_id.as_str());
-                    div()
-                        .id(ElementId::Name(format!("steer-lane:{lane_id}").into()))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(if selected {
-                            colors.text_accent
-                        } else {
-                            colors.border_variant
-                        })
-                        .cursor_pointer()
-                        .tooltip(Tooltip::text(label.clone()))
-                        .child(
-                            Label::new(label)
-                                .size(LabelSize::XSmall)
-                                .color(if selected {
-                                    Color::Accent
-                                } else {
-                                    Color::Muted
-                                }),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some((_, _, chosen)) = this.steering.as_mut() {
-                                *chosen = if chosen.as_deref() == Some(lane_id.as_str()) {
-                                    None
-                                } else {
-                                    Some(lane_id.clone())
-                                };
-                            }
-                            cx.notify();
-                        }))
-                }))
-        });
-        Some(
-            v_flex()
-                .gap(px(4.))
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(5.))
-                // Armed state: the banner tints with the accent so the whole
-                // composer area reads as “your next message goes to the run”.
-                .bg(colors.text_accent.opacity(0.1))
-                .border_1()
-                .border_color(colors.text_accent.opacity(0.45))
-                .child(
-                    h_flex()
-                        .gap(px(6.))
-                        .child(
-                            Icon::new(IconName::Message)
-                                .size(IconSize::XSmall)
-                                .color(Color::Accent),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(
-                                    Label::new(t!("subagent-steer-banner", agent = agent))
-                                        .size(LabelSize::Small)
-                                        .truncate(),
-                                ),
-                        )
-                        .child(
-                            IconButton::new(
-                                ElementId::Name(format!("subagent-steer-cancel:{id}").into()),
-                                IconName::Close,
-                            )
-                            .size(ButtonSize::Compact)
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(t!("subagent-steer-cancel")))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.steering = None;
-                                cx.notify();
-                            })),
-                        ),
-                )
-                .children(lane_row)
-                .into_any_element(),
-        )
-    }
-
     fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let ready = matches!(self.connection, Connection::Ready(_));
@@ -6711,8 +5782,8 @@ impl ChatView {
                     .gap(px(6.))
                     .child(activity_line)
                     .children(self.render_queue(cx))
-                    .children(self.render_subagent_strip(cx))
-                    .children(self.render_steer_banner(cx))
+                    .children(self.render_task_strip(cx))
+                    .children(self.render_task_message(cx))
                     .child(
                         v_flex()
                             .relative()
@@ -6742,11 +5813,6 @@ impl ChatView {
                                 (true, false) => colors.success.opacity(0.4),
                                 (false, true) => colors.border_focused,
                                 (false, false) => colors.border,
-                            })
-                            // While steering, the composer *is* the steer
-                            // input: say so with the accent ring.
-                            .when(self.steering.is_some(), |this| {
-                                this.border_color(colors.text_accent)
                             })
                             .bg(colors.panel_background)
                             .when(!ready, |this| this.opacity(0.6))
@@ -6924,7 +5990,8 @@ impl Render for ChatView {
             || self.reloading.is_some()
             || self.forking.is_some()
             || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
-            || self.mention_loading_visible(cx);
+            || self.mention_loading_visible(cx)
+            || self.live_tasks() > 0;
         self.animation.set_active(animating, cx);
         // The picker scrolled to its highlight during this render's layout.
         if let Some(picker) = &mut self.model_picker {
@@ -6939,6 +6006,7 @@ impl Render for ChatView {
         }
         let tree_overlay = self.tree.as_ref().map(|view| self.render_tree(view, cx));
         let log_overlay = self.render_log_viewer(cx);
+        let task_overlay = self.render_task_viewer(cx);
 
         let key_context = if self.dialog_takes_keys() {
             format!("{KEY_CONTEXT} {}", dialog::DIALOG_CONTEXT)
@@ -7006,6 +6074,7 @@ impl Render for ChatView {
             .child(self.render_composer(window, cx))
             .children(tree_overlay)
             .children(log_overlay)
+            .children(task_overlay)
     }
 }
 
@@ -7079,7 +6148,6 @@ fn history_rows(
     messages: &[Value],
     link_rules: &[SessionLinkRule],
     workspace: &Path,
-    session: Option<&Path>,
 ) -> (Vec<Row>, HashMap<String, usize>) {
     let mut rows = Vec::new();
     let mut tool_rows = HashMap::new();
@@ -7135,7 +6203,6 @@ fn history_rows(
                         expanded: None,
                         view: None,
                         log: ToolLog::default(),
-                        subagent: None,
                     });
                     if let Some(id) = block["id"].as_str() {
                         tool_rows.insert(id.to_string(), rows.len() - 1);
@@ -7155,8 +6222,6 @@ fn history_rows(
                         images,
                         log,
                         links,
-                        call,
-                        subagent,
                         ..
                     }) = rows.get_mut(index)
                 {
@@ -7180,7 +6245,7 @@ fn history_rows(
                     } else {
                         preview_lines(&text)
                     };
-                    log.text = Arc::from(text.as_str());
+                    log.text = Arc::from(text);
                     log.file = message["details"]["fullOutputPath"]
                         .as_str()
                         .map(|file| remote_path::beside(workspace, file));
@@ -7190,24 +6255,6 @@ fn history_rows(
                     } else {
                         ToolStatus::Done
                     };
-                    // A saved delegation result carries the run's last state.
-                    if subagents::is_subagent_tool(name) {
-                        match subagents::parse(&message["details"], &call.args) {
-                            Some(mut run) => {
-                                if run.children.is_empty()
-                                    && let Some(synth) =
-                                        subagents::synthetic_from_receipt(&text, session)
-                                {
-                                    run.children = synth.children;
-                                }
-                                *subagent = Some(run);
-                            }
-                            None if subagent.is_none() => {
-                                *subagent = subagents::synthetic_from_receipt(&text, session);
-                            }
-                            None => {}
-                        }
-                    }
                 }
             }
             "bashExecution" => {
@@ -7234,7 +6281,6 @@ fn history_rows(
                         ..ToolLog::default()
                     },
                     links: Vec::new(),
-                    subagent: None,
                 })
             }
             "compactionSummary" => rows.push(Row::Summary {
@@ -7791,7 +6837,7 @@ mod tests {
             json!({ "role": "assistant", "content": [call("a"), call("b")] }),
             json!({ "role": "toolResult", "toolCallId": "a", "content": [] }),
         ];
-        let (mut rows, tool_rows) = history_rows(&messages, &[], Path::new("/w"), None);
+        let (mut rows, tool_rows) = history_rows(&messages, &[], Path::new("/w"));
         let status = |rows: &[Row], id: &str| match &rows[tool_rows[id]] {
             Row::Tool { status, .. } => *status,
             _ => panic!("not a tool"),
@@ -7805,49 +6851,6 @@ mod tests {
         assert_eq!(interrupt_tools(&mut rows), [tool_rows["b"]]);
         assert!(status(&rows, "b") == ToolStatus::Failed);
         assert!(interrupt_tools(&mut rows).is_empty());
-    }
-
-    #[test]
-    fn a_saved_delegation_result_fills_the_cards_run() {
-        let call = json!({
-            "type": "toolCall",
-            "id": "s1",
-            "name": "subagent",
-            "arguments": { "agent": "scout", "task": "find where auth is wired" },
-        });
-        let result = json!({
-            "role": "toolResult",
-            "toolCallId": "s1",
-            "content": [],
-            "details": {
-                "mode": "single",
-                "results": [{
-                    "index": 0,
-                    "agent": "scout",
-                    "exitCode": 0,
-                    "usage": { "input": 800, "output": 200, "cacheRead": 0, "cacheWrite": 0 },
-                }],
-            },
-        });
-        let (rows, tool_rows) = history_rows(
-            &[json!({ "role": "assistant", "content": [call] }), result],
-            &[],
-            Path::new("/w"),
-            None,
-        );
-        let Row::Tool { subagent, .. } = &rows[tool_rows["s1"]] else {
-            panic!("not a tool");
-        };
-        let run = subagent.as_ref().expect("the card's run");
-        assert_eq!(run.children.len(), 1);
-        assert_eq!(run.children[0].agent, "scout");
-        // The task comes from the call's args: the payload redacts its own.
-        assert_eq!(
-            run.children[0].task.as_deref(),
-            Some("find where auth is wired")
-        );
-        assert_eq!(run.children[0].status, subagents::Status::Completed);
-        assert_eq!(run.children[0].tokens, 1000);
     }
 
     #[test]
@@ -8002,7 +7005,7 @@ mod tests {
                     "content": [{ "type": "text", "text": "src" }] }),
             json!({ "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "done" }] }),
         ];
-        let (rows, _) = history_rows(&messages, &[], Path::new("/w"), None);
+        let (rows, _) = history_rows(&messages, &[], Path::new("/w"));
         assert_eq!(rows.len(), 5);
         assert!(matches!(&rows[0], Row::User { text, .. } if text.as_ref() == "list files"));
         assert!(

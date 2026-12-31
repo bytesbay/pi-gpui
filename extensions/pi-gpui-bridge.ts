@@ -15,15 +15,12 @@
  * 3. `/reload` as in pi's terminal: the app sends `/pi-gpui-reload` as a
  *    prompt, and pi answers "handled" once settings, extensions, skills,
  *    prompt templates and context files are loaded again.
- * 4. Live background-run status: pi-subagents fires `subagent:jobs-changed`
- *    while detached runs move. The bridge asks its in-process RPC for the
- *    async status snapshot and publishes the runs as JSON through
- *    `setStatus("pi-gpui:subagents", ...)`. The app shows them as a strip
- *    above the composer, with stop and steer controls that send pi-subagents'
- *    own slash commands.
+ * 4. What the person wants from a background task: the app sends
+ *    `/pi-gpui-task {"source", "task", "action", "text"}` as a prompt, and the
+ *    extension that reported the task gets it as the event
+ *    `pi-gpui:task-action`. See "Background tasks" in docs/PLUGINS.md.
  */
 const STATUS_KEY = "pi-gpui:usage";
-const LIVE_STATUS_KEY = "pi-gpui:subagents";
 
 type PlanLimit = { windowMinutes: number; usedPercent: number; resetsAt?: number };
 
@@ -44,6 +41,29 @@ export default function (pi: any) {
 		description: "Internal: used by Pi GPUI to reload pi's resources",
 		handler: async (_args: string, ctx: any) => {
 			await ctx.reload();
+		},
+	});
+
+	pi.registerCommand("pi-gpui-task", {
+		description: "Internal: used by Pi GPUI to stop background tasks and send them messages",
+		handler: async (args: string, ctx: any) => {
+			let answer: unknown;
+			let taken = false;
+			try {
+				pi.events.emit("pi-gpui:task-action", {
+					...JSON.parse(args),
+					// Called at once by the extension that has the task, with a
+					// promise that fails with the reason when it cannot be done.
+					respond: (done: unknown) => {
+						taken = true;
+						answer = done;
+					},
+				});
+				if (!taken) throw new Error("No extension takes orders for this task.");
+				await answer;
+			} catch (error) {
+				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+			}
 		},
 	});
 
@@ -80,99 +100,7 @@ export default function (pi: any) {
 		} catch {}
 	};
 
-	// Live background-run status, published on pi-subagents' own events.
-	let liveCtx: any;
-	let liveUnsubs: Array<() => void> = [];
-	let liveSeq = 0;
-	let liveGen = 0;
-	let liveTimer: ReturnType<typeof setTimeout> | undefined;
-
-	const requestStatus = (): Promise<any> =>
-		new Promise((resolve) => {
-			const requestId = `pi-gpui-${(liveSeq += 1)}`;
-			const finish = (data: unknown) => {
-				clearTimeout(timer);
-				unsubscribe();
-				resolve(data);
-			};
-			const unsubscribe = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, (raw: any) => {
-				if (raw && raw.requestId === requestId) finish(raw.success ? raw.data : undefined);
-			});
-			const timer = setTimeout(() => finish(undefined), 5000);
-			pi.events.emit("subagents:rpc:v1:request", {
-				version: 1,
-				requestId,
-				method: "status",
-				params: {},
-			});
-		});
-
-	const publishLive = async (ctx: any) => {
-		const gen = (liveGen += 1);
-		try {
-			const data = await requestStatus();
-			// A timeout or a failed reply resolves undefined: publishing an
-			// empty list for it would tell the app every run had ended.
-			if (data === undefined) return;
-			const runs = data?.asyncSnapshot?.runs;
-			if (!Array.isArray(runs)) return;
-			// A newer request, or a shutdown, happened while this one waited.
-			if (gen !== liveGen) return;
-			// The projection's caps report what they dropped; the app reads a
-			// truncated list as untrustworthy for ending runs.
-			const omitted = data?.asyncSnapshot?.omitted ?? null;
-			ctx.ui.setStatus(
-				LIVE_STATUS_KEY,
-				JSON.stringify({ version: 1, runs, omitted }),
-			);
-		} catch {}
-	};
-
-	// Debounces the trigger; publishLive's generation counter drops replies
-	// that arrive out of order or after a newer request was issued.
-	const scheduleLive = (ctx: any) => {
-		if (liveTimer) clearTimeout(liveTimer);
-		liveTimer = setTimeout(() => {
-			liveTimer = undefined;
-			void publishLive(ctx);
-		}, 250);
-	};
-
-	// Subscription is idempotent: session_shutdown tears it down, and a
-	// shutdown path that ever runs without pi re-executing the extension
-	// would otherwise leave live status silent for the process lifetime.
-	const ensureLiveListeners = () => {
-		if (liveUnsubs.length) return;
-		liveUnsubs.push(
-			pi.events.on("subagents:rpc:v1:ready", () => {
-				if (liveCtx) scheduleLive(liveCtx);
-			}),
-			pi.events.on("subagent:jobs-changed", () => {
-				if (liveCtx) scheduleLive(liveCtx);
-			}),
-		);
-	};
-	ensureLiveListeners();
-
-	pi.on("session_shutdown", () => {
-		for (const unsubscribe of liveUnsubs) unsubscribe();
-		liveUnsubs = [];
-		if (liveTimer) clearTimeout(liveTimer);
-		liveTimer = undefined;
-		// Anything still awaiting its reply must not republish after this.
-		// The app keeps the last snapshot when a status is unparseable by
-		// design, so clearing the status here would do nothing; the next
-		// session_start re-subscribes and republishes.
-		liveGen += 1;
-		liveCtx = undefined;
-	});
-
-	pi.on("session_start", (_event: unknown, ctx: any) => {
-		publish(ctx);
-		ensureLiveListeners();
-		liveCtx = ctx;
-		scheduleLive(ctx);
-	});
+	pi.on("session_start", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("model_select", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("agent_settled", (_event: unknown, ctx: any) => publish(ctx));
 	pi.on("after_provider_response", (event: any, ctx: any) => {

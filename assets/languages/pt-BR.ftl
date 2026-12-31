@@ -78,9 +78,7 @@ titlebar-close = Fechar
 panel-projects = Projetos
 panel-files = Arquivos
 panel-changes = Alterações
-panel-runs = Execuções
-runs-empty = Sem execuções em segundo plano
-runs-finished = Concluídas · { $count }
+panel-tasks = Tarefas
 
 ## Tabs and the sidebar
 
@@ -475,8 +473,6 @@ log-lines = { $count ->
 log-loading = Carregando o log completo…
 log-file-gone = O log completo não existe mais ({ $error }); isto é o que o pi informou.
 log-showing-the-end = Mostrando os últimos 16 MB; há mais { $megabytes } MB no arquivo de log.
-log-cut-head = Mostrando os primeiros 16 MB desta sessão; os { $megabytes } MB restantes não são mostrados.
-log-child-gone = A sessão da criança não pode ser lida ({ $error }).
 log-live = Ao vivo: a saída mais recente (o pi envia até 2000 linhas ou 50 KB). O log completo abre aqui quando o comando termina.
 log-cut-and-gone = O pi cortou esta saída, e o arquivo de log completo não existe mais.
 log-no-output-yet = Ainda sem saída…
@@ -486,7 +482,6 @@ log-call = Chamada
 log-output = Saída
 log-copy-the-call = Copiar a chamada
 log-open-in-editor = Abrir no editor
-log-follow-toggle = Seguir as linhas mais recentes
 log-close = Fechar
 
 ## Chat: links to other sessions in a tool call
@@ -746,10 +741,6 @@ settings-send-key-about = “Como no pi” usa as teclas de keybindings.json na 
 settings-send-key-pi = Como no pi
 settings-status-bar = Barra de status
 settings-status-bar-about = A barra inferior com o modelo, o contexto e os limites do seu plano.
-settings-yes = Sim
-settings-no = Não
-settings-notify-runs = Avisos de execuções em segundo plano
-settings-notify-runs-about = Mostra um aviso na transcrição quando uma execução separada termina, falha ou é parada.
 settings-status-bar-show = Mostrar
 settings-status-bar-hide = Ocultar
 settings-fonts = Fontes
@@ -1079,30 +1070,36 @@ terminal-add-to-message = Adicionar à mensagem
 terminal-needs-session = Abra uma sessão primeiro. O texto vai para a mensagem dela.
 terminal-ended = O shell terminou com o código { $code }.
 terminal-failed = Não foi possível iniciar o terminal: { $error }
-# O cartão de delegação de uma execução do pi-subagents: uma linha por agente filho.
-subagent-status-pending = aguardando
-subagent-status-running = em execução
-subagent-status-completed = concluído
-subagent-status-failed = falhou
-subagent-status-paused = pausado
-subagent-status-stopped = interrompido
-subagent-status-detached = desanexado
-subagent-tool-count = { $count ->
-    [one] { $count } ferramenta
-   *[other] { $count } ferramentas
+
+## Background tasks that extensions report
+
+task-pending = aguardando
+task-running = em andamento
+task-paused = pausada
+task-done = concluída
+task-failed = falhou
+task-stopped = parada
+task-stop = Parar
+task-message = Enviar uma mensagem
+task-strip-title = Tarefas em segundo plano · { $count }
+task-show-all = Mostrar todas
+task-none = Ainda não há tarefas.
+task-tool-calls = { $count ->
+    [one] { $count } chamada
+    [many] { $count } de chamadas
+   *[other] { $count } chamadas
 }
-subagent-run-total = { $count ->
-    [one] { $count } agente filho · { $tokens } tokens
-   *[other] { $count } agentes filhos · { $tokens } tokens
-}
-subagent-strip-title = Execuções em segundo plano
-subagent-strip-stop = Parar esta execução em segundo plano
-subagent-strip-steer = Direcionar esta execução em segundo plano com uma mensagem
-subagent-child-open = Abrir a transcrição do agente filho
-subagent-story-open = Abrir toda a história: registro da mãe e ramos
-subagent-steer-banner = Direcionando { $agent } — digite sua mensagem; Enter envia, Esc cancela
-subagent-steer-cancel = Cancelar o direcionamento
-subagent-steer-lane = trilha { $n }
-subagent-run-finished = { $agent } concluído
-subagent-run-failed = { $agent } falhou
-subagent-run-stopped = { $agent } parado
+task-tokens = { $tokens } tokens
+task-read = Ler o que ela fez
+task-message-placeholder = O que ela precisa saber?
+task-message-to = Mensagem para { $task }
+task-message-too-late = { $task } não aceita mais mensagens ({ $state }). Seu texto continua aqui.
+task-message-gone = { $task } não existe mais. Seu texto continua aqui.
+task-message-close = Fechar sem enviar
+task-message-send = Enviar
+task-reading = Lendo a sessão…
+task-open-session = Abrir a sessão
+task-copy = Copiar tudo
+task-session-none = Ainda não há nada para ler.
+task-session-outside = Este arquivo não é desta sessão, por isso não é mostrado.
+task-session-unreadable = Não foi possível ler a sessão: { $error }

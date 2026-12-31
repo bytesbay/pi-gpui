@@ -1,0 +1,9 @@
+{
+  "id": "subagents",
+  "name": "Subagents",
+  "version": "0.1.0",
+  "protocol": 1,
+  "contributes": {
+    "piExtensions": ["./pi-extension.ts"]
+  }
+}

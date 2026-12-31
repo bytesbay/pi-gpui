@@ -78,9 +78,7 @@ titlebar-close = Закрыть
 panel-projects = Проекты
 panel-files = Файлы
 panel-changes = Изменения
-panel-runs = Запуски
-runs-empty = Нет фоновых запусков
-runs-finished = Завершено · { $count }
+panel-tasks = Задачи
 
 ## Tabs and the sidebar
 
@@ -483,8 +481,6 @@ log-lines = { $count ->
 log-loading = Загрузка полного лога…
 log-file-gone = Полного лога больше нет ({ $error }); это то, что передал pi.
 log-showing-the-end = Показаны последние 16 МБ; ещё { $megabytes } МБ есть в файле лога.
-log-cut-head = Показаны первые 16 МБ этой сессии; остальные { $megabytes } МБ не показаны.
-log-child-gone = Сессия потомка не читается ({ $error }).
 log-live = В реальном времени: самый свежий вывод (pi передаёт до 2000 строк или 50 КБ). Полный лог откроется здесь, когда команда завершится.
 log-cut-and-gone = pi обрезал этот вывод, а файла с полным логом больше нет.
 log-no-output-yet = Вывода пока нет…
@@ -494,7 +490,6 @@ log-call = Вызов
 log-output = Вывод
 log-copy-the-call = Копировать вызов
 log-open-in-editor = Открыть в редакторе
-log-follow-toggle = Следовать за новыми строками
 log-close = Закрыть
 
 ## Chat: links to other sessions in a tool call
@@ -756,10 +751,6 @@ settings-send-key-about = «Как в pi» берёт клавиши из keybin
 settings-send-key-pi = Как в pi
 settings-status-bar = Нижняя строка
 settings-status-bar-about = Строка внизу окна: модель, её контекст и лимиты подписки.
-settings-yes = Вкл
-settings-no = Выкл
-settings-notify-runs = Уведомления о фоновых запусках
-settings-notify-runs-about = Показывать уведомление в транскрипте, когда отсоединённый запуск завершится, упадёт с ошибкой или будет остановлен.
 settings-status-bar-show = Показывать
 settings-status-bar-hide = Скрыть
 settings-fonts = Шрифты
@@ -1091,32 +1082,36 @@ terminal-add-to-message = Добавить в сообщение
 terminal-needs-session = Сначала откройте сессию. Текст попадёт в её сообщение.
 terminal-ended = Оболочка завершилась с кодом { $code }.
 terminal-failed = Не удалось запустить терминал: { $error }
-# Карточка делегирования запуска pi-subagents: по одной строке на каждого дочернего агента.
-subagent-status-pending = ожидает
-subagent-status-running = выполняется
-subagent-status-completed = завершено
-subagent-status-failed = не удалось
-subagent-status-paused = приостановлено
-subagent-status-stopped = остановлено
-subagent-status-detached = отсоединено
-subagent-tool-count = { $count ->
-    [one] { $count } инструмент
-    [few] { $count } инструмента
-   *[many] { $count } инструментов
+
+## Background tasks that extensions report
+
+task-pending = ждёт
+task-running = работает
+task-paused = на паузе
+task-done = готово
+task-failed = не получилось
+task-stopped = остановлена
+task-stop = Остановить
+task-message = Отправить сообщение
+task-strip-title = Фоновые задачи · { $count }
+task-show-all = Показать все
+task-none = Задач пока нет.
+task-tool-calls = { $count ->
+    [one] { $count } вызов
+    [few] { $count } вызова
+   *[many] { $count } вызовов
 }
-subagent-run-total = { $count ->
-    [one] { $count } дочерний агент · { $tokens } токенов
-    [few] { $count } дочерних агента · { $tokens } токенов
-   *[many] { $count } дочерних агентов · { $tokens } токенов
-}
-subagent-strip-title = Фоновые запуски
-subagent-strip-stop = Остановить этот фоновый запуск
-subagent-strip-steer = Направить этот фоновый запуск сообщением
-subagent-child-open = Открыть протокол дочернего агента
-subagent-story-open = Открыть всю историю: запись родителя и ветки
-subagent-steer-banner = Направляем { $agent } — введите сообщение; Enter отправит, Esc отменяет
-subagent-steer-cancel = Отменить направление
-subagent-steer-lane = полоса { $n }
-subagent-run-finished = { $agent } завершён
-subagent-run-failed = { $agent } завершён с ошибкой
-subagent-run-stopped = { $agent } остановлен
+task-tokens = токенов: { $tokens }
+task-read = Прочитать, что было сделано
+task-message-placeholder = Что ей нужно знать?
+task-message-to = Сообщение для { $task }
+task-message-too-late = { $task } больше не принимает сообщения ({ $state }). Текст остался здесь.
+task-message-gone = Задачи { $task } больше нет. Текст остался здесь.
+task-message-close = Закрыть без отправки
+task-message-send = Отправить
+task-reading = Читаю сессию…
+task-open-session = Открыть сессию
+task-copy = Скопировать всё
+task-session-none = Читать пока нечего.
+task-session-outside = Этот файл не относится к текущей сессии, поэтому он не показан.
+task-session-unreadable = Не удалось прочитать сессию: { $error }

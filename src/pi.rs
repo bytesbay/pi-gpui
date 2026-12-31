@@ -812,6 +812,9 @@ pub async fn rename_session(
 /// The bridge's commands; hidden from the command menu.
 pub const NAVIGATE_COMMAND: &str = "pi-gpui-navigate";
 pub const RELOAD_COMMAND: &str = "pi-gpui-reload";
+/// Takes what the person wants from a background task to the extension that
+/// reported it.
+pub const TASK_COMMAND: &str = "pi-gpui-task";
 
 #[cfg(test)]
 mod tests {
