@@ -6227,12 +6227,14 @@ impl ChatView {
                         } else {
                             child.agent.clone()
                         };
-                        let duplicate = run.children.iter().any(|c| c.agent == child.agent);
+                        // The card leaves the first of a repeated name
+                        // unnumbered and numbers the rest from two; the
+                        // story must read the same.
                         let before = run.children[..position]
                             .iter()
                             .filter(|c| c.agent == child.agent)
                             .count();
-                        let label = if duplicate {
+                        let label = if before + 1 > 1 {
                             format!("{base} {}", before + 1)
                         } else {
                             base
@@ -6258,6 +6260,9 @@ impl ChatView {
                 } else {
                     ToolStatus::Done
                 };
+                // The lane path reveals the card; the story path owes the
+                // same: closing the pane lands where the run is.
+                self.reveal_within = Some((index, 0.0));
                 self.open_subagent_story(
                     children,
                     tasks,
