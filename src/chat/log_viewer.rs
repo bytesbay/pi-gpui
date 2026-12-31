@@ -917,7 +917,6 @@ impl ChatView {
     }
 }
 
-/// The file, or its last `MAX_FILE_BYTES` and how many bytes came before.
 /// What a live subagent view re-reads while it stays open: its children's
 /// sessions, the tasks the row asked for, and the receipt closing the story.
 #[derive(Clone)]
@@ -1032,6 +1031,7 @@ fn read_head(path: &Path) -> Result<(String, u64), String> {
     Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
 }
 
+/// The file, or its last `MAX_FILE_BYTES` and how many bytes came before.
 fn read_tail(path: &Path) -> Result<(String, u64), String> {
     let size = crate::place::metadata(path)
         .map_err(|error| error.to_string())?
