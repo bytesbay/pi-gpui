@@ -501,13 +501,15 @@ pub fn child_cards(
                 lane.label.clone()
             },
             status: status_from_state(&lane.state),
-            session_file: session_base.map(|base| {
-                base.join(&lane.id)
-                    .join("run-0")
-                    .join("session.jsonl")
-                    .to_string_lossy()
-                    .into_owned()
-            }),
+            session_file: session_base
+                .filter(|_| is_safe_id(&lane.id))
+                .map(|base| {
+                    base.join(&lane.id)
+                        .join("run-0")
+                        .join("session.jsonl")
+                        .to_string_lossy()
+                        .into_owned()
+                }),
             ..Default::default()
         })
         .collect()
@@ -605,6 +607,14 @@ pub fn synthetic_from_receipt(
     })
 }
 
+/// Whether an id is safe to join into a session path: the ids arrive from
+/// the runner, but a path component that is empty, `..`, or carries a
+/// separator would leave the session directory, so every join goes through
+/// this.
+pub fn is_safe_id(id: &str) -> bool {
+    !id.is_empty() && id != ".." && !id.contains('/') && !id.contains('\\')
+}
+
 /// The directory a run's lanes live under: the session's own directory,
 /// `<sessions>/<project>/<session stem>/`, not the project directory alone.
 /// Every place that builds a lane's session path goes through this, so the
@@ -642,7 +652,7 @@ pub fn receipt_children(
         let id = id.trim();
         // The id becomes a path component; foreign text must not escape the
         // session directory.
-        if id.is_empty() || id == ".." || id.contains('/') || id.contains('\\') {
+        if !is_safe_id(id) {
             continue;
         }
         let Some(base) = lanes_base(session_file) else {

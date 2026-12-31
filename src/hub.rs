@@ -3861,7 +3861,9 @@ impl HubView {
                     ),
             );
         // Open, steer and stop all act through the chat that owns pi.
-        let open_base = base.map(|dir| dir.to_path_buf());
+        let open_base = base
+            .filter(|_| subagents::is_safe_id(&run.id))
+            .map(|dir| dir.to_path_buf());
         let open_id = run.id.clone();
         let open_label = run.label.clone();
         row = row.child(
@@ -3937,7 +3939,9 @@ impl HubView {
             } else {
                 lane.label.clone()
             };
-            let lane_open_base = base.map(|dir| dir.to_path_buf());
+            let lane_open_base = base
+                .filter(|_| subagents::is_safe_id(&lane.id))
+                .map(|dir| dir.to_path_buf());
             // The card belongs to the run, not the lane: the lane's place is
             // its way into the run's children once the ids fail to join.
             let lane_open_run = run.id.clone();
