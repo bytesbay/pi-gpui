@@ -281,6 +281,7 @@ impl ChatView {
                                         crate::subagents::status_from_state(&child.state);
                                     status.is_live()
                                         || status == crate::subagents::Status::Paused
+                                        || status == crate::subagents::Status::Detached
                                 });
                                 if live {
                                     Some(crate::subagents::Status::Running)
