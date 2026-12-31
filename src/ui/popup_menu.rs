@@ -1,9 +1,11 @@
 //! A popup menu over a right-click, like Zed's context menus: a bordered
 //! panel of rows floating above the view that opened it.
 
+use std::time::Duration;
+
 use gpui::{
-    App, ClickEvent, Corner, ElementId, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
-    Window, anchored, deferred, div, prelude::*, px,
+    Animation, AnimationExt as _, App, ClickEvent, Corner, ElementId, MouseButton, MouseDownEvent,
+    Pixels, Point, SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use super::icon::{Icon, IconName, IconSize};
@@ -190,94 +192,90 @@ impl PopupMenu {
 impl RenderOnce for PopupMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        let animation_id = (self.id.clone(), "animation");
+        let menu = v_flex()
+            .id(self.id)
+            .when_some(self.width, |this, width| this.min_w(width))
+            .max_w(ui_px(MAX_WIDTH, cx))
+            .p(px(4.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_lg()
+            .occlude()
+            // A press on the menu must not reach what is under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when_some(self.on_dismiss, |this, on_dismiss| {
+                this.on_mouse_down_out(move |event, window, cx| on_dismiss(event, window, cx))
+            })
+            .children(self.entries.into_iter().map(|entry| {
+                match entry {
+                    Entry::Separator => div()
+                        .my(px(4.))
+                        .h(px(1.))
+                        .bg(colors.border_variant)
+                        .into_any_element(),
+                    Entry::Section(text) => div()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .child(
+                            Label::new(text)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Placeholder),
+                        )
+                        .into_any_element(),
+                    Entry::Item(PopupMenuRow {
+                        id,
+                        leading,
+                        label,
+                        shortcut,
+                        color,
+                        enabled,
+                        on_click,
+                    }) => {
+                        let label = Label::new(label)
+                            .size(LabelSize::Small)
+                            .color(color)
+                            .truncate();
+                        let row = h_flex()
+                            .id(id)
+                            .h(ui_px(ROW_HEIGHT, cx))
+                            .px(px(8.))
+                            .gap(px(8.))
+                            .rounded(px(5.))
+                            .when(enabled, |this| {
+                                this.cursor_pointer()
+                                    .hover(|style| style.bg(colors.element_hover))
+                            })
+                            .when(!enabled, |this| this.opacity(0.45));
+                        let row = match leading {
+                            Leading::None => row,
+                            Leading::Icon(icon) => {
+                                row.child(Icon::new(icon).size(IconSize::XSmall).color(color))
+                            }
+                            Leading::Check(checked) => row.child(
+                                div().flex_none().w(ui_px(12., cx)).when(checked, |this| {
+                                    this.child(Icon::new(IconName::Check).size(IconSize::XSmall))
+                                }),
+                            ),
+                        };
+                        row.child(div().flex_auto().min_w(px(0.)).child(label))
+                            .children(shortcut.map(KeyHint::new))
+                            .when(enabled, |this| this.on_click(on_click))
+                            .into_any_element()
+                    }
+                }
+            }));
         deferred(
             anchored()
                 .position(self.position)
                 .anchor(self.anchor.unwrap_or(Corner::TopLeft))
-                .child(
-                    v_flex()
-                        .id(self.id)
-                        .when_some(self.width, |this, width| this.min_w(width))
-                        .max_w(ui_px(MAX_WIDTH, cx))
-                        .p(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
-                        .shadow_lg()
-                        .occlude()
-                        // A press on the menu must not reach what is under it.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .when_some(self.on_dismiss, |this, on_dismiss| {
-                            this.on_mouse_down_out(move |event, window, cx| {
-                                on_dismiss(event, window, cx)
-                            })
-                        })
-                        .children(self.entries.into_iter().map(|entry| {
-                            match entry {
-                                Entry::Separator => div()
-                                    .my(px(4.))
-                                    .h(px(1.))
-                                    .bg(colors.border_variant)
-                                    .into_any_element(),
-                                Entry::Section(text) => div()
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .child(
-                                        Label::new(text)
-                                            .size(LabelSize::XSmall)
-                                            .color(Color::Placeholder),
-                                    )
-                                    .into_any_element(),
-                                Entry::Item(PopupMenuRow {
-                                    id,
-                                    leading,
-                                    label,
-                                    shortcut,
-                                    color,
-                                    enabled,
-                                    on_click,
-                                }) => {
-                                    let label = Label::new(label)
-                                        .size(LabelSize::Small)
-                                        .color(color)
-                                        .truncate();
-                                    let row = h_flex()
-                                        .id(id)
-                                        .h(ui_px(ROW_HEIGHT, cx))
-                                        .px(px(8.))
-                                        .gap(px(8.))
-                                        .rounded(px(5.))
-                                        .when(enabled, |this| {
-                                            this.cursor_pointer()
-                                                .hover(|style| style.bg(colors.element_hover))
-                                        })
-                                        .when(!enabled, |this| this.opacity(0.45));
-                                    let row = match leading {
-                                        Leading::None => row,
-                                        Leading::Icon(icon) => row.child(
-                                            Icon::new(icon).size(IconSize::XSmall).color(color),
-                                        ),
-                                        Leading::Check(checked) => {
-                                            row.child(div().flex_none().w(ui_px(12., cx)).when(
-                                                checked,
-                                                |this| {
-                                                    this.child(
-                                                        Icon::new(IconName::Check)
-                                                            .size(IconSize::XSmall),
-                                                    )
-                                                },
-                                            ))
-                                        }
-                                    };
-                                    row.child(div().flex_auto().min_w(px(0.)).child(label))
-                                        .children(shortcut.map(KeyHint::new))
-                                        .when(enabled, |this| this.on_click(on_click))
-                                        .into_any_element()
-                                }
-                            }
-                        })),
-                ),
+                .child(menu.with_animation(
+                    animation_id,
+                    Animation::new(Duration::from_millis(120)).with_easing(gpui::ease_in_out),
+                    |menu, delta| menu.opacity(delta),
+                )),
         )
         .with_priority(1)
     }
