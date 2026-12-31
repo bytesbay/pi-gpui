@@ -582,6 +582,15 @@ pub fn synthetic_from_receipt(
     })
 }
 
+/// The directory a run's lanes live under: the session's own directory,
+/// `<sessions>/<project>/<session stem>/`, not the project directory alone.
+/// Every place that builds a lane's session path goes through this, so the
+/// card, the receipt and the Runs panel agree on where lanes are written.
+pub fn lanes_base(session_file: &std::path::Path) -> Option<std::path::PathBuf> {
+    let stem = session_file.file_stem().unwrap_or_default();
+    session_file.parent().map(|dir| dir.join(stem))
+}
+
 /// The children a detached run's receipt names: `Async: <agent> [<run-id>]`,
 /// one line per child. A child's own session lives under the session's own
 /// directory, `<session file stem>/<run-id>/run-0/session.jsonl`; whether it
@@ -613,10 +622,7 @@ pub fn receipt_children(
         if id.is_empty() || id == ".." || id.contains('/') || id.contains('\\') {
             continue;
         }
-        let Some(base) = session_file
-            .parent()
-            .map(|dir| dir.join(session_file.file_stem().unwrap_or_default()))
-        else {
+        let Some(base) = lanes_base(session_file) else {
             continue;
         };
         out.push((
@@ -1166,6 +1172,16 @@ mod tests {
         assert_eq!(
             format_transcript(transcript),
             "> read the auth module\nHere is what I found.\n⎿ read {\"path\":\"src/auth.ts\"}\n"
+        );
+    }
+
+    #[test]
+    fn lane_sessions_live_under_the_sessions_own_directory() {
+        // The session file is `<project>/<stem>.jsonl`; the lanes live in
+        // the directory of the same name beside it.
+        assert_eq!(
+            lanes_base(std::path::Path::new("/s/proj/2026-run.jsonl")).as_deref(),
+            Some(std::path::Path::new("/s/proj/2026-run"))
         );
     }
 

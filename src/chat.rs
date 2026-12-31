@@ -4137,11 +4137,17 @@ impl ChatView {
         // detached label with the real state. A run whose payload named no
         // children takes its lanes from the snapshot instead.
         let mut children: Vec<subagents::SubagentChild> = if run.children.is_empty() {
-            let base = self.session_file.as_deref().and_then(|file| file.parent());
+            // Lanes live under the session's own directory, the same base
+            // the receipt's lanes use; the project directory alone never
+            // contains a lane's session.
+            let base = self
+                .session_file
+                .as_deref()
+                .and_then(subagents::lanes_base);
             run.id
                 .as_deref()
                 .and_then(|id| self.subagent_runs.iter().find(|live| live.id == id))
-                .map(|live| subagents::child_cards(live, base))
+                .map(|live| subagents::child_cards(live, base.as_deref()))
                 .unwrap_or_default()
         } else {
             run.children

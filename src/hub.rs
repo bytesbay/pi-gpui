@@ -3782,10 +3782,7 @@ impl HubView {
         let base = chat_entity
             .read(cx)
             .session_file()
-            .and_then(|file| {
-                let stem = file.file_stem().unwrap_or_default();
-                file.parent().map(|dir| dir.join(stem))
-            });
+            .and_then(subagents::lanes_base);
         let live: Vec<&subagents::BackgroundRun> =
             runs.iter().filter(|run| run.is_live()).collect();
         let settled: Vec<&subagents::BackgroundRun> =
