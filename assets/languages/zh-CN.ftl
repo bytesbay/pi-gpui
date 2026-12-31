@@ -997,3 +997,4 @@ terminal-add-to-message = 添加到消息
 terminal-needs-session = 请先打开一个会话，文本会放入它的消息中。
 terminal-ended = Shell 已退出，代码为 { $code }。
 terminal-failed = 无法启动终端：{ $error }
+terminal-find-placeholder = 在此终端中查找…

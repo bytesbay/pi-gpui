@@ -10,6 +10,7 @@
 //! `REDRAW_INTERVAL`, of the newest screen.
 
 mod element;
+mod find;
 mod keys;
 mod links;
 mod process;
@@ -33,16 +34,18 @@ use alacritty_terminal::vte::ansi::{Color as AnsiColor, Rgb};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{
-    App, Bounds, Context, EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollWheelEvent, SharedString, Task, UTF16Selection, Window, actions, div,
-    point, px, size,
+    AnyElement, App, Bounds, Context, Entity, EntityInputHandler, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, SharedString, Subscription,
+    Task, UTF16Selection, Window, actions, div, point, px, size,
 };
 
-use crate::text_input::{Copy, Paste, SelectAll};
+use crate::chat::{CloseFind, FindInSession, FindNext, FindPrevious, Submit};
+use crate::text_input::{self, Copy, Paste, SelectAll, TextInput};
 use crate::ui::prelude::*;
 use crate::ui::{ScrollSource, Scrollbar};
 use element::TerminalElement;
+use find::{Match as FindMatch, Step as FindStep};
 use keys::{Button as MouseKey, MouseAction};
 use links::Link;
 
@@ -66,9 +69,12 @@ actions!(
 struct SendText(Cow<'static, str>);
 
 pub const KEY_CONTEXT: &str = "Terminal";
+const FIND_CONTEXT: &str = "FindInTerminal";
 /// Lines kept above the screen.
 const HISTORY: usize = 10_000;
 const REDRAW_INTERVAL: Duration = Duration::from_millis(8);
+/// Minimum gap between automatic find refreshes while output streams in.
+const FIND_REFRESH_INTERVAL: Duration = Duration::from_millis(150);
 /// The shell needs a moment to start a command after Enter, and a command to
 /// become another one. Then it is looked at, and once more.
 const LOOK_AFTER: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(850)];
@@ -88,6 +94,19 @@ pub fn bind_keys(cx: &mut App) {
         // A word back and forth, as shells know it.
         send("alt-left", "\x1bb"),
         send("alt-right", "\x1bf"),
+        // Inside the find bar itself, Escape closes it and find navigation works.
+        KeyBinding::new("escape", CloseFind, Some(FIND_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-f"),
+            FindInSession,
+            Some(FIND_CONTEXT),
+        ),
+        KeyBinding::new(&crate::keys::binding("cmd-g"), FindNext, Some(FIND_CONTEXT)),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-g"),
+            FindPrevious,
+            Some(FIND_CONTEXT),
+        ),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([
@@ -95,6 +114,9 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-v", Paste, context),
             KeyBinding::new("cmd-a", SelectAll, context),
             KeyBinding::new("cmd-k", Clear, context),
+            KeyBinding::new("cmd-f", FindInSession, context),
+            KeyBinding::new("cmd-g", FindNext, context),
+            KeyBinding::new("cmd-shift-g", FindPrevious, context),
             KeyBinding::new("cmd->", AddToMessage, context),
             KeyBinding::new("cmd-up", ScrollPageUp, context),
             KeyBinding::new("cmd-down", ScrollPageDown, context),
@@ -128,10 +150,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-v", Paste, context),
         KeyBinding::new("shift-insert", Paste, context),
         KeyBinding::new("ctrl-shift-a", SelectAll, context),
+        KeyBinding::new("ctrl-shift-f", FindInSession, context),
+        KeyBinding::new("ctrl-shift-f", FindInSession, Some(FIND_CONTEXT)),
         KeyBinding::new("ctrl-shift-l", Clear, context),
         KeyBinding::new("ctrl-shift-w", crate::hub::CloseChat, context),
         KeyBinding::new("ctrl->", AddToMessage, context),
         KeyBinding::new("ctrl-shift-.", AddToMessage, context),
+        KeyBinding::new("f3", FindNext, Some(FIND_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(FIND_CONTEXT)),
     ]);
     if cfg!(target_os = "windows") {
         cx.bind_keys([
@@ -246,6 +272,19 @@ fn start(
     Ok(Session { sender, probe })
 }
 
+struct TerminalFind {
+    input: Entity<TextInput>,
+    query: String,
+    matches: Vec<FindMatch>,
+    truncated: bool,
+    current: Option<usize>,
+    /// A throttled recomputation is already queued for streaming output.
+    refresh_queued: bool,
+    _refresh_task: Task<()>,
+    _input_subscription: Subscription,
+    _language_subscription: Subscription,
+}
+
 pub struct TerminalView {
     project: PathBuf,
     focus_handle: FocusHandle,
@@ -279,6 +318,7 @@ pub struct TerminalView {
     reported_focus: bool,
     looking: bool,
     look_again: bool,
+    find: Option<TerminalFind>,
     _start_task: Task<()>,
     _look_task: Task<()>,
     _events_task: Task<()>,
@@ -332,6 +372,7 @@ impl TerminalView {
             reported_focus: false,
             looking: false,
             look_again: false,
+            find: None,
             _start_task: Task::ready(()),
             _look_task: Task::ready(()),
         }
@@ -397,6 +438,7 @@ impl TerminalView {
         match event {
             Event::Wakeup => {
                 self.look_at_command(cx);
+                self.schedule_find_refresh(cx);
                 cx.notify();
             }
             Event::Title(title) => {
@@ -512,6 +554,7 @@ impl TerminalView {
         }
         self.term.lock().resize(size);
         self.hovered_link = None;
+        self.recompute_find(false);
         if let Some(session) = &self.session {
             session.sender.send(Msg::Resize(size.window_size())).ok();
         }
@@ -635,6 +678,8 @@ impl TerminalView {
             grid.cursor.point.line = Line(0);
         }
         grid.clear_history();
+        drop(term);
+        self.recompute_find(false);
         cx.notify();
     }
 
@@ -643,6 +688,224 @@ impl TerminalView {
             let text = text.trim_end();
             cx.emit(TerminalEvent::AddToMessage(format!("```\n{text}\n```\n")));
         }
+    }
+
+    fn open_find(&mut self, _: &FindInSession, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            let input = cx.new(|cx| TextInput::single_line(t!("terminal-find-placeholder"), cx));
+            let input_subscription = cx.observe(&input, |this, _, cx| this.find_query_changed(cx));
+            let language_subscription =
+                cx.observe_global::<crate::i18n::UserLanguages>(|this, cx| {
+                    if let Some(find) = &this.find {
+                        find.input.update(cx, |input, cx| {
+                            input.set_placeholder(t!("terminal-find-placeholder"), cx)
+                        });
+                    }
+                    cx.notify();
+                });
+            self.find = Some(TerminalFind {
+                input,
+                query: String::new(),
+                matches: Vec::new(),
+                truncated: false,
+                current: None,
+                refresh_queued: false,
+                _refresh_task: Task::ready(()),
+                _input_subscription: input_subscription,
+                _language_subscription: language_subscription,
+            });
+        }
+        let seed = self
+            .selected_text()
+            .filter(|text| !text.contains('\n') && !text.contains('\r'));
+        if let Some(find) = &mut self.find {
+            let input = find.input.clone();
+            if seed.is_some() {
+                find.query.clear();
+            }
+            input.update(cx, |input, cx| {
+                if let Some(seed) = seed {
+                    input.set_text(seed, cx);
+                }
+                input.select_all_text(cx);
+            });
+            window.focus(&input.read(cx).focus_handle(cx));
+        }
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            window.focus(&self.focus_handle);
+            cx.notify();
+        }
+    }
+
+    fn find_query_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let query = find.input.read(cx).text().to_string();
+        if find.query == query {
+            return;
+        }
+        if let Some(find) = &mut self.find {
+            find.query = query;
+        }
+        self.recompute_find(true);
+        cx.notify();
+    }
+
+    fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        if find.query.is_empty() || find.refresh_queued {
+            return;
+        }
+        find.refresh_queued = true;
+        find._refresh_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FIND_REFRESH_INTERVAL).await;
+            this.update(cx, |this, cx| {
+                if let Some(find) = &mut this.find {
+                    find.refresh_queued = false;
+                }
+                this.recompute_find(false);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn recompute_find(&mut self, scroll: bool) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let mut term = self.term.lock();
+        let (matches, truncated) = find::search(&term, &find.query, find::MAX_MATCHES);
+        let viewport_bottom =
+            Line(term.screen_lines() as i32 - 1 - term.grid().display_offset() as i32);
+        let current = if scroll {
+            find::initial_match(&matches, viewport_bottom)
+        } else if matches.is_empty() {
+            None
+        } else {
+            Some(
+                find.current
+                    .map_or(matches.len() - 1, |idx| idx.min(matches.len() - 1)),
+            )
+        };
+        if scroll && let Some(matched) = current.and_then(|idx| matches.get(idx).copied()) {
+            find::scroll_to_match(&mut term, matched);
+        }
+        find.matches = matches;
+        find.truncated = truncated;
+        find.current = current;
+    }
+
+    fn find_step(&mut self, step: FindStep, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.current = find::step_match(find.current, find.matches.len(), step);
+        if let Some(matched) = find.current.and_then(|idx| find.matches.get(idx).copied()) {
+            let mut term = self.term.lock();
+            find::scroll_to_match(&mut term, matched);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn find_matches(&self) -> (&[FindMatch], Option<usize>) {
+        match &self.find {
+            Some(find) => (&find.matches, find.current),
+            None => (&[], None),
+        }
+    }
+
+    fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let find = self.find.as_ref()?;
+        let colors = cx.theme().colors.clone();
+        let label = if find.query.is_empty() {
+            None
+        } else if find.matches.is_empty() {
+            Some(t!("find-no-matches"))
+        } else {
+            let current = find.current.unwrap_or(0) + 1;
+            let total = find.matches.len();
+            Some(if find.truncated {
+                t!("file-find-count-more", current = current, total = total)
+            } else {
+                t!("file-find-count", current = current, total = total)
+            })
+        };
+        let bar = h_flex()
+            .id("terminal-find-bar")
+            .occlude()
+            .key_context(FIND_CONTEXT)
+            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)))
+            .on_action(cx.listener(|this, _: &Submit, _, cx| this.find_step(FindStep::Next, cx)))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(FindStep::Next, cx)))
+            .on_action(cx.listener(|this, _: &text_input::Newline, _, cx| {
+                this.find_step(FindStep::Previous, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(FindStep::Previous, cx)),
+            )
+            .w(px(340.))
+            .min_w(px(0.))
+            .gap(px(2.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .py(px(3.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.elevated_surface_background)
+            .shadow_md()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Icon::new(IconName::Search)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1().min_w(px(0.)).child(find.input.clone()))
+            .when_some(label, |this, label| {
+                this.child(
+                    Label::new(label)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                )
+            })
+            .child(
+                IconButton::new("terminal-find-previous", IconName::ArrowUp)
+                    .icon_size(IconSize::Small)
+                    .disabled(find.matches.is_empty())
+                    .tooltip(Tooltip::with_keys(t!("find-previous"), "⇧⏎"))
+                    .on_click(cx.listener(|this, _, _, cx| this.find_step(FindStep::Previous, cx))),
+            )
+            .child(
+                IconButton::new("terminal-find-next", IconName::ArrowDown)
+                    .icon_size(IconSize::Small)
+                    .disabled(find.matches.is_empty())
+                    .tooltip(Tooltip::with_keys(t!("find-next"), "⏎"))
+                    .on_click(cx.listener(|this, _, _, cx| this.find_step(FindStep::Next, cx))),
+            )
+            .child(
+                IconButton::new("terminal-find-close", IconName::Close)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::with_keys(t!("find-close"), "esc"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            );
+        Some(
+            h_flex()
+                .absolute()
+                .top(px(8.))
+                .left(px(16.))
+                .right(px(16.))
+                .justify_end()
+                .child(bar)
+                .into_any_element(),
+        )
     }
 
     fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
@@ -1036,50 +1299,67 @@ impl Render for TerminalView {
                         .child(Label::new(message).size(LabelSize::Small)),
                 )
         });
+        let find_bar = self.render_find_bar(cx);
         let line_height = self.size.map_or(px(16.), |size| size.cell.height);
         v_flex()
             .id("terminal")
-            .key_context(if has_selection {
-                "Terminal selection"
-            } else {
-                KEY_CONTEXT
-            })
-            .track_focus(&self.focus_handle)
             .size_full()
             .bg(colors.editor_background)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_modifiers_changed(cx.listener(
-                |this, event: &gpui::ModifiersChangedEvent, _, cx| this.hover(event.modifiers, cx),
-            ))
-            .on_action(cx.listener(|this, action: &SendText, _, cx| {
-                this.input(action.0.to_string().into_bytes(), cx)
-            }))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::clear))
-            .on_action(cx.listener(Self::add_to_message))
-            .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| this.scroll(Scroll::PageUp, cx)))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(FindStep::Next, cx)))
             .on_action(
-                cx.listener(|this, _: &ScrollPageDown, _, cx| this.scroll(Scroll::PageDown, cx)),
+                cx.listener(|this, _: &FindPrevious, _, cx| this.find_step(FindStep::Previous, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &ScrollLineUp, _, cx| this.scroll(Scroll::Delta(1), cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ScrollLineDown, _, cx| this.scroll(Scroll::Delta(-1), cx)),
-            )
-            .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| this.scroll(Scroll::Top, cx)))
-            .on_action(
-                cx.listener(|this, _: &ScrollToBottom, _, cx| this.scroll(Scroll::Bottom, cx)),
-            )
-            .on_drop(cx.listener(Self::drop_files))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(TerminalElement::new(cx.entity()))
+                    .child(
+                        div()
+                            .id("terminal-surface")
+                            .key_context(if has_selection {
+                                "Terminal selection"
+                            } else {
+                                KEY_CONTEXT
+                            })
+                            .track_focus(&self.focus_handle)
+                            .size_full()
+                            .on_key_down(cx.listener(Self::on_key_down))
+                            .on_modifiers_changed(cx.listener(
+                                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                                    this.hover(event.modifiers, cx)
+                                },
+                            ))
+                            .on_action(cx.listener(|this, action: &SendText, _, cx| {
+                                this.input(action.0.to_string().into_bytes(), cx)
+                            }))
+                            .on_action(cx.listener(Self::copy))
+                            .on_action(cx.listener(Self::paste))
+                            .on_action(cx.listener(Self::select_all))
+                            .on_action(cx.listener(Self::clear))
+                            .on_action(cx.listener(Self::add_to_message))
+                            .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| {
+                                this.scroll(Scroll::PageUp, cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| {
+                                this.scroll(Scroll::PageDown, cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &ScrollLineUp, _, cx| {
+                                this.scroll(Scroll::Delta(1), cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &ScrollLineDown, _, cx| {
+                                this.scroll(Scroll::Delta(-1), cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| {
+                                this.scroll(Scroll::Top, cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
+                                this.scroll(Scroll::Bottom, cx)
+                            }))
+                            .on_drop(cx.listener(Self::drop_files))
+                            .child(TerminalElement::new(cx.entity())),
+                    )
                     .child(Scrollbar::new(
                         "terminal-scrollbar",
                         History {
@@ -1087,6 +1367,7 @@ impl Render for TerminalView {
                             line_height,
                         },
                     ))
+                    .children(find_bar)
                     .children(add_button),
             )
             .children(ended)

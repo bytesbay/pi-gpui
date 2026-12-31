@@ -1043,3 +1043,4 @@ terminal-add-to-message = メッセージに追加
 terminal-needs-session = 先にセッションを開いてください。テキストはそのメッセージに入ります。
 terminal-ended = シェルがコード { $code } で終了しました。
 terminal-failed = ターミナルを起動できませんでした: { $error }
+terminal-find-placeholder = このターミナル内を検索…

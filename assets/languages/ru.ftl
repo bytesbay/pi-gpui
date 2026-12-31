@@ -1081,3 +1081,4 @@ terminal-add-to-message = Добавить в сообщение
 terminal-needs-session = Сначала откройте сессию. Текст попадёт в её сообщение.
 terminal-ended = Оболочка завершилась с кодом { $code }.
 terminal-failed = Не удалось запустить терминал: { $error }
+terminal-find-placeholder = Найти в этом терминале…

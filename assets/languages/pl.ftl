@@ -1085,3 +1085,4 @@ terminal-add-to-message = Dodaj do wiadomości
 terminal-needs-session = Najpierw otwórz sesję. Tekst trafi do jej wiadomości.
 terminal-ended = Powłoka zakończyła się kodem { $code }.
 terminal-failed = Nie udało się uruchomić terminala: { $error }
+terminal-find-placeholder = Znajdź w tym terminalu…

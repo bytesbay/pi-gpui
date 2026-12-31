@@ -1081,3 +1081,4 @@ terminal-add-to-message = Дадаць у паведамленне
 terminal-needs-session = Спачатку адкрыйце сесію. Тэкст трапіць у яе паведамленне.
 terminal-ended = Абалонка завяршылася з кодам { $code }.
 terminal-failed = Не ўдалося запусціць тэрмінал: { $error }
+terminal-find-placeholder = Пошук у гэтым тэрмінале…

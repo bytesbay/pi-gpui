@@ -1069,3 +1069,4 @@ terminal-add-to-message = Ajouter au message
 terminal-needs-session = Ouvrez d’abord une session. Le texte ira dans son message.
 terminal-ended = Le shell s’est terminé avec le code { $code }.
 terminal-failed = Impossible de démarrer le terminal : { $error }
+terminal-find-placeholder = Rechercher dans ce terminal…
