@@ -5161,11 +5161,13 @@ impl ChatView {
                     // and nothing else: the receipt row below it already
                     // carries what the call reported.
                     .filter(|run| {
+                        // A matched live run always yields at least one lane:
+                        // child_cards synthesizes the single lane of a run
+                        // that carries none. Only a run nothing can name
+                        // would draw a bare border.
                         !run.children.is_empty()
                             || run.id.as_deref().is_some_and(|id| {
-                                self.subagent_runs
-                                    .iter()
-                                    .any(|live| live.id == id && !live.children.is_empty())
+                                self.subagent_runs.iter().any(|live| live.id == id)
                             })
                     })
                     .map(|run| {
