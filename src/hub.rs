@@ -3841,17 +3841,23 @@ impl HubView {
         base: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let detail = run.detail.clone().unwrap_or_else(|| run.label.clone());
+        // The label says which run this is; the detail (the tool it is on)
+        // rides under it as a tooltip, so a row never reads as just "read".
+        let detail = run.detail.clone();
         let mut row = h_flex()
             .gap(px(6.))
             .min_h(ui_px(20., cx))
             .child(run_mark(&run.state))
             .child(
                 div()
+                    // The detail rides on the row's text box as a tooltip;
+                    // gpui wants an id before a tooltip on a Div.
+                    .id(ElementId::Name(format!("runs-label:{}", run.id).into()))
                     .flex_1()
                     .min_w(px(0.))
+                    .when_some(detail, |row, tip| row.tooltip(Tooltip::text(tip)))
                     .child(
-                        Label::new(detail)
+                        Label::new(run.label.clone())
                             .size(LabelSize::XSmall)
                             .color(Color::Muted)
                             .truncate(),
