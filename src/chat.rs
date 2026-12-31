@@ -1563,6 +1563,11 @@ impl ChatView {
         self.usage_sections.clear();
         self.tree = None;
         self.log_viewer = None;
+        // The rows are about to be a different set: a tint or an armed
+        // steer pointing into the old one lands on the wrong row, and the
+        // old process's run ids are not the new process's contract.
+        self.card_highlight = None;
+        self.steering = None;
         self.model_picker = None;
         self.history_index = None;
         self.history_recalled = None;
@@ -3628,6 +3633,8 @@ impl ChatView {
     /// Reloads the transcript after pi moved to another point or session.
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         self.log_viewer = None;
+        // The reloaded rows are a different set; the old tint points nowhere.
+        self.card_highlight = None;
         self.running_bash = None;
         self.rows.clear();
         self.tool_rows.clear();
