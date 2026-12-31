@@ -475,6 +475,7 @@ log-loading = Vollständiges Protokoll wird geladen…
 log-file-gone = Das vollständige Protokoll ist weg ({ $error }); dies ist, was pi gemeldet hat.
 log-showing-the-end = Die letzten 16 MB werden angezeigt; { $megabytes } MB weitere stehen in der Protokolldatei.
 log-cut-head = Die ersten 16 MB dieser Sitzung werden angezeigt; { $megabytes } MB weitere werden nicht angezeigt.
+log-child-gone = Die Kind-Sitzung ist nicht lesbar ({ $error }).
 log-live = Live: die neueste Ausgabe (pi sendet bis zu 2.000 Zeilen oder 50 KB). Das vollständige Protokoll öffnet sich hier, wenn der Befehl endet.
 log-cut-and-gone = pi hat diese Ausgabe gekürzt, und die vollständige Protokolldatei ist weg.
 log-no-output-yet = Noch keine Ausgabe…

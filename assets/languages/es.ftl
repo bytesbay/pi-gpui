@@ -476,6 +476,7 @@ log-loading = Cargando el registro completo…
 log-file-gone = El registro completo ya no está ({ $error }); esto es lo que informó pi.
 log-showing-the-end = Se muestran los últimos 16 MB; hay { $megabytes } MB más en el archivo de registro.
 log-cut-head = Se muestran los primeros 16 MB de esta sesión; el resto, { $megabytes } MB, no se muestra.
+log-child-gone = La sesión del hijo no se puede leer ({ $error }).
 log-live = En vivo: la salida más reciente (pi envía hasta 2000 líneas o 50 KB). El registro completo se abre aquí cuando termina el comando.
 log-cut-and-gone = pi recortó esta salida y su archivo de registro completo ya no está.
 log-no-output-yet = Todavía no hay salida…

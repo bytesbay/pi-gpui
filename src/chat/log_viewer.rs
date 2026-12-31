@@ -1001,7 +1001,7 @@ fn subagent_full_text(
                     // A missing or unreadable session must not pass for an
                     // empty child: say so in the pane.
                     Err(error) => {
-                        out.push_str(&format!("{}\n", t!("log-file-gone", error = error)));
+                        out.push_str(&format!("{}\n", t!("log-child-gone", error = error)));
                     }
                 },
             }
@@ -1157,7 +1157,7 @@ mod tests {
             missing,
             format!(
                 "== scout ==\n{}\n> do it\n\n",
-                t!("log-file-gone", error = error)
+                t!("log-child-gone", error = error)
             )
         );
         // A receipt without children falls back to the tasks alone.

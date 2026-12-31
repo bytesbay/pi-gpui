@@ -451,6 +451,7 @@ log-loading = 正在加载完整日志…
 log-file-gone = 完整日志已不存在（{ $error }）；这里是 pi 返回的内容。
 log-showing-the-end = 显示最后 16 MB；日志文件中还有 { $megabytes } MB。
 log-cut-head = 显示会话的前 16 MB；其余 { $megabytes } MB 未显示。
+log-child-gone = 子会话无法读取（{ $error }）。
 log-live = 实时：最新的输出（pi 最多发送 2000 行或 50 KB）。命令结束后，完整日志会在这里打开。
 log-cut-and-gone = pi 截断了这段输出，而完整日志文件已不存在。
 log-no-output-yet = 还没有输出…
