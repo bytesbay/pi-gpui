@@ -395,9 +395,13 @@ fn tasks_from_args(args: &Value) -> Option<Vec<String>> {
     if let Some(task) = object.get("task").and_then(Value::as_str) {
         return Some(vec![task.to_string()]);
     }
+    // A chain's steps ride under `options.chain`: pi-subagents' strict
+    // launch schema has no top-level `chain`, and the transcript records
+    // the model's raw arguments.
     let list = object
         .get("tasks")
         .or_else(|| object.get("chain"))
+        .or_else(|| object.get("options").and_then(|options| options.get("chain")))
         .and_then(Value::as_array)?;
     let tasks = list
         .iter()
@@ -1208,6 +1212,17 @@ mod tests {
         assert_eq!(
             lanes_base(std::path::Path::new("/s/proj/2026-run.jsonl")).as_deref(),
             Some(std::path::Path::new("/s/proj/2026-run"))
+        );
+    }
+
+    #[test]
+    fn chain_tasks_are_read_from_where_the_schema_puts_them() {
+        let args = json!({
+            "options": { "chain": [ { "task": "first" }, { "task": "second" } ] }
+        });
+        assert_eq!(
+            tasks_from_args(&args),
+            Some(vec!["first".to_string(), "second".to_string()])
         );
     }
 
