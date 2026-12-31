@@ -252,7 +252,11 @@ impl ChatView {
                     else {
                         return;
                     };
-                    viewer.loading = false;
+                    // A file load still in flight owns the loading flag;
+                    // the tick's composition must not drop its note.
+                    if viewer.file.is_none() {
+                        viewer.loading = false;
+                    }
                     // The header mark follows the run: a child opened as
                     // running settles with it, a story follows its lanes.
                     if let Some((run_id, child_id)) = source.status_key.clone() {
