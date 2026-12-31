@@ -25,7 +25,7 @@ It adds nothing to pi in a terminal. Without pi-subagents it reports nothing, an
 
 Made for pi-subagents 0.91. Limits:
 
-- Agents the session waits for cannot be stopped one by one. Esc stops the call.
+- When the session waits for a single agent, it cannot be stopped or messaged by itself. Esc stops the call.
 - pi-subagents reports at most 20 runs in the background and 8 agents in each.
 - An agent that was in the background when pi ended, and that pi-subagents does not know any more, is left out.
 

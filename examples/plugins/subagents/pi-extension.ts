@@ -49,6 +49,8 @@ type Task = {
 	session?: string;
 	actions?: Action[];
 	tasks?: Task[];
+	/** Its run in the background, when a call waits for it. Not for the app. */
+	run?: string;
 };
 
 /** What pi-subagents needs to find an agent again. */
@@ -63,6 +65,12 @@ export default function (pi: any) {
 	let targets = new Map<string, Target>();
 	/** Runs in the background by the call that started them. */
 	let calls = new Map<string, { callId: string; args: any }>();
+	/** Runs a call waits for, by their ids: they belong into the task of that call. */
+	let waited = new Map<string, string>();
+	/** What the running calls reported last, to add what `status` knows. */
+	let waiting = new Map<string, any>();
+	/** Every run as `status` said it last. */
+	let nodes = new Map<string, any>();
 	let shown = "";
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let isReading = false;
@@ -142,6 +150,8 @@ export default function (pi: any) {
 		// The newest come first there.
 		for (const run of [...snapshot.runs].reverse()) {
 			if (typeof run?.id !== "string") continue;
+			nodes.set(run.id, run);
+			if (waited.has(run.id)) continue;
 			const call = calls.get(run.id);
 			const asked = askedFor(call?.args);
 			const children = (Array.isArray(run.children) ? run.children : []).filter(
@@ -183,6 +193,7 @@ export default function (pi: any) {
 			task.actions = actionsOf(task);
 			tasks.set(run.id, task);
 		}
+		for (const [callId, details] of waiting) applyCall(callId, args.get(callId), details, false, false);
 		const omitted = snapshot.omitted?.runs || snapshot.omitted?.byteLimitExceeded;
 		if (omitted) return;
 		// What pi-subagents forgot while it was going on ended unseen.
@@ -240,7 +251,15 @@ export default function (pi: any) {
 			if (known) known.callId = callId;
 			return true;
 		}
-		const agents = agentsOf(details, args, isOver);
+		if (isOver) waiting.delete(callId);
+		else waiting.set(callId, details);
+		// A call for several agents runs each in the background and waits.
+		for (const child of details?.workflowChildren?.children ?? []) {
+			if (typeof child?.runId !== "string") continue;
+			waited.set(child.runId, callId);
+			tasks.delete(child.runId);
+		}
+		const agents = agentsOf(details, args, isOver, nodes);
 		if (agents.length === 0) {
 			// It never got to an agent: the call itself says why.
 			tasks.delete(callId);
@@ -255,10 +274,15 @@ export default function (pi: any) {
 					? "stopped"
 					: "done";
 		if (agents.length === 1) {
-			tasks.set(callId, { ...agents[0], id: callId, callId, state: isOver ? state : agents[0].state });
+			tasks.set(callId, { ...agents[0], id: callId, callId, state: isOver ? state : agents[0].state, actions: undefined });
 			return true;
 		}
-		const inside = agents.map((agent, index) => ({ ...agent, id: `${callId}/${index}` }));
+		const inside = agents.map((agent) => {
+			const inside = { ...agent, id: `${callId}/${agent.id}` };
+			if (agent.run) targets.set(inside.id, { run: agent.run, steer: { id: agent.run } });
+			inside.actions = agent.run && !isOver ? actionsOf(inside) : undefined;
+			return inside;
+		});
 		tasks.set(callId, { id: callId, callId, title: names(agents), state, tasks: inside });
 		return true;
 	};
@@ -297,7 +321,7 @@ export default function (pi: any) {
 			tasks: children.map((child: any, index: number) => ({
 				id: `${run.runId}/${child.workflowKey ?? child.runId ?? index}`,
 				title: child.agent || child.workflowKey || "subagent",
-				description: asked.length === children.length ? asked[index] : undefined,
+				description: asked.length === children.length ? asked[place(child.workflowKey, index)] : undefined,
 				state: stateOf(child.status) ?? "done",
 				session: typeof child.runId === "string" ? childSession(child.runId) : undefined,
 			})),
@@ -329,6 +353,9 @@ export default function (pi: any) {
 		tasks = new Map();
 		targets = new Map();
 		calls = new Map();
+		waited = new Map();
+		waiting = new Map();
+		nodes = new Map();
 		ctx = undefined;
 	};
 
@@ -421,7 +448,7 @@ const count = (value: unknown) => (typeof value === "number" && value > 0 ? Math
 const line = (...parts: unknown[]) => parts.filter((part) => typeof part === "string" && part).join(" ") || undefined;
 
 /** The app shows a line of each; prompts and errors can be pages long. */
-const short = (task: Task): Task => ({
+const short = ({ run: _, ...task }: Task): Task => ({
 	...task,
 	description: task.description?.slice(0, 400),
 	activity: task.activity?.slice(0, 200),
@@ -442,12 +469,20 @@ const names = (agents: Task[]) => {
 	return known.length === 1 ? `${known[0]} × ${agents.length}` : known.join(", ");
 };
 
+/** The place of an agent in its call: pi-subagents names them `task-1`, `task-2`, … */
+const place = (key: unknown, fallback: number) => {
+	const number = /^task-(\d+)$/.exec(String(key));
+	return number ? Number(number[1]) - 1 : fallback;
+};
+
 /** A run or a step of the status snapshot. */
 const fromNode = (node: any): Task => {
 	const { startedAt, endedAt, activity } = node;
+	// A label that is only a number says nothing.
+	const label = node.label === node.agent || place(node.label, -1) >= 0 ? undefined : node.label;
 	return {
 		id: node.id,
-		title: node.agent && node.label && node.label !== node.agent ? `${node.agent}: ${node.label}` : (node.agent ?? node.label ?? "subagent"),
+		title: node.agent && label ? `${node.agent}: ${label}` : (node.agent ?? label ?? "subagent"),
 		state: stateOf(node.state) ?? "failed",
 		activity: node.progressText ?? activity?.currentTool,
 		toolCalls: count(activity?.toolCount),
@@ -455,22 +490,46 @@ const fromNode = (node: any): Task => {
 	};
 };
 
-/** The agents of a call the session waits for. */
-const agentsOf = (details: any, args: any, isOver: boolean): Task[] => {
+/** The agents of a call the session waits for. `nodes` are runs from `status`. */
+const agentsOf = (details: any, args: any, isOver: boolean, nodes: Map<string, any>): Task[] => {
 	const asked = askedFor(args);
 	const agents = new Map<number, Task>();
+	const indexOf = (row: any, position: number) =>
+		place(row?.workflowKey ?? row?.childId, typeof row?.index === "number" ? row.index : position);
 	const add = (row: any, position: number, task: Partial<Task>) => {
-		if (typeof row?.agent !== "string") return;
-		const index = typeof row.index === "number" ? row.index : position;
+		const index = indexOf(row, position);
 		const before = agents.get(index);
+		const title = row?.agent ?? before?.title;
+		if (typeof title !== "string") return;
 		const facts = Object.fromEntries(Object.entries(task).filter(([, value]) => value !== undefined));
 		agents.set(index, {
-			...(before ?? { id: "", title: row.agent, state: "running" }),
+			...(before ?? { state: "running" }),
+			id: String(index),
+			title,
 			// The answer of a call hides what the agents were asked.
 			description: asked[index],
 			...facts,
 		} as Task);
 	};
+	const children: any[] = details?.workflowChildren?.children ?? [];
+	if (children.length > 0 && Array.isArray(args?.tasks)) {
+		// Those that did not start yet are there, too.
+		for (const [index, task] of args.tasks.entries()) {
+			add({ agent: task?.agent, index }, index, { state: isOver ? "stopped" : "pending" });
+		}
+	}
+	for (const [position, row] of children.entries()) {
+		const node = nodes.get(row?.runId);
+		const known = node && fromNode({ ...node.children?.[0], ...node });
+		add({ agent: node?.label, ...row }, position, {
+			state: stateOf(row?.state) ?? "running",
+			activity: known?.activity,
+			toolCalls: known?.toolCalls,
+			durationMs: known?.durationMs,
+			session: row?.sessionFile,
+			run: row?.runId,
+		});
+	}
 	for (const [position, row] of (details?.progress ?? []).entries()) {
 		add(row, position, {
 			state: stateOf(row.status) ?? "running",
@@ -485,8 +544,7 @@ const agentsOf = (details: any, args: any, isOver: boolean): Task[] => {
 	for (const [position, row] of (details?.results ?? []).entries()) {
 		const usage = row.usage ?? {};
 		// While the call runs a row is there from the start, with no end yet.
-		const index = typeof row.index === "number" ? row.index : position;
-		const isDone = isOver || !agents.has(index);
+		const isDone = isOver || !agents.has(indexOf(row, position));
 		const state: State =
 			row.stopped || row.interrupted || row.timedOut ? "stopped" : row.error || row.exitCode ? "failed" : "done";
 		add(row, position, {

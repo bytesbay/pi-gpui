@@ -192,6 +192,55 @@ test("agents the session waits for show in their call", async () => {
 	pi.fire("session_shutdown");
 });
 
+test("agents a call runs in the background and waits for stay in their call", async () => {
+	const pi = start();
+	await sleep(20);
+	// As pi-subagents 0.91 reports `async: false` with several tasks.
+	const args = { async: false, tasks: [{ agent: "scout", task: "Find" }, { agent: "reviewer", task: "Review" }] };
+	const update = (children) =>
+		pi.fire("tool_execution_update", {
+			toolName: "subagent",
+			toolCallId: "c",
+			partialResult: { details: { mode: "workflow", runId: "c", results: [], workflowChildren: { children } } },
+		});
+	pi.fire("tool_execution_start", { toolName: "subagent", toolCallId: "c", args });
+	pi.world.snapshot.runs = [
+		run("run-1", "running", { activity: { currentTool: "bash", toolCount: 3 }, children: [{ id: "step:0", agent: "scout", label: "scout", state: "running" }] }),
+	];
+	pi.events.emit("subagent:jobs-changed", {});
+	update([{ childId: "task-1", state: "running", runId: "run-1", agent: "scout", sessionFile: "/s/1.jsonl" }]);
+	await sleep(600);
+	assert.equal(pi.last().length, 1);
+	let [task] = pi.last();
+	assert.deepEqual([task.id, task.title, task.state], ["c", "scout, reviewer", "running"]);
+	assert.deepEqual(task.tasks.map(({ title, state, activity, toolCalls, description }) => [title, state, activity, toolCalls, description]), [
+		["scout", "running", "bash", 3, "Find"],
+		["reviewer", "pending", undefined, undefined, "Review"],
+	]);
+	assert.ok(!JSON.stringify(task).includes('"run"'));
+	await pi.order({ task: "c/0", action: "steer", text: "Hurry" });
+	await pi.order({ task: "c/0", action: "stop" });
+	const orders = pi.world.requests.filter((request) => request.method !== "status").map(({ method, params }) => [method, params]);
+	assert.deepEqual(orders, [["steer", { id: "run-1", message: "Hurry" }], ["stop", { id: "run-1" }]]);
+	// The agent is not named any more at the end, and both rows have index 0.
+	update([{ childId: "task-1", state: "completed", runId: "run-1" }, { childId: "task-2", state: "running", runId: "run-2" }]);
+	await sleep(400);
+	assert.deepEqual(pi.last()[0].tasks.map((inside) => [inside.title, inside.state]), [["scout", "done"], ["reviewer", "running"]]);
+	const results = [
+		{ index: 0, agent: "scout", exitCode: 0, workflowKey: "task-1", runId: "run-1", usage: { input: 8 } },
+		{ index: 0, agent: "reviewer", exitCode: 0, workflowKey: "task-2", runId: "run-2", usage: { input: 9 } },
+	];
+	pi.fire("tool_execution_end", { toolName: "subagent", toolCallId: "c", result: { details: { mode: "workflow", results } } });
+	[task] = pi.last();
+	assert.deepEqual([task.state, ...task.tasks.map((inside) => [inside.title, inside.state, inside.tokens])], ["done", ["scout", "done", 8], ["reviewer", "done", 9]]);
+	assert.ok(task.tasks.every((inside) => !inside.actions?.length));
+	pi.world.snapshot.runs = [run("run-2", "complete"), run("run-1", "complete")];
+	pi.events.emit("subagent:jobs-changed", {});
+	await sleep(400);
+	assert.equal(pi.last().length, 1);
+	pi.fire("session_shutdown");
+});
+
 test("a saved session brings its agents back", async () => {
 	const home = mkdtempSync(join(tmpdir(), "pi-gpui-subagents-"));
 	const file = join(home, "me.jsonl");
