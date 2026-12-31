@@ -651,7 +651,7 @@ enum Row {
         /// The file of a `read`, `write` or `edit`, opened by a click on it.
         file: Option<FileTarget>,
         status: ToolStatus,
-        output: String,
+        output: SharedString,
         /// Images the tool returned (e.g. `read` on a picture).
         images: Vec<Picture>,
         /// The user's choice; `None` follows the global default.
@@ -1958,7 +1958,7 @@ impl ChatView {
                     call: ToolCall::new("bash", &json!({ "command": command })),
                     file: None,
                     status: ToolStatus::Running,
-                    output: String::new(),
+                    output: SharedString::default(),
                     images: Vec::new(),
                     expanded: Some(true),
                     view: None,
@@ -2262,7 +2262,7 @@ impl ChatView {
                     name,
                     detail,
                     status: ToolStatus::Running,
-                    output: String::new(),
+                    output: SharedString::default(),
                     images: Vec::new(),
                     expanded: None,
                     view: None,
@@ -2298,7 +2298,7 @@ impl ChatView {
                     && let Some(Row::Tool { output, log, .. }) = self.rows.get_mut(bash.row)
                 {
                     bash.append(record["delta"].as_str().unwrap_or_default());
-                    *output = tail_lines(&bash.output);
+                    *output = tail_lines(&bash.output).into();
                     log.text = Arc::from(bash.output.as_str());
                     changed.push(bash.row);
                 }
@@ -2347,7 +2347,8 @@ impl ChatView {
                         tail_lines(&text)
                     } else {
                         preview_lines(&text)
-                    };
+                    }
+                    .into();
                     log.text = Arc::from(text);
                     if let Some(file) = result["details"]["fullOutputPath"].as_str() {
                         log.file = Some(remote_path::beside(&self.workspace, file));
@@ -2498,7 +2499,7 @@ impl ChatView {
                 }) = self.rows.get_mut(index)
                 {
                     *status = ToolStatus::Failed;
-                    *output = tail_lines(&error);
+                    *output = tail_lines(&error).into();
                     log.text = Arc::from(error);
                     log.duration_ms = log.started.map(|s| s.elapsed().as_millis() as u64);
                     changed.push(index);
@@ -2748,7 +2749,8 @@ impl ChatView {
                         t!("chat-bash-exit-code", code = code)
                     } else {
                         tail_lines(text)
-                    };
+                    }
+                    .into();
                     log.text = Arc::from(text);
                     log.file = data["fullOutputPath"]
                         .as_str()
@@ -4879,7 +4881,7 @@ impl ChatView {
                                 .child(
                                     SelectableText::new(
                                         key("output"),
-                                        SharedString::from(output.clone()),
+                                        output.clone(),
                                         &self.selection,
                                     )
                                     .spans(spans)
@@ -6216,7 +6218,7 @@ fn history_rows(
                         name,
                         detail: tool_detail(&block["arguments"]),
                         status: ToolStatus::Running,
-                        output: String::new(),
+                        output: SharedString::default(),
                         images: Vec::new(),
                         expanded: None,
                         view: None,
@@ -6262,7 +6264,8 @@ fn history_rows(
                         tail_lines(&text)
                     } else {
                         preview_lines(&text)
-                    };
+                    }
+                    .into();
                     log.text = Arc::from(text);
                     log.file = message["details"]["fullOutputPath"]
                         .as_str()
@@ -6287,7 +6290,7 @@ fn history_rows(
                     } else {
                         ToolStatus::Failed
                     },
-                    output: tail_lines(text),
+                    output: tail_lines(text).into(),
                     images: Vec::new(),
                     expanded: None,
                     view: None,
