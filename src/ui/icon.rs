@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
@@ -87,6 +88,40 @@ icons! {
     Tool => "tool",
     Trash => "trash",
     Warning => "warning",
+}
+
+/// Icon and color for a file or folder in the files panel and tabs.
+pub fn file_icon(path: &Path, is_dir: bool, expanded: bool) -> (IconName, Color) {
+    if is_dir {
+        return (
+            if expanded {
+                IconName::FolderOpen
+            } else {
+                IconName::Folder
+            },
+            Color::Muted,
+        );
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => {
+            (IconName::Image, Color::Accent)
+        }
+        "sh" | "bash" | "zsh" | "fish" | "ps1" => (IconName::Terminal, Color::Success),
+        "diff" | "patch" => (IconName::Diff, Color::Warning),
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cc"
+        | "cpp" | "hpp" | "java" | "kt" | "kts" | "rb" | "php" | "lua" | "zig" | "swift" | "cs"
+        | "vue" | "svelte" | "html" | "css" | "scss" => (IconName::File, Color::Accent),
+        "md" | "markdown" | "txt" | "rst" => (IconName::File, Color::Warning),
+        "json" | "toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "lock" => {
+            (IconName::File, Color::Muted)
+        }
+        _ => (IconName::File, Color::Muted),
+    }
 }
 
 impl IconName {
@@ -208,5 +243,38 @@ impl RenderOnce for Spinner {
             .size(self.size.pixels(Settings::get(cx)))
             .text_color(self.color.icon(cx))
             .with_transformation(Transformation::rotate(percentage(phase(SPINNER_PERIOD))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_icons_follow_extensions() {
+        assert_eq!(
+            file_icon(Path::new("a.rs"), false, false),
+            (IconName::File, Color::Accent)
+        );
+        assert_eq!(
+            file_icon(Path::new("photo.PNG"), false, false),
+            (IconName::Image, Color::Accent)
+        );
+        assert_eq!(
+            file_icon(Path::new("run.sh"), false, false),
+            (IconName::Terminal, Color::Success)
+        );
+        assert_eq!(
+            file_icon(Path::new("src"), true, false),
+            (IconName::Folder, Color::Muted)
+        );
+        assert_eq!(
+            file_icon(Path::new("src"), true, true),
+            (IconName::FolderOpen, Color::Muted)
+        );
+        assert_eq!(
+            file_icon(Path::new("notes.unknown"), false, false),
+            (IconName::File, Color::Muted)
+        );
     }
 }

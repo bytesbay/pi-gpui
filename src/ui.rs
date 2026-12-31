@@ -20,7 +20,7 @@ pub mod user_theme;
 
 pub use animation::AnimationTicker;
 pub use button::{Button, ButtonSize, ButtonStyle, IconButton, TintColor};
-pub use icon::{Assets, Icon, IconName, IconSize, Spinner};
+pub use icon::{Assets, Icon, IconName, IconSize, Spinner, file_icon};
 pub use label::{Label, LabelSize, LoadingLabel};
 pub use list_item::{Indicator, KeyHint, ListItem, Tooltip, indent_step};
 pub use popup_menu::{PopupMenu, PopupMenuRow};
@@ -44,7 +44,8 @@ pub mod prelude {
     pub use super::{
         ActiveTheme as _, Button, ButtonSize, ButtonStyle, Color, Icon, IconButton, IconName,
         IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, PopupMenu,
-        PopupMenuRow, Scrollbar, Spinner, TintColor, Tooltip, h_flex, indent_step, ui_px, v_flex,
+        PopupMenuRow, Scrollbar, Spinner, TintColor, Tooltip, file_icon, h_flex, indent_step,
+        ui_px, v_flex,
     };
     pub use gpui::prelude::*;
 }

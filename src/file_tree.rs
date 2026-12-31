@@ -419,11 +419,7 @@ impl FilesPanel {
                         None => Color::Default,
                     }
                 };
-                let icon = match (entry.is_dir, expanded) {
-                    (true, true) => IconName::FolderOpen,
-                    (true, false) => IconName::Folder,
-                    (false, _) => IconName::File,
-                };
+                let (icon, icon_color) = file_icon(&entry.path, entry.is_dir, expanded);
                 let disclosure = if entry.is_dir {
                     Icon::new(if expanded {
                         IconName::ChevronDown
@@ -474,7 +470,7 @@ impl FilesPanel {
                             }),
                         )
                         .child(disclosure)
-                        .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                        .child(Icon::new(icon).size(IconSize::Small).color(icon_color))
                         .child(
                             div().flex_1().min_w(px(0.)).child(
                                 Label::new(name)
