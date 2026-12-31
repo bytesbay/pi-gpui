@@ -757,11 +757,11 @@ pub fn format_transcript(text: &str) -> String {
 pub fn parse_live_status_full(text: &str) -> Option<(Vec<BackgroundRun>, bool)> {
     let value = serde_json::from_str::<Value>(text).ok()?;
     // A shape we do not know degrades to ordinary rows, not to a half-read
-    // snapshot: a version other than the one the bridge publishes is dropped.
-    if let Some(version) = value.get("version").and_then(Value::as_u64)
-        && version != 1
-    {
-        return None;
+    // snapshot: only the version the bridge publishes is trusted, present
+    // and numeric and one.
+    match value.get("version").and_then(Value::as_u64) {
+        Some(1) => {}
+        _ => return None,
     }
     let runs = value.get("runs").and_then(Value::as_array)?;
     let truncated = value.get("omitted").is_some_and(|omitted| {
@@ -1082,6 +1082,7 @@ mod tests {
     #[test]
     fn a_live_activity_state_shows_when_no_tool_runs() {
         let text = json!({
+            "version": 1,
             "runs": [{ "id": "run-1", "activity": { "state": "waiting" } }]
         })
         .to_string();
@@ -1129,6 +1130,7 @@ mod tests {
     #[test]
     fn live_children_become_card_lanes() {
         let text = json!({
+            "version": 1,
             "runs": [{
                 "id": "wf-1", "kind": "workflow", "label": "scout, scout", "state": "running",
                 "children": [
@@ -1169,6 +1171,7 @@ mod tests {
     #[test]
     fn a_lane_joins_its_label_and_state_from_the_snapshot() {
         let text = json!({
+            "version": 1,
             "runs": [{
                 "id": "wf-1", "label": "scout, scout", "state": "running",
                 "children": [
@@ -1288,6 +1291,12 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_without_a_numeric_version_is_not_guessed_at() {
+        assert!(parse_live_status_full(r#"{ "version": "2", "runs": [] }"#).is_none());
+        assert!(parse_live_status_full(r#"{ "runs": [] }"#).is_none());
+    }
+
+    #[test]
     fn a_truncated_snapshot_says_so() {
         let full = json!({
             "version": 1,
@@ -1325,7 +1334,7 @@ mod tests {
         assert!(parse_live_status_full("not json").is_none());
         assert!(parse_live_status_full("{}").is_none());
         assert!(
-            parse_live_status_full(r#"{ "runs": [{ "kind": "subagent" }] }"#)
+            parse_live_status_full(r#"{ "version": 1, "runs": [{ "kind": "subagent" }] }"#)
                 .is_some_and(|(runs, _)| runs.is_empty())
         );
     }
