@@ -3870,6 +3870,9 @@ impl HubView {
             )
             .size(ButtonSize::Compact)
             .icon_size(IconSize::XSmall)
+            // Without a session file there is no transcript to open: the
+            // button says so instead of clicking into silence.
+            .disabled(base.is_none())
             // This opens the run's whole story, not one child's transcript.
             .tooltip(Tooltip::text(t!("subagent-story-open")))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -3970,6 +3973,8 @@ impl HubView {
                         )
                         .size(ButtonSize::Compact)
                         .icon_size(IconSize::XSmall)
+                        // No session directory, no transcript to open.
+                        .disabled(lane_open_base.is_none())
                         .tooltip(Tooltip::text(t!("subagent-child-open")))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let Some(chat) = this.active_chat() else {
