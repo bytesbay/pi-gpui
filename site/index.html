@@ -28,7 +28,7 @@
 <link rel="icon" href="/img/favicon-64.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
 <link rel="preload" href="/fonts/JetBrainsMonoNL-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/styles.css?v=16">
+<link rel="stylesheet" href="/styles.css?v=17">
 
 <script type="application/ld+json">
 {
@@ -216,12 +216,27 @@
         <span class="mono tag">3</span>
         <h3>Open Pi GPUI</h3>
         <p>It finds pi on its own, nvm installs included, and lists your projects and sessions.</p>
-        <p class="os-label mono"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"/></svg>macOS, or <a data-download href="https://github.com/bytesbay/pi-gpui/releases/latest">download the app</a> (<a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">for an Intel Mac</a>)</p>
-        <pre class="cmd mono"><span class="muted">$</span> brew install --cask bytesbay/tap/pi-gpui</pre>
-        <p class="os-label mono" id="linux"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-linux"/></svg>Linux, x86_64 and arm64 (beta)</p>
-        <pre class="cmd mono"><span class="muted">$</span> curl -fsSL https://pi-gpui.dev/install.sh | sh</pre>
-        <p class="os-label mono" id="windows"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"/></svg>Windows, x86_64 (beta): <a data-download-windows href="https://github.com/bytesbay/pi-gpui/releases/latest">download the zip</a></p>
-        <p class="os-note">Unpack it anywhere and run <code>pi-gpui.app\bin\pi-gpui.exe</code>. The build is not code-signed yet, so SmartScreen asks once: "More info", then "Run anyway".</p>
+        <fieldset class="os-switch">
+          <legend>Your system</legend>
+          <input type="radio" name="install-os" id="os-mac" checked>
+          <label id="macos" for="os-mac"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"/></svg>macOS</label>
+          <input type="radio" name="install-os" id="os-linux">
+          <label id="linux" for="os-linux"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-linux"/></svg>Linux</label>
+          <input type="radio" name="install-os" id="os-windows">
+          <label id="windows" for="os-windows"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"/></svg>Windows</label>
+          <div class="os-panel">
+            <pre class="cmd mono"><span class="muted">$</span> brew install --cask bytesbay/tap/pi-gpui</pre>
+            <p class="os-note">Or <a data-download href="https://github.com/bytesbay/pi-gpui/releases/latest">download the app</a>. For an Intel Mac there is <a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">a separate build</a> (beta).</p>
+          </div>
+          <div class="os-panel">
+            <pre class="cmd mono"><span class="muted">$</span> curl -fsSL https://pi-gpui.dev/install.sh | sh</pre>
+            <p class="os-note">For x86_64 and arm64, beta. Installs into <code>~/.local</code>, no root needed.</p>
+          </div>
+          <div class="os-panel">
+            <a class="btn btn-ghost" data-download-windows href="https://github.com/bytesbay/pi-gpui/releases/latest">Download the zip</a>
+            <p class="os-note">For x86_64, beta. Unpack it anywhere and run <code>pi-gpui.app\bin\pi-gpui.exe</code>. The build is not code-signed yet, so SmartScreen asks once: "More info", then "Run anyway".</p>
+          </div>
+        </fieldset>
       </article>
     </div>
   </section>
@@ -419,6 +434,6 @@ models · tools · extensions · your files</pre>
   </span>
 </footer>
 
-<script src="/main.js?v=11" defer></script>
+<script src="/main.js?v=12" defer></script>
 </body>
 </html>

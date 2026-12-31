@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, ClickEvent, Context, EventEmitter, FocusHandle, KeyBinding, MouseButton,
     MouseDownEvent, Pixels, Point, ScrollStrategy, SharedString, Task, UniformListScrollHandle,
-    Window, actions, anchored, deferred, div, px, uniform_list,
+    Window, actions, div, px, uniform_list,
 };
 
 use crate::diff::FileStatus;
@@ -504,101 +504,78 @@ impl FilesPanel {
     }
 
     fn render_menu(&self, menu: &FileMenu, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let is_dir = self
             .rows
             .iter()
             .any(|row| row.entry.path == menu.path && row.entry.is_dir);
         let elsewhere = remote_path::is_remote(&menu.path);
-        let item = |id: &'static str, icon: IconName, label: String| {
-            h_flex()
-                .id(id)
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Default))
-                .child(Label::new(label).size(LabelSize::Small))
-        };
         let path = menu.path.clone();
         let relative = self.relative_path(&menu.path);
         let open = (!is_dir).then(|| {
             let path = path.clone();
-            item("file-menu-open", IconName::File, t!("files-open-in-editor")).on_click(
+            PopupMenuRow::new(
+                "file-menu-open",
+                t!("files-open-in-editor"),
                 cx.listener(move |this, _, _, cx| {
                     this.menu = None;
                     crate::hub::open_in_editor(&path);
                     cx.notify();
                 }),
             )
+            .icon(IconName::File)
         });
-        let insert = {
-            let relative = relative.clone();
-            item(
-                "file-menu-insert",
-                IconName::Message,
-                t!("files-add-to-message"),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                cx.emit(FilesEvent::InsertPath(relative.clone()));
-                cx.notify();
-            }))
-        };
-        let reveal = {
-            let path = path.clone();
-            item(
-                "file-menu-reveal",
-                IconName::FolderOpen,
-                if cfg!(target_os = "macos") {
-                    t!("files-reveal-in-finder")
-                } else {
-                    t!("files-show-in-file-manager")
-                },
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                crate::platform::reveal_in_file_manager(&path);
-                cx.notify();
-            }))
-        };
-        let copy = item(
+        let insert = PopupMenuRow::new(
+            "file-menu-insert",
+            t!("files-add-to-message"),
+            cx.listener({
+                let relative = relative.clone();
+                move |this, _, _, cx| {
+                    this.menu = None;
+                    cx.emit(FilesEvent::InsertPath(relative.clone()));
+                    cx.notify();
+                }
+            }),
+        )
+        .icon(IconName::Message);
+        let reveal = PopupMenuRow::new(
+            "file-menu-reveal",
+            if cfg!(target_os = "macos") {
+                t!("files-reveal-in-finder")
+            } else {
+                t!("files-show-in-file-manager")
+            },
+            cx.listener({
+                let path = path.clone();
+                move |this, _, _, cx| {
+                    this.menu = None;
+                    crate::platform::reveal_in_file_manager(&path);
+                    cx.notify();
+                }
+            }),
+        )
+        .icon(IconName::FolderOpen);
+        let copy = PopupMenuRow::new(
             "file-menu-copy",
-            IconName::Copy,
             t!("files-copy-relative-path"),
+            cx.listener(move |this, _, _, cx| {
+                this.menu = None;
+                crate::platform::write_clipboard(cx, relative.clone());
+                cx.notify();
+            }),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.menu = None;
-            crate::platform::write_clipboard(cx, relative.clone());
-            cx.notify();
-        }));
-        deferred(
-            anchored().position(menu.position).child(
-                v_flex()
-                    .id("file-menu")
-                    .w(px(190.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .children(open)
-                    .child(insert)
-                    // The file manager only sees this computer.
-                    .when(!elsewhere, |this| this.child(reveal))
-                    .child(copy),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+        .icon(IconName::Copy);
+        PopupMenu::new("file-menu", menu.position)
+            .width(px(190.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }))
+            .rows(open)
+            .row(insert)
+            // The file manager only sees this computer.
+            .when(!elsewhere, |this| this.row(reveal))
+            .row(copy)
+            .into_any_element()
     }
 
     fn render_message(&self, text: String) -> AnyElement {

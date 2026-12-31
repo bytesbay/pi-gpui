@@ -72,6 +72,25 @@ if (visitorOs) {
   });
 }
 
+// The install step shows one system: the visitor's, or the one a link such
+// as /#linux asks for.
+const pickOs = (os) => {
+  const input = document.getElementById(`os-${os}`);
+  if (input) input.checked = true;
+};
+if (visitorOs) pickOs(visitorOs);
+const pickLinkedOs = (hash) => {
+  const os = { "#macos": "mac", "#linux": "linux", "#windows": "windows" }[hash];
+  if (os) pickOs(os);
+};
+pickLinkedOs(location.hash);
+// Also when the address already ends with that link.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.('a[href^="#"]');
+  if (link) pickLinkedOs(link.hash);
+});
+window.addEventListener("hashchange", () => pickLinkedOs(location.hash));
+
 // "A native app for ___": a katana cuts the word in two, like the logo.
 // The blade flashes through, the halves hold for a beat, then fly apart
 // with sparks, and the next word lands letter by letter. A click on the

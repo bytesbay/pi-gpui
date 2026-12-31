@@ -17,7 +17,7 @@ pub(crate) fn menu(
     let quote = selection.clone();
     let quoted = markdown.clone();
     PopupMenu::new("selection-menu", position)
-        .on_dismiss(move |_, cx| {
+        .on_dismiss(move |_, _, cx| {
             dismiss.update(cx, |selection, cx| {
                 selection.dismiss_menu(cx);
             });

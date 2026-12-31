@@ -3,9 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{
-    AnyElement, App, Context, ElementId, Pixels, Point, SharedString, anchored, deferred, div, px,
-};
+use gpui::{AnyElement, App, Context, ElementId, Pixels, Point, SharedString, div, px};
 
 use super::{HubView, InstallationState, OpenSettings, SETTINGS_FIELD_CONTEXT};
 use crate::settings::{self, Settings};
@@ -113,7 +111,6 @@ impl HubView {
         menu: &ProjectMenu,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let current = self.setup_key(&menu.project, cx);
         let mut keys: Vec<SetupKey> = vec![None];
         keys.extend(
@@ -122,79 +119,41 @@ impl HubView {
                 .iter()
                 .map(|setup| Some(setup.name.clone())),
         );
-        let items = keys.into_iter().enumerate().map(|(index, key)| {
+        let setups = keys.into_iter().enumerate().map(|(index, key)| {
             let selected = key == current;
             let project = menu.project.clone();
-            h_flex()
-                .id(("project-setup", index))
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(
-                    // Keeps the names in one column: as wide as the check mark.
-                    div().w(ui_px(12., cx)).when(selected, |this| {
-                        this.child(Icon::new(IconName::Check).size(IconSize::XSmall))
-                    }),
-                )
-                .child(
-                    Label::new(Self::setup_label(&key))
-                        .size(LabelSize::Small)
-                        .truncate(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+            PopupMenuRow::new(
+                ("project-setup", index),
+                Self::setup_label(&key),
+                cx.listener(move |this, _, _, cx| {
                     this.project_menu = None;
                     this.assign_setup(&project, key.clone(), cx);
                     cx.notify();
-                }))
+                }),
+            )
+            .check(selected)
         });
-        deferred(
-            anchored().position(menu.position).child(
-                v_flex()
-                    .id("project-menu")
-                    .w(px(220.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        PopupMenu::new("project-menu", menu.position)
+            .width(px(220.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.project_menu = None;
+                cx.notify();
+            }))
+            .section(t!("setups-menu-title"))
+            .rows(setups)
+            .separator()
+            .row(
+                PopupMenuRow::new(
+                    "project-setups-manage",
+                    t!("setups-manage"),
+                    cx.listener(|this, _, window, cx| {
                         this.project_menu = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        div().px(px(8.)).py(px(4.)).child(
-                            Label::new(t!("setups-menu-title"))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        ),
-                    )
-                    .children(items)
-                    .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
-                    .child(
-                        h_flex()
-                            .id("project-setups-manage")
-                            .h(ui_px(28., cx))
-                            .px(px(8.))
-                            .gap(px(8.))
-                            .rounded(px(5.))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(colors.element_hover))
-                            .child(Icon::new(IconName::Settings).size(IconSize::XSmall))
-                            .child(Label::new(t!("setups-manage")).size(LabelSize::Small))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.project_menu = None;
-                                this.open_settings(&OpenSettings, window, cx);
-                            })),
-                    ),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+                        this.open_settings(&OpenSettings, window, cx);
+                    }),
+                )
+                .icon(IconName::Settings),
+            )
+            .into_any_element()
     }
 
     // The Settings page.

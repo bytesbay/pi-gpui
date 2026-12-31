@@ -1115,3 +1115,5 @@ task-copy = Скопіювати все
 task-session-none = Поки нема чого читати.
 task-session-outside = Цей файл не належить до поточної сесії, тому він не показаний.
 task-session-unreadable = Не вдалося прочитати сесію: { $error }
+
+terminal-find-placeholder = Знайти в цьому терміналі…

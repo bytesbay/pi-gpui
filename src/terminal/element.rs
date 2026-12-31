@@ -5,7 +5,7 @@
 //! a full screen is some hundred pieces instead of ten thousand.
 
 use alacritty_terminal::grid::Dimensions as _;
-use alacritty_terminal::index::Point as Cell;
+use alacritty_terminal::index::{Line, Point as Cell};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
@@ -17,7 +17,7 @@ use gpui::{
     Window, fill, font, point, px, relative, size,
 };
 
-use super::{ScreenSize, TerminalView};
+use super::{ScreenSize, TerminalView, find};
 use crate::settings::Settings;
 use crate::ui::{ActiveTheme as _, ThemeColors};
 
@@ -39,6 +39,8 @@ pub struct Frame {
     hitbox: Hitbox,
     /// Behind the text, in the order they are painted.
     fills: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Outlines for the active find match, painted behind the text.
+    match_outlines: Vec<gpui::PaintQuad>,
     texts: Vec<(Point<Pixels>, ShapedLine)>,
     /// Over the text: a bar, an underline or an outline.
     cursor: Option<gpui::PaintQuad>,
@@ -249,7 +251,10 @@ impl Element for TerminalElement {
         let view = self.view.read(cx);
         let hovered_link = view.hovered_link.clone();
         let composing = view.composing.clone();
+        let find_marks = view.find_marks();
         let mut fills: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
+        let mut found_fills: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
+        let mut match_outlines: Vec<gpui::PaintQuad> = Vec::new();
         let mut selected: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
         let mut pieces: Vec<Piece> = Vec::new();
         let mut cursor = None;
@@ -418,7 +423,45 @@ impl Element for TerminalElement {
             if let Some((line, from, to)) = selection_now {
                 selected.push((stripe(line, from, to), selection_color));
             }
+            if let Some((query, spot)) = find_marks {
+                let top_visible = Line(-offset);
+                let bottom_visible = Line(term.screen_lines() as i32 - 1 - offset);
+                let columns = term.columns();
+                let (visible, current) = find::on_screen(&term, query, spot);
+                let warning = colors.warning;
+                for (index, matched) in visible.iter().enumerate() {
+                    let is_current = current == Some(index);
+                    let color = warning.opacity(if is_current { 0.6 } else { 0.25 });
+                    let start_line = matched.start.line.max(top_visible);
+                    let end_line = matched.end.line.min(bottom_visible);
+                    for line_num in start_line.0..=end_line.0 {
+                        let line = Line(line_num);
+                        let from = if line == matched.start.line {
+                            matched.start.column.0
+                        } else {
+                            0
+                        };
+                        let to = if line == matched.end.line {
+                            (matched.end.column.0 + 1).min(columns)
+                        } else {
+                            columns
+                        };
+                        if from < to {
+                            let rect = stripe((line_num + offset) as usize, from, to);
+                            found_fills.push((rect, color));
+                            if is_current {
+                                match_outlines.push(gpui::outline(
+                                    rect,
+                                    warning,
+                                    gpui::BorderStyle::Solid,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
         }
+        fills.extend(found_fills);
         fills.extend(selected);
 
         let texts = pieces.into_iter().map(shape).collect();
@@ -442,6 +485,7 @@ impl Element for TerminalElement {
         Frame {
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
             fills,
+            match_outlines,
             texts,
             cursor,
             composing,
@@ -480,6 +524,9 @@ impl Element for TerminalElement {
             for (bounds, color) in frame.fills.drain(..) {
                 window.paint_quad(fill(bounds, color));
             }
+            for outline in frame.match_outlines.drain(..) {
+                window.paint_quad(outline);
+            }
             for (origin, line) in frame.texts.drain(..) {
                 line.paint(origin, line_height, window, cx).ok();
             }
@@ -496,6 +543,8 @@ impl Element for TerminalElement {
             let (view, hitbox) = (self.view.clone(), frame.hitbox.clone());
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                    let focus = view.read(cx).focus_handle.clone();
+                    window.focus(&focus);
                     view.update(cx, |view, cx| view.on_mouse_down(event, cx));
                 }
             }

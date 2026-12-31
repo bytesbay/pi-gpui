@@ -3837,136 +3837,88 @@ impl HubView {
     }
 
     fn render_panel_menu(&self, menu: &PanelMenu, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let kind = menu.kind;
         let target = self.docks.side_of(kind).other();
-        let item = |id: &'static str, icon: IconName, label: String| {
-            h_flex()
-                .id(id)
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Default))
-                .child(Label::new(label).size(LabelSize::Small))
+        let (icon, label) = match target {
+            DockSide::Left => (IconName::PanelLeft, t!("hub-move-to-the-left")),
+            DockSide::Right => (IconName::PanelRight, t!("hub-move-to-the-right")),
         };
-        let move_item = match target {
-            DockSide::Left => item(
-                "menu-move-panel",
-                IconName::PanelLeft,
-                t!("hub-move-to-the-left"),
-            ),
-            DockSide::Right => item(
-                "menu-move-panel",
-                IconName::PanelRight,
-                t!("hub-move-to-the-right"),
-            ),
-        }
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.panel_menu = None;
-            this.move_panel(kind, target, cx);
-        }));
-        let hide = item("menu-hide-panel", IconName::Close, t!("hub-hide-panel")).on_click(
-            cx.listener(move |this, _, _, cx| {
+        PopupMenu::new("panel-menu", menu.position)
+            .width(px(180.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.panel_menu = None;
-                let side = this.docks.side_of(kind);
-                this.set_dock_open(side, false, cx);
-            }),
-        );
-        deferred(
-            anchored().position(menu.position).child(
-                v_flex()
-                    .id("panel-menu")
-                    .w(px(180.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                cx.notify();
+            }))
+            .row(
+                PopupMenuRow::new(
+                    "menu-move-panel",
+                    label,
+                    cx.listener(move |this, _, _, cx| {
                         this.panel_menu = None;
-                        cx.notify();
-                    }))
-                    .child(move_item)
-                    .child(hide),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+                        this.move_panel(kind, target, cx);
+                    }),
+                )
+                .icon(icon),
+            )
+            .row(
+                PopupMenuRow::new(
+                    "menu-hide-panel",
+                    t!("hub-hide-panel"),
+                    cx.listener(move |this, _, _, cx| {
+                        this.panel_menu = None;
+                        let side = this.docks.side_of(kind);
+                        this.set_dock_open(side, false, cx);
+                    }),
+                )
+                .icon(IconName::Close),
+            )
+            .into_any_element()
     }
 
     /// What the macOS menu bar holds, for platforms without one.
     fn render_app_menu(&self, position: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let item = |id: &'static str, label: String, keys: Option<&'static str>| {
-            h_flex()
-                .id(id)
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(Label::new(label).size(LabelSize::Small)),
-                )
-                .children(keys.map(KeyHint::new))
-        };
-        let settings = item("app-menu-settings", t!("hub-settings"), Some("⌘,")).on_click(
+        let settings = PopupMenuRow::new(
+            "app-menu-settings",
+            t!("hub-settings"),
             cx.listener(|this, _, window, cx| {
                 this.app_menu = None;
                 this.open_settings(&OpenSettings, window, cx);
             }),
-        );
-        let updates = item("app-menu-updates", t!("hub-check-for-updates"), None).on_click(
+        )
+        .shortcut("⌘,");
+        let updates = PopupMenuRow::new(
+            "app-menu-updates",
+            t!("hub-check-for-updates"),
             cx.listener(|this, _, _, cx| {
                 this.app_menu = None;
                 AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
                 cx.notify();
             }),
         );
-        let about = item("app-menu-about", t!("hub-about"), None).on_click(cx.listener(
-            |this, _, _, cx| {
+        let about = PopupMenuRow::new(
+            "app-menu-about",
+            t!("hub-about"),
+            cx.listener(|this, _, _, cx| {
                 this.app_menu = None;
                 cx.open_url("https://github.com/bytesbay/pi-gpui");
                 cx.notify();
-            },
-        ));
-        let quit = item("app-menu-quit", t!("hub-quit"), Some("⌘Q")).on_click(|_, _, cx| cx.quit());
-        deferred(
-            anchored()
-                .position(position)
-                .anchor(gpui::Corner::TopRight)
-                .child(
-                    v_flex()
-                        .id("app-menu")
-                        .w(px(220.))
-                        .p(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
-                        .shadow_lg()
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.app_menu = None;
-                            cx.notify();
-                        }))
-                        .child(settings)
-                        .child(updates)
-                        .child(about)
-                        .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
-                        .child(quit),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
+            }),
+        );
+        let quit =
+            PopupMenuRow::new("app-menu-quit", t!("hub-quit"), |_, _, cx| cx.quit()).shortcut("⌘Q");
+        PopupMenu::new("app-menu", position)
+            .anchor(gpui::Corner::TopRight)
+            .width(px(220.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.app_menu = None;
+                cx.notify();
+            }))
+            .row(settings)
+            .row(updates)
+            .row(about)
+            .separator()
+            .row(quit)
+            .into_any_element()
     }
 
     fn move_panel(&mut self, kind: PanelKind, to: DockSide, cx: &mut Context<Self>) {
@@ -4610,7 +4562,6 @@ impl HubView {
     }
 
     fn render_session_menu(&self, menu: &SessionMenu, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let row = menu.row.clone();
         let elsewhere = row.file.as_deref().and_then(activity_elsewhere);
         let running = elsewhere.is_some_and(|activity| activity.running)
@@ -4622,148 +4573,110 @@ impl HubView {
             .file
             .as_ref()
             .is_some_and(|file| self.hidden_sessions.contains(file));
-        let item =
-            |id: &'static str, icon: IconName, label: String, color: Color, enabled: bool| {
-                h_flex()
-                    .id(id)
-                    .h(ui_px(28., cx))
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .rounded(px(5.))
-                    .when(enabled, |this| {
-                        this.cursor_pointer()
-                            .hover(|style| style.bg(colors.element_hover))
-                    })
-                    .when(!enabled, |this| this.opacity(0.45))
-                    .child(Icon::new(icon).size(IconSize::XSmall).color(color))
-                    .child(Label::new(label).size(LabelSize::Small).color(color))
-            };
-
-        let rename = item(
-            "menu-rename",
-            IconName::Pencil,
-            t!("hub-rename"),
-            Color::Default,
-            true,
-        )
-        .on_click(cx.listener({
-            let row = row.clone();
-            move |this, _, window, cx| {
-                this.session_menu = None;
-                this.start_rename(row.clone(), window, cx);
-            }
-        }));
         let has_file = row.file.is_some();
-        let hide = item(
+
+        let rename = PopupMenuRow::new(
+            "menu-rename",
+            t!("hub-rename"),
+            cx.listener({
+                let row = row.clone();
+                move |this, _, window, cx| {
+                    this.session_menu = None;
+                    this.start_rename(row.clone(), window, cx);
+                }
+            }),
+        )
+        .icon(IconName::Pencil);
+        let hide = PopupMenuRow::new(
             "menu-hide",
-            if hidden {
-                IconName::Eye
-            } else {
-                IconName::EyeOff
-            },
             if hidden {
                 t!("hub-show-session")
             } else {
                 t!("hub-hide-session")
             },
-            Color::Default,
-            has_file,
-        )
-        .on_click(cx.listener({
-            let file = row.file.clone();
-            move |this, _, _, cx| {
-                this.session_menu = None;
-                if let Some(file) = &file {
-                    this.toggle_hidden(file.clone(), cx);
+            cx.listener({
+                let file = row.file.clone();
+                move |this, _, _, cx| {
+                    this.session_menu = None;
+                    if let Some(file) = &file {
+                        this.toggle_hidden(file.clone(), cx);
+                    }
                 }
-            }
-        }));
+            }),
+        )
+        .icon(if hidden {
+            IconName::Eye
+        } else {
+            IconName::EyeOff
+        })
+        .enabled(has_file);
         // A session without a tab gets a fresh pi when it is opened.
         let reload = row.open_chat.clone().map(|view| {
-            item(
+            PopupMenuRow::new(
                 "menu-reload",
-                IconName::Refresh,
                 t!("hub-reload"),
-                Color::Default,
-                true,
+                cx.listener(move |this, _, window, cx| {
+                    this.session_menu = None;
+                    this.confirm_reload_session(view.clone(), window, cx);
+                }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.session_menu = None;
-                this.confirm_reload_session(view.clone(), window, cx);
-            }))
+            .icon(IconName::Refresh)
         });
         let close = row.open_chat.clone().map(|view| {
-            item(
+            PopupMenuRow::new(
                 "menu-close",
-                IconName::Close,
                 t!("hub-close-session"),
-                Color::Default,
-                true,
+                cx.listener(move |this, _, window, cx| {
+                    this.session_menu = None;
+                    this.confirm_close(view.clone(), window, cx);
+                }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.session_menu = None;
-                this.confirm_close(view.clone(), window, cx);
-            }))
+            .icon(IconName::Close)
         });
         // Closing the tab does not do it there.
         let stop = elsewhere.map(|_| {
-            item(
+            PopupMenuRow::new(
                 "menu-stop",
-                IconName::Stop,
                 t!("hub-stop-pi"),
-                Color::Default,
-                true,
+                cx.listener({
+                    let row = row.clone();
+                    move |this, _, window, cx| {
+                        this.session_menu = None;
+                        this.confirm_stop(row.clone(), window, cx);
+                    }
+                }),
             )
-            .on_click(cx.listener({
+            .icon(IconName::Stop)
+        });
+        let delete = PopupMenuRow::new(
+            "menu-delete",
+            t!("hub-delete-menu"),
+            cx.listener({
                 let row = row.clone();
                 move |this, _, window, cx| {
                     this.session_menu = None;
-                    this.confirm_stop(row.clone(), window, cx);
+                    this.confirm_delete(row.clone(), running, window, cx);
                 }
-            }))
-        });
-        let delete = item(
-            "menu-delete",
-            IconName::Trash,
-            t!("hub-delete-menu"),
-            Color::Error,
-            has_file && !running,
+            }),
         )
-        .on_click(cx.listener({
-            let row = row.clone();
-            move |this, _, window, cx| {
-                this.session_menu = None;
-                this.confirm_delete(row.clone(), running, window, cx);
-            }
-        }));
+        .icon(IconName::Trash)
+        .color(Color::Error)
+        .enabled(has_file && !running);
 
-        deferred(
-            anchored().position(menu.position).child(
-                v_flex()
-                    .id("session-menu")
-                    .w(px(190.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.session_menu = None;
-                        cx.notify();
-                    }))
-                    .child(rename)
-                    .child(hide)
-                    .children(reload)
-                    .children(close)
-                    .children(stop)
-                    .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
-                    .child(delete),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+        PopupMenu::new("session-menu", menu.position)
+            .width(px(190.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.session_menu = None;
+                cx.notify();
+            }))
+            .row(rename)
+            .row(hide)
+            .rows(reload)
+            .rows(close)
+            .rows(stop)
+            .separator()
+            .row(delete)
+            .into_any_element()
     }
 
     fn start_rename(&mut self, row: SessionRow, window: &mut Window, cx: &mut Context<Self>) {

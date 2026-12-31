@@ -1103,3 +1103,5 @@ task-copy = Copiar tudo
 task-session-none = Ainda não há nada para ler.
 task-session-outside = Este arquivo não é desta sessão, por isso não é mostrado.
 task-session-unreadable = Não foi possível ler a sessão: { $error }
+
+terminal-find-placeholder = Buscar neste terminal…

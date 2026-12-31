@@ -113,10 +113,6 @@ code { font-size: 0.88em; color: var(--ink-strong); background: var(--panel); pa
 .btn .os-icon { width: 15px; height: 15px; margin-top: -2px; }
 .os { display: inline-flex; align-items: center; gap: 5px; }
 .os + .os { margin-left: 4px; }
-.card .os-label { display: flex; align-items: center; gap: 7px; margin: 18px 0 8px; font-size: 12px; color: var(--muted); scroll-margin-top: 96px; }
-.card .os-label a { color: var(--ink); }
-.card .os-label + .cmd { margin-top: 0; }
-.card .os-note { margin: 0; font-size: 13px; color: var(--muted); }
 .btn:hover { transform: translateY(-1px); background: #fff; }
 .btn-ghost { background: transparent; color: var(--ink-strong); border-color: var(--line-2); }
 .btn-ghost:hover { background: rgba(255, 255, 255, 0.04); border-color: var(--muted); }
@@ -435,6 +431,45 @@ h3 { margin: 14px 0 8px; font-size: 18px; font-weight: 600; letter-spacing: -0.0
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* One system at a time. The panels share a grid cell, so the card keeps its
+   height when the system changes. */
+.os-switch {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.os-switch legend, .os-switch input { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.os-switch label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  border-left-width: 0;
+  background: var(--bg-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  scroll-margin-top: 180px;
+}
+.os-switch label:first-of-type { border-left-width: 1px; border-radius: 10px 0 0 10px; }
+.os-switch label:last-of-type { border-radius: 0 10px 10px 0; }
+.os-switch input:checked + label { background: var(--panel); color: var(--ink-strong); }
+.os-switch input:checked + label .os-icon { color: var(--accent); }
+.os-switch input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-panel { grid-column: 1 / -1; grid-row: 2; min-width: 0; padding-top: 12px; visibility: hidden; }
+#os-mac:checked ~ .os-panel:nth-of-type(1),
+#os-linux:checked ~ .os-panel:nth-of-type(2),
+#os-windows:checked ~ .os-panel:nth-of-type(3) { visibility: visible; }
+.os-panel .cmd { margin: 0; word-break: normal; overflow-wrap: anywhere; }
+.os-panel .btn { width: 100%; justify-content: center; }
+.card .os-panel .os-note { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+.os-note a { color: var(--ink); }
 
 /* Scroll reveal */
 .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.9s ease, transform 0.9s ease; }

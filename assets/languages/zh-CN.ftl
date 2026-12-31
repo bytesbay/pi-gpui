@@ -1029,3 +1029,5 @@ task-copy = 全部复制
 task-session-none = 还没有可读的内容。
 task-session-outside = 该文件不属于此会话，因此不会显示。
 task-session-unreadable = 无法读取会话：{ $error }
+
+terminal-find-placeholder = 在此终端中查找…
