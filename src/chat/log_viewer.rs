@@ -310,7 +310,11 @@ impl ChatView {
                         // returns it, so the mark follows the row.
                         viewer.subagent_status = Some(*row_status);
                     }
-                    if source.body {
+                    // A settled pane over a large transcript would
+                    // otherwise rebuild every line and re-splice the list
+                    // every second forever: the cache skips the read, this
+                    // skips the composition when nothing changed.
+                    if source.body && viewer.full.as_deref() != Some(text.as_str()) {
                         let lines: Vec<SharedString> = text
                             .lines()
                             .map(|line| SharedString::from(line.to_string()))
