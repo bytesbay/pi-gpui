@@ -765,7 +765,12 @@ impl ChatView {
             .file
             .clone()
             .filter(|_| {
-                part == LogPart::Output && viewer.source.is_none() && !viewer.subagent
+                part == LogPart::Output
+                    && viewer.source.is_none()
+                    && !viewer.subagent
+                    // A pane with a composed story opens the story in the
+                    // editor, like its copy button, not the raw receipt.
+                    && viewer.full_source.is_none()
             });
         let editor_text = copy_text.clone();
         Some(
