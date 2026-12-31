@@ -4675,14 +4675,21 @@ impl ChatView {
                         && crate::settings::Settings::get(cx).notify_background_runs
                     {
                         for (label, state) in ended {
-                            let text = match state.as_str() {
-                                "complete" => t!("subagent-run-finished", agent = label),
-                                "failed" | "partial" | "rejected" => {
-                                    t!("subagent-run-failed", agent = label)
-                                }
-                                _ => t!("subagent-run-stopped", agent = label),
+                            // The state word goes through the same table as
+                            // everything else: "completed" is a real
+                            // spelling, and a failed run reads as failed.
+                            let (text, tone) = match subagents::status_from_state(&state) {
+                                subagents::Status::Completed => (
+                                    t!("subagent-run-finished", agent = label),
+                                    Tone::Info,
+                                ),
+                                subagents::Status::Failed => (
+                                    t!("subagent-run-failed", agent = label),
+                                    Tone::Error,
+                                ),
+                                _ => (t!("subagent-run-stopped", agent = label), Tone::Info),
                             };
-                            self.push_notice(Tone::Info, text);
+                            self.push_notice(tone, text);
                         }
                     }
                 }
@@ -6374,8 +6381,20 @@ impl ChatView {
             .any(|run| run.id == id && run.is_live())
         {
             // Arming a steer for a settled run would send its message to
-            // nothing; say so instead.
-            self.push_notice(Tone::Info, t!("subagent-run-finished", agent = agent));
+            // nothing; say how it settled instead of claiming "finished"
+            // for a run that failed or was stopped.
+            let state = self
+                .subagent_runs
+                .iter()
+                .find(|run| run.id == id)
+                .map(|run| run.state.clone())
+                .unwrap_or_default();
+            let text = match subagents::status_from_state(&state) {
+                subagents::Status::Completed => t!("subagent-run-finished", agent = agent),
+                subagents::Status::Failed => t!("subagent-run-failed", agent = agent),
+                _ => t!("subagent-run-stopped", agent = agent),
+            };
+            self.push_notice(Tone::Info, text);
             return;
         }
         self.steering = Some((id, agent, None));
