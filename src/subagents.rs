@@ -43,8 +43,11 @@ impl Mode {
 }
 
 /// Where a child is in its run. The words map to pi-subagents'
-/// `AgentProgress.status` and the workflow children's `state`; an unknown
-/// word in a live row reads as [`Status::Running`], a finished one is judged
+/// `AgentProgress.status` and the workflow children's `state`. A word this
+/// build does not know reads as [`Status::Running`] in a live row — a lane
+/// reporting a newer vocabulary is more likely still going than broken —
+/// and settles as [`Status::Failed`] in a snapshot, so an unknown state
+/// stops a spinner instead of spinning forever. A finished one is judged
 /// from the result's own evidence.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -258,7 +261,10 @@ fn progress_child(row: &Value, position: usize) -> Option<SubagentChild> {
         agent,
         task: None,
         id: None,
-        status: Status::parse(row.get("status").and_then(Value::as_str))
+        status: row
+            .get("status")
+            .and_then(Value::as_str)
+            .and_then(status_from_state_known)
             .unwrap_or(Status::Running),
         current_tool: text(row, "currentTool"),
         current_tool_args: text(row, "currentToolArgs").map(|args| truncate(&args, ARGS_LIMIT)),
@@ -285,7 +291,12 @@ fn progress_child(row: &Value, position: usize) -> Option<SubagentChild> {
 
 /// A child's row from `details.results[]` (`SingleResult`). The row is a
 /// snapshot of a child that may still run, so a terminal status is only
-/// claimed by the result's own evidence, never by its shape.
+/// claimed by the result's own evidence, never by its shape — with one
+/// caveat: a result carrying no evidence at all (`exitCode`, `error`,
+/// `stopped`, …) reads as completed by shape, on the assumption that a
+/// result row means the child returned. While a progress row streams for
+/// the same index the merge demotes it back to running, so the caveat only
+/// shows when no progress row ever existed.
 fn result_child(row: &Value, position: usize) -> Option<SubagentChild> {
     let agent = row.get("agent").and_then(Value::as_str)?.to_string();
     let error = text(row, "error");
@@ -533,20 +544,28 @@ pub fn join_lane(runs: &[BackgroundRun], id: &str) -> Option<(String, Status)> {
 
 /// The state the runner's status snapshot reports, as the card's own state.
 pub fn status_from_state(state: &str) -> Status {
+    // A word we do not know is not "still going" in a snapshot: say failed
+    // so it settles.
+    status_from_state_known(state).unwrap_or(Status::Failed)
+}
+
+/// The same table as [`status_from_state`], but a word this build does not
+/// know is `None` instead of settled as failed, for the callers that would
+/// rather show a live row as still going.
+pub fn status_from_state_known(state: &str) -> Option<Status> {
     match state {
-        "queued" | "pending" => Status::Pending,
-        "running" => Status::Running,
-        "paused" => Status::Paused,
-        "detached" => Status::Detached,
-        "stopped" | "cancelled" => Status::Stopped,
-        "failed" | "error" | "partial" | "rejected" => Status::Failed,
+        "queued" | "pending" => Some(Status::Pending),
+        "running" => Some(Status::Running),
+        "paused" => Some(Status::Paused),
+        "detached" => Some(Status::Detached),
+        "stopped" | "cancelled" => Some(Status::Stopped),
+        "failed" | "error" | "partial" | "rejected" => Some(Status::Failed),
         // Both spellings are real: the snapshot says "complete", the payload
         // has said "completed" for as long as either has existed.
-        "complete" | "completed" => Status::Completed,
+        "complete" | "completed" => Some(Status::Completed),
         // A lane that has not reported yet is waiting, not failed.
-        "" => Status::Pending,
-        // A word we do not know is not "still going": say failed so it settles.
-        _ => Status::Failed,
+        "" => Some(Status::Pending),
+        _ => None,
     }
 }
 
@@ -1213,6 +1232,20 @@ mod tests {
             lanes_base(std::path::Path::new("/s/proj/2026-run.jsonl")).as_deref(),
             Some(std::path::Path::new("/s/proj/2026-run"))
         );
+    }
+
+    #[test]
+    fn a_live_row_with_a_word_we_do_not_knows_still_reads_as_going() {
+        let details = json!({
+            "mode": "parallel",
+            "runId": "r1",
+            "progress": [{ "index": 0, "agent": "scout", "status": "vaporising" }]
+        });
+        let run = parse(&details, &json!({})).expect("a run");
+        assert_eq!(run.children[0].status, Status::Running);
+        // The same word in a snapshot settles instead of spinning.
+        assert_eq!(status_from_state("vaporising"), Status::Failed);
+        assert_eq!(status_from_state_known("vaporising"), None);
     }
 
     #[test]
