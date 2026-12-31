@@ -4339,8 +4339,10 @@ impl ChatView {
         if let Some(session) = child.session_file.as_deref() {
             let session = std::path::PathBuf::from(session);
             let agent = child.agent.clone();
-            // The header's mark must say what the child was at the moment it
-            // was opened; the tick keeps it true while the pane lives.
+            // The header's mark says what the child was at the moment it
+            // was opened; while the run is in the live snapshot the tick
+            // keeps it true, and without a run id the mark follows the
+            // tool row that launched it.
             let status = tool_status_for(child.status);
             let child_id = child.id.clone();
             row = row
@@ -4356,7 +4358,7 @@ impl ChatView {
                         agent.clone(),
                         session.clone(),
                         Some(status),
-                        run_id.map(|run_id| (run_id, child_id.clone())),
+                        run_id.filter(|id| !id.is_empty()).map(|id| (id, child_id.clone())),
                         window,
                         cx,
                     )
@@ -6251,7 +6253,9 @@ impl ChatView {
                     tasks,
                     Some(agent),
                     Some(status),
-                    Some((run_id, None)),
+                    // An empty id matches nothing in the snapshot: leave
+                    // the mark to the row instead of a lookup that misses.
+                    (!run_id.is_empty()).then_some((run_id, None)),
                     index,
                     window,
                     cx,

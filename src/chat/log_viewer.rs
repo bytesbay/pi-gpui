@@ -46,6 +46,10 @@ pub(super) struct LogViewer {
     /// Per-lane formatted text, so a pane left open on a settled run does
     /// not re-read and re-parse every child session every second.
     stat_cache: Arc<std::sync::Mutex<StatCache>>,
+    /// The tool row that launched this pane, for panes whose run has no id
+    /// to follow in the live snapshot: the row settles when the runner
+    /// returns it, and the header mark follows the row.
+    status_row: Option<usize>,
     error: Option<String>,
     /// The text shown is a child's session file, read from the start and
     /// formatted into what was asked, answered and called.
@@ -138,6 +142,7 @@ impl ChatView {
             loading: false,
             cut_bytes: 0,
             stat_cache: Arc::new(std::sync::Mutex::new(StatCache::new())),
+            status_row: None,
             error: None,
             subagent: false,
             subagent_status: None,
@@ -291,7 +296,19 @@ impl ChatView {
                         };
                         if let Some(status) = status {
                             viewer.subagent_status = Some(tool_status_for(status));
+                        } else if viewer.subagent_status == Some(ToolStatus::Running) {
+                            // The run left the snapshot: whatever was
+                            // spinning ended as far as the runner is
+                            // concerned, so the mark settles with it.
+                            viewer.subagent_status = Some(ToolStatus::Done);
                         }
+                    } else if let Some(row) = viewer.status_row
+                        && let Some(Row::Tool { status: row_status, .. }) = this.rows.get(row)
+                    {
+                        // No run id to follow: the tool row that launched
+                        // this pane is what settles when the runner
+                        // returns it, so the mark follows the row.
+                        viewer.subagent_status = Some(*row_status);
                     }
                     if source.body {
                         let lines: Vec<SharedString> = text
@@ -384,6 +401,7 @@ impl ChatView {
             loading: true,
             cut_bytes: 0,
             stat_cache: Arc::new(std::sync::Mutex::new(StatCache::new())),
+            status_row: (highlight != usize::MAX).then_some(highlight),
             error: None,
             subagent: true,
             subagent_status: status,
