@@ -699,7 +699,11 @@ pub fn format_transcript(text: &str) -> String {
 
 /// The runs of a live status snapshot, in the order the runner reports them.
 /// Anything unrecognised is dropped; a snapshot without usable runs is empty.
-pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
+/// The snapshot as the app reads it: the runs, and whether the projection's
+/// caps (20 runs, 8 children a node, 32 KB serialized) dropped anything. A
+/// dropped run is not an ended run: the diff that announces endings and
+/// disarms steers must not trust a truncated list.
+pub fn parse_live_status_full(text: &str) -> Option<(Vec<BackgroundRun>, bool)> {
     let value = serde_json::from_str::<Value>(text).ok()?;
     // A shape we do not know degrades to ordinary rows, not to a half-read
     // snapshot: a version other than the one the bridge publishes is dropped.
@@ -709,7 +713,19 @@ pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
         return None;
     }
     let runs = value.get("runs").and_then(Value::as_array)?;
-    Some(runs.iter()
+    let truncated = value.get("omitted").is_some_and(|omitted| {
+        omitted
+            .get("runs")
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+            > 0
+            || omitted
+                .get("byteLimitExceeded")
+                .and_then(Value::as_bool)
+                .unwrap_or_default()
+    });
+    Some((
+    runs.iter()
         .filter_map(|run| {
             let id = run.get("id")?.as_str()?.to_string();
             let activity = run.get("activity");
@@ -761,7 +777,9 @@ pub fn parse_live_status(text: &str) -> Option<Vec<BackgroundRun>> {
                 children,
             })
         })
-        .collect())
+        .collect(),
+        truncated,
+    ))
 }
 
 #[cfg(test)]
@@ -996,7 +1014,9 @@ mod tests {
             ]
         })
         .to_string();
-        let runs = parse_live_status(&text).expect("a real snapshot parses");
+        let runs = parse_live_status_full(&text)
+            .expect("a real snapshot parses")
+            .0;
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].id, "run-1");
         assert_eq!(runs[0].detail.as_deref(), Some("read"));
@@ -1014,7 +1034,9 @@ mod tests {
             "runs": [{ "id": "run-1", "activity": { "state": "waiting" } }]
         })
         .to_string();
-        let runs = parse_live_status(&text).expect("a real snapshot parses");
+        let runs = parse_live_status_full(&text)
+            .expect("a real snapshot parses")
+            .0;
         assert_eq!(runs[0].detail.as_deref(), Some("waiting"));
     }
 
@@ -1065,7 +1087,9 @@ mod tests {
             }]
         })
         .to_string();
-        let runs = parse_live_status(&text).expect("a real snapshot parses");
+        let runs = parse_live_status_full(&text)
+            .expect("a real snapshot parses")
+            .0;
         assert_eq!(runs[0].children.len(), 2);
         let cards = child_cards(&runs[0], Some(std::path::Path::new("/s/proj/run")));
         assert_eq!(cards.len(), 2);
@@ -1103,7 +1127,9 @@ mod tests {
             }]
         })
         .to_string();
-        let runs = parse_live_status(&text).expect("a real snapshot parses");
+        let runs = parse_live_status_full(&text)
+            .expect("a real snapshot parses")
+            .0;
         // An unnamed lane falls back to the run's own label.
         assert_eq!(
             join_lane(&runs, "c-1").as_ref().map(|(label, _)| label),
@@ -1186,8 +1212,21 @@ mod tests {
     }
 
     #[test]
+    fn a_truncated_snapshot_says_so() {
+        let full = json!({
+            "version": 1,
+            "runs": [],
+            "omitted": { "runs": 3, "children": 0, "byteLimitExceeded": false }
+        })
+        .to_string();
+        assert!(parse_live_status_full(&full).is_some_and(|(_, truncated)| truncated));
+        let whole = json!({ "version": 1, "runs": [] }).to_string();
+        assert!(!parse_live_status_full(&whole).is_some_and(|(_, truncated)| truncated));
+    }
+
+    #[test]
     fn a_snapshot_of_another_version_is_not_guessed_at() {
-        assert!(parse_live_status(r#"{"version": 2, "runs": []}"#).is_none());
+        assert!(parse_live_status_full(r#"{"version": 2, "runs": []}"#).is_none());
     }
 
     #[test]
@@ -1207,11 +1246,11 @@ mod tests {
 
     #[test]
     fn an_unusable_live_snapshot_is_empty() {
-        assert!(parse_live_status("not json").is_none());
-        assert!(parse_live_status("{}").is_none());
+        assert!(parse_live_status_full("not json").is_none());
+        assert!(parse_live_status_full("{}").is_none());
         assert!(
-            parse_live_status(r#"{ "runs": [{ "kind": "subagent" }] }"#)
-                .is_some_and(|runs| runs.is_empty())
+            parse_live_status_full(r#"{ "runs": [{ "kind": "subagent" }] }"#)
+                .is_some_and(|(runs, _)| runs.is_empty())
         );
     }
 }

@@ -4623,13 +4623,16 @@ impl ChatView {
                 // No news is not "every run ended": a missing or
                 // unparseable status keeps the last real snapshot instead
                 // of handing the ended-run diff an empty list to trust.
-                let Some(runs) = record["statusText"]
+                let Some((runs, truncated)) = record["statusText"]
                     .as_str()
-                    .and_then(subagents::parse_live_status)
+                    .and_then(subagents::parse_live_status_full)
                 else {
                     return;
                 };
-                if runs != self.subagent_runs {
+                // A truncated snapshot dropped runs at the projection's
+                // caps: a run missing from it may still be live, so the
+                // ended-run diff keeps the last whole snapshot instead.
+                if !truncated && runs != self.subagent_runs {
                     // Runs that were live and have settled or vanished since
                     // the last snapshot ended; say so, if the setting says to.
                     let ended: Vec<(String, String)> = self

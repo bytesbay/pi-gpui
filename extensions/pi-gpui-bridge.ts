@@ -118,7 +118,13 @@ export default function (pi: any) {
 			if (!Array.isArray(runs)) return;
 			// A newer request, or a shutdown, happened while this one waited.
 			if (gen !== liveGen) return;
-			ctx.ui.setStatus(LIVE_STATUS_KEY, JSON.stringify({ version: 1, runs }));
+			// The projection's caps report what they dropped; the app reads a
+			// truncated list as untrustworthy for ending runs.
+			const omitted = data?.asyncSnapshot?.omitted ?? null;
+			ctx.ui.setStatus(
+				LIVE_STATUS_KEY,
+				JSON.stringify({ version: 1, runs, omitted }),
+			);
 		} catch {}
 	};
 
