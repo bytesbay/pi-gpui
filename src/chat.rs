@@ -4653,6 +4653,15 @@ impl ChatView {
                         self.steering = None;
                     }
                     self.subagent_runs = runs;
+                    // A card's height follows the live state: a settled
+                    // lane drops its tail line, a snapshot names lanes the
+                    // payload did not. No further tool event will come for
+                    // these rows, so measure them again here.
+                    for (index, row) in self.rows.iter().enumerate() {
+                        if matches!(row, Row::Tool { subagent: Some(_), .. }) {
+                            remeasure_chat_row(&self.list_state, index);
+                        }
+                    }
                     cx.notify();
                     // The hub's badge and sidebar spinner read the runs at
                     // render time; tell it the set moved.
