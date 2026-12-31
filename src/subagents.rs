@@ -192,6 +192,14 @@ pub fn parse(details: &Value, args: &Value) -> Option<SubagentRun> {
             if child.status == Status::Completed && live.status.is_live() {
                 child.status = live.status;
             }
+            // A result row carrying no usage or session file must not zero
+            // out what the live row already streamed.
+            if child.tokens == 0 {
+                child.tokens = live.tokens;
+            }
+            if child.session_file.is_none() {
+                child.session_file = live.session_file.clone();
+            }
         }
         // A result settles the live row it joins; a second result at the
         // same index is a duplicate and is dropped, not laid over.
