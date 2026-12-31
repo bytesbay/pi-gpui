@@ -629,8 +629,7 @@ pub struct HubView {
 
 /// Whether a run's state says the runner is still working on it.
 fn run_is_live(state: &str) -> bool {
-    let status = subagents::status_from_state(state);
-    status.is_live() || status == subagents::Status::Paused
+    subagents::run_state_is_live(state)
 }
 
 /// The mark a run row wears: a spinner while the runner works, a dash once

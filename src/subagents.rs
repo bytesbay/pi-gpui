@@ -516,10 +516,12 @@ pub fn child_cards(
 }
 
 impl BackgroundRun {
-    /// States the strip shows: settled runs are gone from the snapshot's point
-    /// of view once their notice reaches the transcript.
+    /// Whether the runner is still working on this run. One predicate for
+    /// the strip, the badge, the sidebar and the run rows, so a run is
+    /// never live in one place and settled in another — "pending" counts as
+    /// live here as everywhere.
     pub fn is_live(&self) -> bool {
-        matches!(self.state.as_str(), "queued" | "running" | "paused")
+        run_state_is_live(&self.state)
     }
 }
 
@@ -605,6 +607,14 @@ pub fn synthetic_from_receipt(
         children,
         id,
     })
+}
+
+/// Whether a run state means the runner is still working on it: waiting,
+/// working, or paused. The one predicate behind [`BackgroundRun::is_live`]
+/// and the run rows' marks and buttons.
+pub fn run_state_is_live(state: &str) -> bool {
+    let status = status_from_state(state);
+    status.is_live() || status == Status::Paused
 }
 
 /// Whether an id is safe to join into a session path: the ids arrive from
