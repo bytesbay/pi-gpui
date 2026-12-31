@@ -3756,8 +3756,6 @@ impl HubView {
         )
     }
 
-    /// A dock with one panel shows its title; with several, a tab per panel.
-    /// Right-click a tab or the title to move the panel.
     /// The runs panel: what pi-subagents reports right now, live first and
     /// settled behind a fold. Every control acts through the active chat,
     /// the one that owns the pi connection.
@@ -4002,6 +4000,8 @@ impl HubView {
         column.into_any_element()
     }
 
+    /// A dock with one panel shows its title; with several, a tab per panel.
+    /// Right-click a tab or the title to move the panel.
     fn render_dock_header(&self, side: DockSide, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let dock = self.docks.dock(side);
