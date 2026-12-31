@@ -27,7 +27,15 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Cache cargo-about
+        id: cargo-about-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-about*
+          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install cargo-about
+        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       - name: Build the zip
