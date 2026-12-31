@@ -251,7 +251,7 @@ impl Element for TerminalElement {
         let view = self.view.read(cx);
         let hovered_link = view.hovered_link.clone();
         let composing = view.composing.clone();
-        let (all_matches, current_match) = view.find_matches();
+        let find_marks = view.find_marks();
         let mut fills: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
         let mut found_fills: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
         let mut match_outlines: Vec<gpui::PaintQuad> = Vec::new();
@@ -423,15 +423,14 @@ impl Element for TerminalElement {
             if let Some((line, from, to)) = selection_now {
                 selected.push((stripe(line, from, to), selection_color));
             }
-            if !all_matches.is_empty() {
+            if let Some((query, spot)) = find_marks {
                 let top_visible = Line(-offset);
                 let bottom_visible = Line(term.screen_lines() as i32 - 1 - offset);
                 let columns = term.columns();
-                let (first_idx, visible) =
-                    find::visible_matches(all_matches, top_visible, bottom_visible);
+                let (visible, current) = find::on_screen(&term, query, spot);
                 let warning = colors.warning;
-                for (rel_idx, matched) in visible.iter().enumerate() {
-                    let is_current = current_match == Some(first_idx + rel_idx);
+                for (index, matched) in visible.iter().enumerate() {
+                    let is_current = current == Some(index);
                     let color = warning.opacity(if is_current { 0.6 } else { 0.25 });
                     let start_line = matched.start.line.max(top_visible);
                     let end_line = matched.end.line.min(bottom_visible);

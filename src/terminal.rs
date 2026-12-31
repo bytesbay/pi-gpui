@@ -45,7 +45,7 @@ use crate::text_input::{self, Copy, Paste, SelectAll, TextInput};
 use crate::ui::prelude::*;
 use crate::ui::{ScrollSource, Scrollbar};
 use element::TerminalElement;
-use find::{Match as FindMatch, Step as FindStep};
+use find::{Found, Spot, Step as FindStep};
 use keys::{Button as MouseKey, MouseAction};
 use links::Link;
 
@@ -73,7 +73,7 @@ const FIND_CONTEXT: &str = "FindInTerminal";
 /// Lines kept above the screen.
 const HISTORY: usize = 10_000;
 const REDRAW_INTERVAL: Duration = Duration::from_millis(8);
-/// Minimum gap between automatic find refreshes while output streams in.
+/// Rest between two searches while output streams in.
 const FIND_REFRESH_INTERVAL: Duration = Duration::from_millis(150);
 /// The shell needs a moment to start a command after Enter, and a command to
 /// become another one. Then it is looked at, and once more.
@@ -272,17 +272,38 @@ fn start(
     Ok(Session { sender, probe })
 }
 
+/// The find bar. What it found is as old as the last search; the marks on the
+/// screen are looked up anew for every frame.
 struct TerminalFind {
     input: Entity<TextInput>,
     query: String,
-    matches: Vec<FindMatch>,
-    truncated: bool,
+    /// `None` while the first search for the query runs.
+    found: Option<Found>,
     current: Option<usize>,
-    /// A throttled recomputation is already queued for streaming output.
-    refresh_queued: bool,
-    _refresh_task: Task<()>,
+    /// Something changed since the last search began. The next frame searches
+    /// again, so a terminal nobody sees does not.
+    stale: bool,
+    /// A search runs, or rests before the next one may.
+    busy: bool,
+    /// The person went to another match while the lines were moving: show it
+    /// again once it is known where it is.
+    reveal: bool,
+    search: Search,
     _input_subscription: Subscription,
     _language_subscription: Subscription,
+}
+
+/// A search in the background. Dropping it stops the work, too.
+#[derive(Default)]
+struct Search {
+    cancelled: Arc<AtomicBool>,
+    _task: Option<Task<()>>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 pub struct TerminalView {
@@ -438,7 +459,9 @@ impl TerminalView {
         match event {
             Event::Wakeup => {
                 self.look_at_command(cx);
-                self.schedule_find_refresh(cx);
+                if let Some(find) = &mut self.find {
+                    find.stale = true;
+                }
                 cx.notify();
             }
             Event::Title(title) => {
@@ -554,7 +577,7 @@ impl TerminalView {
         }
         self.term.lock().resize(size);
         self.hovered_link = None;
-        self.recompute_find(false);
+        self.refresh_find(cx);
         if let Some(session) = &self.session {
             session.sender.send(Msg::Resize(size.window_size())).ok();
         }
@@ -679,7 +702,7 @@ impl TerminalView {
         }
         grid.clear_history();
         drop(term);
-        self.recompute_find(false);
+        self.refresh_find(cx);
         cx.notify();
     }
 
@@ -706,11 +729,12 @@ impl TerminalView {
             self.find = Some(TerminalFind {
                 input,
                 query: String::new(),
-                matches: Vec::new(),
-                truncated: false,
+                found: None,
                 current: None,
-                refresh_queued: false,
-                _refresh_task: Task::ready(()),
+                stale: false,
+                busy: false,
+                reveal: false,
+                search: Search::default(),
                 _input_subscription: input_subscription,
                 _language_subscription: language_subscription,
             });
@@ -742,102 +766,134 @@ impl TerminalView {
     }
 
     fn find_query_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(find) = &self.find else {
+        let Some(find) = &mut self.find else {
             return;
         };
         let query = find.input.read(cx).text().to_string();
         if find.query == query {
             return;
         }
-        if let Some(find) = &mut self.find {
-            find.query = query;
-        }
-        self.recompute_find(true);
+        find.query = query;
+        find.found = None;
+        find.current = None;
+        self.search(cx);
         cx.notify();
     }
 
-    fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
+    /// Searches again now, or as soon as the running search has rested.
+    fn refresh_find(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else {
             return;
         };
-        if find.query.is_empty() || find.refresh_queued {
+        if find.busy {
+            find.stale = true;
+        } else {
+            self.search(cx);
+        }
+    }
+
+    /// Searches everything for the query, in place of a search that still runs.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.stale = false;
+        find.busy = !find.query.is_empty();
+        find.search = Search::default();
+        if find.query.is_empty() {
             return;
         }
-        find.refresh_queued = true;
-        find._refresh_task = cx.spawn(async move |this, cx| {
+        let searching = cx.background_spawn({
+            let (term, query) = (self.term.clone(), find.query.clone());
+            let cancelled = find.search.cancelled.clone();
+            async move {
+                // The lock is free again when the search begins.
+                let snapshot = find::Snapshot::new(&term.lock());
+                Found::search(&snapshot, &query, &cancelled)
+            }
+        });
+        find.search._task = Some(cx.spawn(async move |this, cx| {
+            let Some(found) = searching.await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.apply_found(found, cx)).ok();
             cx.background_executor().timer(FIND_REFRESH_INTERVAL).await;
             this.update(cx, |this, cx| {
                 if let Some(find) = &mut this.find {
-                    find.refresh_queued = false;
+                    find.busy = false;
+                    if find.stale {
+                        cx.notify();
+                    }
                 }
-                this.recompute_find(false);
-                cx.notify();
             })
             .ok();
-        });
+        }));
     }
 
-    fn recompute_find(&mut self, scroll: bool) {
+    fn apply_found(&mut self, found: Found, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else {
             return;
         };
         let mut term = self.term.lock();
-        let (matches, truncated) = find::search(&term, &find.query, find::MAX_MATCHES);
-        let viewport_bottom =
-            Line(term.screen_lines() as i32 - 1 - term.grid().display_offset() as i32);
-        let current = if scroll {
-            find::initial_match(&matches, viewport_bottom)
-        } else if matches.is_empty() {
-            None
-        } else {
-            Some(
-                find.current
-                    .map_or(matches.len() - 1, |idx| idx.min(matches.len() - 1)),
-            )
+        let reveal = match &find.found {
+            None => {
+                let bottom = term.screen_lines() as i32 - 1 - term.grid().display_offset() as i32;
+                find.current = find::initial_match(&found.matches, Line(bottom));
+                true
+            }
+            Some(older) => {
+                find.current = match find.current {
+                    Some(index) => found.follow(older, index),
+                    None => found.matches.len().checked_sub(1),
+                };
+                std::mem::take(&mut find.reveal)
+            }
         };
-        if scroll && let Some(matched) = current.and_then(|idx| matches.get(idx).copied()) {
-            find::scroll_to_match(&mut term, matched);
+        if reveal && let Some(spot) = find.current.and_then(|index| found.spot(index)) {
+            spot.reveal(&mut term);
         }
-        find.matches = matches;
-        find.truncated = truncated;
-        find.current = current;
+        find.found = Some(found);
+        cx.notify();
     }
 
     fn find_step(&mut self, step: FindStep, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else {
             return;
         };
-        find.current = find::step_match(find.current, find.matches.len(), step);
-        if let Some(matched) = find.current.and_then(|idx| find.matches.get(idx).copied()) {
-            let mut term = self.term.lock();
-            find::scroll_to_match(&mut term, matched);
+        let Some(found) = &find.found else {
+            return;
+        };
+        find.current = find::step_match(find.current, found.matches.len(), step);
+        if let Some(spot) = find.current.and_then(|index| found.spot(index)) {
+            spot.reveal(&mut self.term.lock());
+            find.reveal = find.stale;
         }
         cx.notify();
     }
 
-    pub(super) fn find_matches(&self) -> (&[FindMatch], Option<usize>) {
-        match &self.find {
-            Some(find) => (&find.matches, find.current),
-            None => (&[], None),
-        }
+    /// What to mark on the screen: the query and the match the person is at.
+    fn find_marks(&self) -> Option<(&str, Option<Spot>)> {
+        let find = self.find.as_ref().filter(|find| !find.query.is_empty())?;
+        let spot = find
+            .current
+            .and_then(|index| find.found.as_ref()?.spot(index));
+        Some((&find.query, spot))
     }
 
     fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let colors = cx.theme().colors.clone();
-        let label = if find.query.is_empty() {
-            None
-        } else if find.matches.is_empty() {
-            Some(t!("find-no-matches"))
-        } else {
+        let total = find.found.as_ref().map_or(0, |found| found.matches.len());
+        let label = find.found.as_ref().map(|found| {
             let current = find.current.unwrap_or(0) + 1;
-            let total = find.matches.len();
-            Some(if find.truncated {
+            if total == 0 {
+                t!("find-no-matches")
+            } else if found.truncated {
                 t!("file-find-count-more", current = current, total = total)
             } else {
                 t!("file-find-count", current = current, total = total)
-            })
-        };
+            }
+        });
         let bar = h_flex()
             .id("terminal-find-bar")
             .occlude()
@@ -879,14 +935,14 @@ impl TerminalView {
             .child(
                 IconButton::new("terminal-find-previous", IconName::ArrowUp)
                     .icon_size(IconSize::Small)
-                    .disabled(find.matches.is_empty())
+                    .disabled(total == 0)
                     .tooltip(Tooltip::with_keys(t!("find-previous"), "⇧⏎"))
                     .on_click(cx.listener(|this, _, _, cx| this.find_step(FindStep::Previous, cx))),
             )
             .child(
                 IconButton::new("terminal-find-next", IconName::ArrowDown)
                     .icon_size(IconSize::Small)
-                    .disabled(find.matches.is_empty())
+                    .disabled(total == 0)
                     .tooltip(Tooltip::with_keys(t!("find-next"), "⏎"))
                     .on_click(cx.listener(|this, _, _, cx| this.find_step(FindStep::Next, cx))),
             )
@@ -1299,6 +1355,13 @@ impl Render for TerminalView {
                         .child(Label::new(message).size(LabelSize::Small)),
                 )
         });
+        if self
+            .find
+            .as_ref()
+            .is_some_and(|find| find.stale && !find.busy)
+        {
+            self.search(cx);
+        }
         let find_bar = self.render_find_bar(cx);
         let line_height = self.size.map_or(px(16.), |size| size.cell.height);
         v_flex()
