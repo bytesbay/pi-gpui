@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context};
 
-/// 12.5 frames per second: smooth enough for a spinner, a fraction of the
+/// 8 frames per second: smooth enough for a spinner, a fraction of the
 /// cost of display-rate animation. Idle views do not tick at all.
-pub const ANIMATION_TICK: Duration = Duration::from_millis(80);
+pub const ANIMATION_TICK: Duration = Duration::from_millis(125);
 
 /// Fraction (0..1) of a cycle of `period`, shared by all components so that
 /// every spinner on screen turns in sync.
