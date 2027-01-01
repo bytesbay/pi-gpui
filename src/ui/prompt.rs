@@ -8,12 +8,10 @@
 //! dialog) keep their native prompts, so it is only installed on Linux, the
 //! same split Zed's `ui_prompt` makes.
 
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt as _, App, Context, Decorations, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, KeyBinding, Pixels, PromptButton, PromptHandle, PromptResponse, Render,
-    SharedString, Window, actions, div, prelude::*, px,
+    App, Context, Decorations, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyBinding, Pixels, PromptButton, PromptHandle, PromptResponse, Render, SharedString, Window,
+    actions, div, prelude::*, px,
 };
 
 use super::theme::ActiveTheme as _;
@@ -173,11 +171,6 @@ impl Render for PromptOverlay {
         };
         let tiling = tiling.unwrap_or_default();
         let corners = window_frame::content_corners(window);
-        let card = card.with_animation(
-            ("prompt-animation", cx.entity_id()),
-            Animation::new(Duration::from_millis(120)).with_easing(gpui::ease_in_out),
-            |card, delta| card.opacity(delta),
-        );
 
         div().size_full().child(
             div()

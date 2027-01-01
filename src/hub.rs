@@ -3535,13 +3535,7 @@ impl HubView {
                 let marker = match (conflict, dirty) {
                     (true, _) => Indicator::dot(Color::Warning).into_any_element(),
                     (_, true) => Indicator::dot(Color::Accent).into_any_element(),
-                    _ => {
-                        let (name, color) = file_icon(path, false, false);
-                        Icon::new(name)
-                            .size(IconSize::XSmall)
-                            .color(color)
-                            .into_any_element()
-                    }
+                    _ => icon(file_icon(path)),
                 };
                 let project = view
                     .and_then(|file| self.project_name(file.project.as_deref()?))
@@ -3664,7 +3658,6 @@ impl HubView {
                 .id(ElementId::Name(group.clone()))
                 .group(group)
                 .flex_none()
-                .relative()
                 .max_w(px(220.))
                 .h_full()
                 .pl(px(10.))
@@ -3723,17 +3716,6 @@ impl HubView {
                     ),
                 )
                 .child(end)
-                .when(is_active, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(ui_px(2., cx))
-                            .bg(colors.text_accent),
-                    )
-                })
                 .into_any_element(),
         )
     }
