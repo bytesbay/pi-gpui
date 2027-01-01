@@ -334,14 +334,26 @@ impl HubView {
     // The sidebar.
 
     /// The header of a remote setup and its projects.
-    pub(super) fn render_remote_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The remote setups and their projects, as sidebar children. `in_view`
+    /// says whether the child at that index is in or near the sidebar's
+    /// viewport; `first_child` is its index in the sidebar's children, so the
+    /// workspaces window like the local ones.
+    pub(super) fn render_remote_groups(
+        &self,
+        in_view: &dyn Fn(usize) -> bool,
+        first_child: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let setups = Settings::get(cx).remote_setups.clone();
         let mut elements = Vec::new();
+        let mut child = first_child;
         for setup in &setups {
             elements.push(self.render_group_header(setup, cx));
+            child += 1;
             for (index, entry) in self.workspaces.iter().enumerate() {
                 if setup.projects.contains(&entry.path) {
-                    elements.push(self.render_workspace(index, entry, cx));
+                    elements.push(self.render_workspace_slot(index, entry, child, in_view, cx));
+                    child += 1;
                 }
             }
             if setup.projects.is_empty() {
@@ -359,6 +371,7 @@ impl HubView {
                         )
                         .into_any_element(),
                 );
+                child += 1;
             }
         }
         elements

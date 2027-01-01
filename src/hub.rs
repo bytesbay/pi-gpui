@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
-    FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window,
-    WindowControlArea, actions, anchored, deferred, div, point, px,
+    AnyElement, AnyView, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    Focusable, FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, StyleRefinement, Subscription, Task,
+    Window, WindowControlArea, actions, anchored, deferred, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -110,6 +110,10 @@ const SPLIT_MIN_WIDTH: f32 = 260.;
 const SPLIT_MAX_WIDTH: f32 = 1200.;
 const MAIN_MIN_WIDTH: f32 = 260.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
+/// Bottom margin of a sidebar workspace block. The off-screen spacer in
+/// `render_workspace_slot` must reserve the same margin, or windowed rows
+/// drift and the scrollbar lies.
+const WORKSPACE_BLOCK_MARGIN: Pixels = px(2.);
 /// How long the first sessions wait for plugin manifests to be read.
 const PLUGIN_LOAD_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Our own title bar replaces the native one (see `main.rs`). This is its
@@ -3105,13 +3109,32 @@ impl HubView {
 
     /// Projects and their sessions, in whichever dock holds them.
     fn render_sessions_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        // A long list costs every row's layout, prepaint and paint on each
+        // frame. Workspaces outside the viewport — grown by a margin so the
+        // rows appear before they are reached — render as a spacer of their
+        // measured height instead. The child order stays, so drag-and-drop
+        // targets and the scrollbar keep their places.
+        let scroll = &self.sidebar_scroll;
+        let viewport = scroll.bounds();
+        // The range of children to render, once the sidebar has been laid
+        // out; before that, nothing is known about where the rows are.
+        let window = (viewport.size.height > px(0.))
+            .then(|| sidebar_render_window(viewport, scroll.offset(), viewport.size.height));
+        let in_view = |child: usize| {
+            scroll
+                .bounds_for_item(child)
+                .is_none_or(|bounds| window.is_none_or(|window| child_in_view(bounds, window)))
+        };
+
         let mut workspaces = Vec::with_capacity(self.workspaces.len());
+        let mut child = 0;
         for (index, entry) in self.workspaces.iter().enumerate() {
             if !remote_path::is_remote(&entry.path) {
-                workspaces.push(self.render_workspace(index, entry, cx));
+                workspaces.push(self.render_workspace_slot(index, entry, child, &in_view, cx));
+                child += 1;
             }
         }
-        workspaces.extend(self.render_remote_groups(cx));
+        workspaces.extend(self.render_remote_groups(&in_view, child, cx));
         let projects = div()
             .relative()
             .flex_1()
@@ -4087,6 +4110,28 @@ impl HubView {
         }
     }
 
+    /// The workspace at sidebar child `child`: its rows when they are in or
+    /// near the viewport, a spacer of the measured height when they are not.
+    fn render_workspace_slot(
+        &self,
+        index: usize,
+        entry: &WorkspaceEntry,
+        child: usize,
+        in_view: &dyn Fn(usize) -> bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.sidebar_scroll.bounds_for_item(child) {
+            // Not measured yet (the first frame), or in view: the rows.
+            Some(bounds) if !in_view(child) => div()
+                .h(bounds.size.height)
+                // Same bottom margin as the workspace block, so the spacer
+                // takes exactly the room the block would.
+                .mb(WORKSPACE_BLOCK_MARGIN)
+                .into_any_element(),
+            _ => self.render_workspace(index, entry, cx),
+        }
+    }
+
     fn render_workspace(
         &self,
         index: usize,
@@ -4320,7 +4365,7 @@ impl HubView {
         let drop_target = cx.theme().colors.text_accent.opacity(0.12);
         v_flex()
             .id(workspace_id("workspace-block"))
-            .mb(px(2.))
+            .mb(WORKSPACE_BLOCK_MARGIN)
             .rounded(px(5.))
             .drag_over::<DraggedWorkspace>(move |style, dragged, _, _| {
                 if dragged.index == index {
@@ -8015,11 +8060,64 @@ fn path_ends_with(path: &Path, suffix: &[&std::ffi::OsStr]) -> bool {
     components.len() >= suffix.len() && components[components.len() - suffix.len()..] == *suffix
 }
 
+/// The vertical range of sidebar children worth rendering: the viewport, grown
+/// by `margin` above and below, placed where the scroll has left it. Child
+/// bounds from `ScrollHandle::bounds_for_item` and the offset share one
+/// coordinate system, so the range compares against them directly. The margin
+/// keeps rows just off screen laid out, so scrolling onto them does not wait
+/// for a re-render to discover them.
+fn sidebar_render_window(
+    viewport: Bounds<Pixels>,
+    offset: Point<Pixels>,
+    margin: Pixels,
+) -> (Pixels, Pixels) {
+    let top = viewport.top() - offset.y - margin;
+    (top, top + viewport.size.height + margin * 2.)
+}
+
+/// Whether a child's bounds reach into the render window. Touching an edge
+/// counts as out: the neighbour covers that pixel.
+fn child_in_view(bounds: Bounds<Pixels>, window: (Pixels, Pixels)) -> bool {
+    bounds.bottom() > window.0 && bounds.top() < window.1
+}
+
 pub(crate) use crate::platform::open_in_editor;
 
 #[cfg(test)]
 mod tests {
+    use gpui::size;
+
     use super::*;
+
+    /// The sidebar window follows the scroll: the viewport plus the margin
+    /// on both sides, moved down as the content scrolls up.
+    #[test]
+    fn the_sidebar_window_follows_the_scroll_with_its_margin() {
+        let viewport = Bounds::new(point(px(0.), px(100.)), size(px(300.), px(400.)));
+        // At the top: 50 px of margin above and below the 400 px viewport.
+        let (top, bottom) = sidebar_render_window(viewport, point(px(0.), px(0.)), px(50.));
+        assert_eq!((top, bottom), (px(50.), px(550.)));
+        // Scrolled down 200 px: the window moves with the content.
+        let (top, bottom) = sidebar_render_window(viewport, point(px(0.), px(-200.)), px(50.));
+        assert_eq!((top, bottom), (px(250.), px(750.)));
+    }
+
+    /// A child is rendered when its bounds reach into the window; one that
+    /// only touches an edge belongs to its neighbour.
+    #[test]
+    fn sidebar_children_touching_the_window_edge_are_not_rendered() {
+        let window = (px(100.), px(300.));
+        let at =
+            |top: f32, height: f32| Bounds::new(point(px(0.), px(top)), size(px(100.), px(height)));
+        assert!(child_in_view(at(150., 28.), window));
+        // Spans an edge.
+        assert!(child_in_view(at(50., 200.), window));
+        assert!(child_in_view(at(250., 100.), window));
+        // Ends exactly at the top edge, starts exactly at the bottom.
+        assert!(!child_in_view(at(0., 100.), window));
+        assert!(!child_in_view(at(300., 28.), window));
+        assert!(!child_in_view(at(500., 28.), window));
+    }
 
     /// The traffic lights are where they always were at scale 1, centered
     /// in a smaller title bar, and inside the native title bar at every
