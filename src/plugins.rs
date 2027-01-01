@@ -1467,6 +1467,18 @@ pub fn display_keys(keys: &str) -> String {
                     "ctrl" => "⌃".to_string(),
                     "enter" => "↩".to_string(),
                     "space" => "Space".to_string(),
+                    "escape" => "Esc".to_string(),
+                    "tab" => "Tab".to_string(),
+                    "backspace" => "⌫".to_string(),
+                    "delete" => "⌦".to_string(),
+                    "up" => "↑".to_string(),
+                    "down" => "↓".to_string(),
+                    "left" => "←".to_string(),
+                    "right" => "→".to_string(),
+                    "pageup" => "PgUp".to_string(),
+                    "pagedown" => "PgDn".to_string(),
+                    "home" => "Home".to_string(),
+                    "end" => "End".to_string(),
                     key => key.to_uppercase(),
                 })
                 .collect::<String>()
@@ -1542,5 +1554,9 @@ mod tests {
     #[test]
     fn keys_are_displayed_like_macos() {
         assert_eq!(display_keys("cmd-shift-d"), "⌘⇧D");
+        assert_eq!(display_keys("cmd-alt-left"), "⌘⌥←");
+        assert_eq!(display_keys("cmd-shift-]"), "⌘⇧]");
+        assert_eq!(display_keys("escape"), "Esc");
+        assert_eq!(display_keys("ctrl-`"), "⌃`");
     }
 }
