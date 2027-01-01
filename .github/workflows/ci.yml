@@ -24,6 +24,9 @@ jobs:
         run: script/linux-deps.sh
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Pull requests read the cache of main; one each would push out others.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -48,15 +51,7 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Cache cargo-about
-        id: cargo-about-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cargo-about*
-          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
-
       - name: Install cargo-about
-        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       - name: Build the tarball

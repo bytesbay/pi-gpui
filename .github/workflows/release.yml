@@ -52,16 +52,8 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Cache cargo-about
-        id: cargo-about-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cargo-about*
-          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install cargo-about
       # Writes THIRD_PARTY_LICENSES.txt into the build (script/third-party-licenses.sh).
-        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+      - name: Install cargo-about
         run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       # The Developer ID certificate goes into a throwaway keychain that only
@@ -156,11 +148,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # Saved by ci-macos.yml on main; building it here takes 5 to 7 minutes.
       - name: Cache cargo-about
         id: cargo-about-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-about*
+          path: ~/.cargo/bin/cargo-about
           key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-about
@@ -246,16 +239,8 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Cache cargo-about
-        id: cargo-about-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cargo-about*
-          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install cargo-about
       # Writes THIRD_PARTY_LICENSES.txt into the build (script/third-party-licenses.sh).
-        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+      - name: Install cargo-about
         run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       - uses: actions/download-artifact@v4
@@ -295,16 +280,8 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Cache cargo-about
-        id: cargo-about-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cargo-about*
-          key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install cargo-about
       # Writes THIRD_PARTY_LICENSES.txt into the build (script/third-party-licenses.sh).
-        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+      - name: Install cargo-about
         run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       - uses: actions/download-artifact@v4

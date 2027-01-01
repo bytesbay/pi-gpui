@@ -32,11 +32,14 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # For the Intel Mac job of a release: it can read only what main has cached,
+      # and its own rust-cache never survives to the next release.
       - name: Cache cargo-about
         id: cargo-about-cache
+        if: matrix.runner == 'macos-15-intel'
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-about*
+          path: ~/.cargo/bin/cargo-about
           key: cargo-about-0.9.3-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-about
