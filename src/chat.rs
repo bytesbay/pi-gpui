@@ -5943,46 +5943,30 @@ impl Render for ChatView {
                     let tip = |key: &'static str, text: String| {
                         h_flex()
                             .gap(px(8.))
-                            .child(KeyHint::new(key))
-                            .child(Label::new(text).size(LabelSize::XSmall).color(Color::Muted))
+                            .child(
+                                h_flex()
+                                    .w(ui_px(20., cx))
+                                    .justify_center()
+                                    .child(KeyHint::new(key)),
+                            )
+                            .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
                     };
                     v_flex()
                         .items_center()
-                        .gap(px(12.))
-                        .max_w(px(420.))
-                        .p(px(28.))
-                        .rounded(px(14.))
-                        .border_1()
-                        .border_color(colors.border_variant)
-                        .bg(colors.elevated_surface_background)
-                        .shadow_md()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(ui_px(48., cx))
-                                .rounded(px(12.))
-                                .bg(colors.info_background)
-                                .child(
-                                    Icon::new(IconName::Sparkle)
-                                        .size(IconSize::Large)
-                                        .color(Color::Accent),
-                                ),
-                        )
-                        .child(Label::new(t!("chat-ready")).weight(FontWeight::MEDIUM))
+                        .gap(px(8.))
+                        .children(crate::ui::app_mark(window, cx))
                         .child(
                             Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
-                                .size(LabelSize::Small)
-                                .color(Color::Placeholder),
+                                .color(Color::Muted),
                         )
-                        .child(div().w_full().h(px(1.)).bg(colors.border_variant))
                         .child(
                             v_flex()
+                                .pt(px(10.))
                                 .items_start()
                                 .gap(px(6.))
                                 .child(tip("@", t!("chat-empty-mention")))
                                 .child(tip("/", t!("chat-empty-slash")))
+                                .child(tip("&", t!("chat-empty-session")))
                                 .child(tip("!", t!("chat-empty-shell"))),
                         )
                 }
@@ -5990,6 +5974,8 @@ impl Render for ChatView {
             };
             div()
                 .flex_1()
+                .min_h(px(0.))
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .justify_center()

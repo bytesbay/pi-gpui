@@ -303,11 +303,11 @@ chat-compact-context = 压缩上下文
 chat-attach-files = 附加文件或文件夹
 chat-attach-prompt = 附加
 chat-loading-session-history = 正在加载会话历史…
-chat-ready = 就绪
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = 在下方描述任务，按 { $key } 发送给 pi。
-chat-empty-mention = 选择要提及的文件或文件夹
-chat-empty-slash = 选择命令或技能
+chat-empty-mention = 提及文件或文件夹
+chat-empty-slash = 命令和技能
+chat-empty-session = 引用其他会话
 chat-empty-shell = 运行 shell 命令
 chat-jump-to-latest = 回到底部
 chat-provider-error = 提供商出错

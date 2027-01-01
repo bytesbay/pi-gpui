@@ -320,13 +320,13 @@ chat-compact-context = Сціснуць кантэкст
 chat-attach-files = Прымацаваць файлы або папкі
 chat-attach-prompt = Прымацаваць
 chat-loading-session-history = Загрузка гісторыі сесіі…
-chat-ready = Гатова
 chat-jump-to-latest = У канец
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Апішыце задачу ніжэй. { $key } адправіць яе pi.
-chat-empty-mention = Выберыце файл або папку для згадкі
-chat-empty-slash = Выберыце каманду або навык
-chat-empty-shell = Запусціце каманду абалонкі
+chat-empty-mention = Згадаць файл або папку
+chat-empty-slash = Каманды і навыкі
+chat-empty-session = Спаслацца на іншую сесію
+chat-empty-shell = Выканаць каманду ў абалонцы
 chat-provider-error = Памылка правайдара
 chat-response-interrupted = Адказ перарваны.
 chat-hide-output = Схаваць вывад

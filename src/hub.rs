@@ -3259,12 +3259,13 @@ impl HubView {
         split: Split,
         notice: Option<AnyElement>,
         viewport_width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if split == Split::Second && !self.is_split() {
             return None;
         }
-        let body = self.render_shown_tab(split, cx);
+        let body = self.render_shown_tab(split, window, cx);
         let content = v_flex()
             // Also keeps the element ids of the two splits apart.
             .id(match split {
@@ -3315,7 +3316,12 @@ impl HubView {
 
     /// Cached: sidebar ticks and hub updates reuse a tab's last frame unless
     /// the tab itself was notified.
-    fn render_shown_tab(&mut self, split: Split, cx: &mut Context<Self>) -> AnyElement {
+    fn render_shown_tab(
+        &mut self,
+        split: Split,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let cached = |view: AnyView| {
             div()
                 .flex_1()
@@ -3341,7 +3347,7 @@ impl HubView {
                 _ => None,
             },
         };
-        shown.unwrap_or_else(|| self.render_placeholder(cx).into_any_element())
+        shown.unwrap_or_else(|| self.render_placeholder(window, cx).into_any_element())
     }
 
     /// Takes a tab dragged over the content of a split: into this split, or
@@ -7313,97 +7319,45 @@ impl HubView {
         }
     }
 
-    fn render_placeholder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_placeholder(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let no_workspaces = self.workspaces.is_empty();
-        let colors = cx.theme().colors.clone();
-        let tip = |key: &'static str, text: String| {
-            h_flex()
-                .gap(px(8.))
-                .child(KeyHint::new(key))
-                .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
-        };
         v_flex()
             .flex_1()
             .items_center()
             .justify_center()
-            .px(px(24.))
+            .gap(px(10.))
+            .children(crate::ui::app_mark(window, cx))
             .child(
-                v_flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .max_w(px(420.))
-                    .p(px(28.))
-                    .rounded(px(14.))
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_md()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(ui_px(48., cx))
-                            .rounded(px(12.))
-                            .bg(colors.info_background)
-                            .child(
-                                Icon::new(if no_workspaces {
-                                    IconName::Folder
-                                } else {
-                                    IconName::Sparkle
-                                })
-                                .size(IconSize::Large)
-                                .color(Color::Accent),
-                            ),
-                    )
-                    .child(
-                        Label::new(if no_workspaces {
-                            t!("hub-empty-no-projects")
-                        } else {
-                            t!("hub-empty-no-session")
-                        })
-                        .weight(FontWeight::MEDIUM),
-                    )
-                    .child(if no_workspaces {
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("placeholder-add-workspace", t!("hub-add-project"))
-                                    .icon(IconName::Plus)
-                                    .style(ButtonStyle::Filled)
-                                    .size(ButtonSize::Medium)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.prompt_add_workspace(&AddWorkspace, window, cx)
-                                    })),
-                            )
-                            .child(KeyHint::new("⌘O"))
-                            .into_any_element()
-                    } else {
-                        v_flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .child(
-                                        Label::new(t!("hub-new-session"))
-                                            .size(LabelSize::Small)
-                                            .color(Color::Placeholder),
-                                    )
-                                    .child(KeyHint::new("⌘N")),
-                            )
-                            .child(div().w_full().h(px(1.)).bg(colors.border_variant))
-                            .child(
-                                v_flex()
-                                    .items_start()
-                                    .gap(px(6.))
-                                    .child(tip("@", t!("chat-empty-mention")))
-                                    .child(tip("/", t!("chat-empty-slash")))
-                                    .child(tip("!", t!("chat-empty-shell"))),
-                            )
-                            .into_any_element()
-                    }),
+                Label::new(if no_workspaces {
+                    t!("hub-empty-no-projects")
+                } else {
+                    t!("hub-empty-no-session")
+                })
+                .color(Color::Muted),
             )
+            .child(if no_workspaces {
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("placeholder-add-workspace", t!("hub-add-project"))
+                            .icon(IconName::Plus)
+                            .style(ButtonStyle::Filled)
+                            .size(ButtonSize::Medium)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.prompt_add_workspace(&AddWorkspace, window, cx)
+                            })),
+                    )
+                    .child(KeyHint::new("⌘O"))
+            } else {
+                h_flex()
+                    .gap(px(6.))
+                    .child(
+                        Label::new(t!("hub-new-session"))
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder),
+                    )
+                    .child(KeyHint::new("⌘N"))
+            })
     }
 }
 
@@ -7498,8 +7452,8 @@ impl Render for HubView {
         }
 
         let notice = notice.map(|notice| notice.into_any_element());
-        let first_split = self.render_split(Split::First, notice, viewport_width, cx);
-        let second_split = self.render_split(Split::Second, None, viewport_width, cx);
+        let first_split = self.render_split(Split::First, notice, viewport_width, window, cx);
+        let second_split = self.render_split(Split::Second, None, viewport_width, window, cx);
         let status_bar = self.render_status_bar(corners, cx);
         let mut dock_corners = corners;
         if status_bar.is_some() {

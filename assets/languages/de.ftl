@@ -316,11 +316,11 @@ chat-compact-context = Kontext komprimieren
 chat-attach-files = Dateien oder Ordner anhängen
 chat-attach-prompt = Anhängen
 chat-loading-session-history = Sitzungsverlauf wird geladen…
-chat-ready = Bereit
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Unten eine Aufgabe beschreiben. { $key } sendet sie an pi.
-chat-empty-mention = Datei oder Ordner zum Erwähnen auswählen
-chat-empty-slash = Kommando oder Skill auswählen
+chat-empty-mention = Datei oder Ordner erwähnen
+chat-empty-slash = Kommandos und Skills
+chat-empty-session = Auf eine andere Sitzung verweisen
 chat-empty-shell = Shell-Befehl ausführen
 chat-jump-to-latest = Nach unten springen
 chat-provider-error = Provider-Fehler
