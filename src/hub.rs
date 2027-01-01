@@ -793,6 +793,15 @@ impl HubView {
                     // The choice of two columns saves the state right after.
                     cx.notify();
                 }
+                DiffEvent::OpenFile { path, line } => {
+                    let project = panel.read(cx).workspace().map(Path::to_path_buf);
+                    this.open_file(path.clone(), project, cx);
+                    if let Some(line) = *line
+                        && let Some(tab) = this.file_tabs.iter().find(|tab| tab.path == *path)
+                    {
+                        tab.view.update(cx, |view, cx| view.go_to_line(line, cx));
+                    }
+                }
             },
         )
         .detach();
