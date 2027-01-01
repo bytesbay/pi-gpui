@@ -781,6 +781,11 @@ pub struct ChatView {
     /// What the text in the composer is kept for (see `drafts`).
     draft_owner: drafts::Owner,
     session_name: Option<String>,
+    /// The title of the session file, as the sidebar's scan named it: a
+    /// fallback so a session's row keeps one title open and closed. After
+    /// compactions pi's view of the conversation can start at a different
+    /// first message than the file does.
+    file_title: Option<String>,
     installation: Installation,
     connection: Connection,
     /// The connection to the machine of this session is gone, and why; pi
@@ -1086,6 +1091,7 @@ impl ChatView {
             draft_owner,
             session_file,
             session_name: None,
+            file_title: None,
             installation,
             connection: Connection::Failed(String::new()),
             loading_history: false,
@@ -1508,19 +1514,20 @@ impl ChatView {
     }
 
     pub fn title(&self) -> String {
-        if let Some(name) = &self.session_name {
-            return name.clone();
+        chat_title(
+            self.session_name.as_ref(),
+            self.file_title.as_ref(),
+            &self.rows,
+        )
+    }
+
+    /// The title of the session file, as the sidebar's scan named it. Set
+    /// when a session opens, so its row keeps one title open and closed.
+    pub fn set_file_title(&mut self, title: String, cx: &mut Context<Self>) {
+        if self.file_title.as_deref() != Some(title.as_str()) {
+            self.file_title = Some(title);
+            cx.notify();
         }
-        self.rows
-            .iter()
-            .find_map(|row| match row {
-                Row::User { text, .. } => Some(sessions::one_line(
-                    &attachments::display_text(&sessions::typed_text(text)),
-                    80,
-                )),
-                _ => None,
-            })
-            .unwrap_or_else(|| t!("chat-new-session"))
     }
 
     /// Starts a fresh pi for the same session, so it picks up updated pi,
@@ -6270,6 +6277,30 @@ fn format_time(at: i64, full: bool) -> String {
     }
 }
 
+/// The title of a chat: the name pi reports, then the title of the session
+/// file, then the first user message, then the placeholder. The file's title
+/// comes before the transcript's first message on purpose: after
+/// compactions, pi's view of the conversation can start at a different
+/// message than the file does, and the sidebar would show two titles for one
+/// session, open and closed.
+fn chat_title(session_name: Option<&String>, file_title: Option<&String>, rows: &[Row]) -> String {
+    if let Some(name) = session_name {
+        return name.clone();
+    }
+    if let Some(title) = file_title {
+        return title.clone();
+    }
+    rows.iter()
+        .find_map(|row| match row {
+            Row::User { text, .. } => Some(sessions::one_line(
+                &attachments::display_text(&sessions::typed_text(text)),
+                80,
+            )),
+            _ => None,
+        })
+        .unwrap_or_else(|| t!("chat-new-session"))
+}
+
 /// Rebuilds rows from `get_messages`. Tool calls come from the assistant's
 /// `toolCall` blocks and are completed by the matching `toolResult` message,
 /// the same shape the live stream produces from `tool_execution_*` events.
@@ -6984,6 +7015,44 @@ fn attach_prompt_options(directories_only: bool, prompt: String) -> gpui::PathPr
 
 #[cfg(test)]
 mod tests {
+    /// One session, one title: a name pi reports, then the session file's
+    /// title, then the first message. After compactions pi's view can start
+    /// at a different message than the file does; the file's title keeps the
+    /// sidebar row the same while the session opens and after it loaded.
+    #[test]
+    fn the_title_does_not_change_when_a_session_opens() {
+        let user = |text: &str| Row::User {
+            at: None,
+            text: SharedString::from(text.to_string()),
+            steering: false,
+            images: Vec::new(),
+        };
+        let rows = [user("the first message"), user("a later one")];
+        // A name pi reports wins.
+        assert_eq!(
+            chat_title(Some(&"Refactoring".to_string()), None, &rows),
+            "Refactoring"
+        );
+        // Without a name, the session file's title.
+        assert_eq!(
+            chat_title(None, Some(&"the first message".to_string()), &rows),
+            "the first message"
+        );
+        // The file's title stands even when pi's loaded view starts elsewhere,
+        // as it does after a compaction.
+        assert_eq!(
+            chat_title(
+                None,
+                Some(&"# story: e82s02".to_string()),
+                &[user("after the compaction")],
+            ),
+            "# story: e82s02"
+        );
+        // Nothing named: the first message, then the placeholder.
+        assert_eq!(chat_title(None, None, &rows), "the first message");
+        assert_eq!(chat_title(None, None, &[]), t!("chat-new-session"));
+    }
+
     /// At scale 1 the padding is 28 px and the buttons stand at (-26, 0),
     /// or (-26, -8) when there are two, as they always did. At 2 the button
     /// is 36 px: with the fixed padding it covered 10 px of the message.
