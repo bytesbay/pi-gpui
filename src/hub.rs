@@ -1962,7 +1962,46 @@ impl HubView {
             .take_if(|(file, _)| session.as_deref() == Some(file.as_path()))
             .map(|(_, line)| line);
         let is_new = session.is_none();
+        // The title the sidebar's scan gave this session, so opening it does
+        // not change its row: after compactions, pi's view of the conversation
+        // can start at a different first message than the file does.
+        let listed_title = if is_new {
+            None
+        } else {
+            let file = session.as_deref().expect("a session to open");
+            self.entry_mut(workspace).and_then(|entry| {
+                entry
+                    .sessions
+                    .iter()
+                    .find(|summary| summary.path.as_path() == file)
+                    .map(|summary| summary.title.clone())
+            })
+        };
+        // Not in the list — a link or a plugin opened it; the title comes from
+        // a read of the file, off the main thread.
+        let scan_file = if is_new || listed_title.is_some() {
+            None
+        } else {
+            session.clone()
+        };
         let view = cx.new(|cx| ChatView::new(workspace_path, session, installation, plugins, cx));
+        if let Some(title) = listed_title {
+            view.update(cx, |view, cx| view.set_file_title(title, cx));
+        } else if let Some(file) = scan_file {
+            let scan = cx.background_spawn({
+                let workspace = workspace.to_path_buf();
+                async move { sessions::session_title(&file, &workspace) }
+            });
+            let view_for_title = view.clone();
+            cx.spawn(async move |_, cx| {
+                if let Some(title) = scan.await {
+                    view_for_title
+                        .update(cx, |view, cx| view.set_file_title(title, cx))
+                        .ok();
+                }
+            })
+            .detach();
+        }
         // Not into a session a plugin opens in the background: the user would
         // not see where the text went.
         if is_new && activate {
