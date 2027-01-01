@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::i18n::text;
+use crate::keys;
 use crate::plugins::display_keys;
 use crate::ui::prelude::*;
 
@@ -234,7 +235,7 @@ impl HubView {
                             .border_color(colors.border_variant)
                             .child(Label::new(t!("shortcuts-title")).weight(FontWeight::MEDIUM))
                             .child(div().flex_1())
-                            .child(KeyHint::new(display_keys("escape"))),
+                            .child(KeyHint::new(keys::label(&display_keys("escape")))),
                     )
                     .child(
                         v_flex()
@@ -267,8 +268,10 @@ impl HubView {
                                                 )
                                                 .child(div().flex_1())
                                                 .child(h_flex().gap(px(4.)).children(
-                                                    row.keys.split_whitespace().map(|keys| {
-                                                        KeyHint::new(display_keys(keys))
+                                                    row.keys.split_whitespace().map(|keys_name| {
+                                                        KeyHint::new(keys::label(&display_keys(
+                                                            keys_name,
+                                                        )))
                                                     }),
                                                 ))
                                         },
