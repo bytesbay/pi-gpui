@@ -68,6 +68,7 @@ actions!(
         PreviousTab,
         MoveFocusLeft,
         MoveFocusRight,
+        CloseAllTabs,
         ReloadSessions,
         ReloadAllSessions,
         SearchSessions,
@@ -250,6 +251,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             &crate::keys::binding("cmd-t"),
             ToggleTasks,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-w"),
+            CloseAllTabs,
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
@@ -4992,6 +4998,14 @@ impl HubView {
         })
     }
 
+    /// ⌘⇧W: every tab of both splits, after asking about what would be lost.
+    fn close_all_tabs(&mut self, _: &CloseAllTabs, window: &mut Window, cx: &mut Context<Self>) {
+        if self.all_tabs().is_empty() {
+            return;
+        }
+        self.confirm_close_all(window, cx);
+    }
+
     /// Closes every tab of both splits. Everything that would be lost is asked
     /// about first, one question after the other; Cancel in any keeps all tabs.
     fn confirm_close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7756,6 +7770,7 @@ impl Render for HubView {
                 .on_action(cx.listener(|this, _: &MoveFocusRight, window, cx| {
                     this.move_focus(false, window, cx)
                 }))
+                .on_action(cx.listener(Self::close_all_tabs))
                 .on_action(cx.listener(Self::reload_sessions))
                 .on_action(cx.listener(Self::reload_all_sessions))
                 .on_action(cx.listener(|this, _: &IncreaseTextSize, _, cx| {

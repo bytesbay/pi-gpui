@@ -308,6 +308,7 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-new-session"), hub::NewChat),
                 MenuItem::action(t!("menu-new-terminal"), hub::NewTerminal),
                 MenuItem::action(t!("menu-close-session"), hub::CloseChat),
+                MenuItem::action(t!("hub-close-all-tabs"), hub::CloseAllTabs),
                 MenuItem::action(t!("menu-reload-sessions"), hub::ReloadSessions),
                 MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadAllSessions),
                 MenuItem::action(t!("menu-add-project"), hub::AddWorkspace),
