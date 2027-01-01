@@ -85,6 +85,11 @@ mod tests {
             "ButtonSize::height; tested in button.rs",
         ),
         (
+            "src/hub.rs",
+            ".h(bounds.size.height)",
+            "the sidebar spacer: the workspace's measured height, already scaled",
+        ),
+        (
             "src/text_input.rs",
             ".text_size(font_size)",
             "ui_px, or the code editor with buffer_font_size",
