@@ -63,6 +63,8 @@ actions!(
         ToggleRightDock,
         ToggleFiles,
         ToggleChanges,
+        NextTab,
+        PreviousTab,
         ReloadSessions,
         ReloadAllSessions,
         SearchSessions,
@@ -208,6 +210,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-f"),
             SearchSessions,
+            Some(KEY_CONTEXT),
+        ),
+        // Rotating through the tabs, as browsers and Safari do.
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-]"),
+            NextTab,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-["),
+            PreviousTab,
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
@@ -4407,6 +4420,24 @@ impl HubView {
         }
     }
 
+    /// ⌘⇧] and ⌘⇧[: the next or previous tab of the split with the keyboard,
+    /// around its ends.
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let split = self.splits.focused();
+        let tabs = self.tabs(split);
+        if tabs.len() < 2 {
+            return;
+        }
+        let at = self
+            .splits
+            .front(split)
+            .and_then(|front| tabs.iter().position(|tab| tab == front))
+            .unwrap_or(0);
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        let next = tabs[(at + step) % tabs.len()].clone();
+        self.activate_tab(&next, window, cx);
+    }
+
     fn render_session_row(&self, row: SessionRow, cx: &mut Context<Self>) -> AnyElement {
         let is_active = row
             .open_chat
@@ -7584,6 +7615,12 @@ impl Render for HubView {
                 .on_action(cx.listener(Self::toggle_right_dock))
                 .on_action(cx.listener(Self::toggle_files))
                 .on_action(cx.listener(Self::toggle_changes))
+                .on_action(
+                    cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(true, window, cx)),
+                )
+                .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                    this.cycle_tab(false, window, cx)
+                }))
                 .on_action(cx.listener(Self::reload_sessions))
                 .on_action(cx.listener(Self::reload_all_sessions))
                 .on_action(cx.listener(|this, _: &IncreaseTextSize, _, cx| {
