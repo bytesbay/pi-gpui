@@ -247,6 +247,10 @@ impl HubView {
                             .py(px(10.))
                             .gap(px(12.))
                             .children(GUIDE.iter().enumerate().map(|(position, section)| {
+                                // Rows are numbered across the whole guide, so
+                                // that no two of them share an id.
+                                let first_row: usize =
+                                    GUIDE[..position].iter().map(|s| s.rows.len()).sum();
                                 v_flex()
                                     .id(("shortcut-section", position))
                                     .gap(px(3.))
@@ -259,7 +263,7 @@ impl HubView {
                                     .children(section.rows.iter().enumerate().map(
                                         |(index, row)| {
                                             h_flex()
-                                                .id(("shortcut-row", index))
+                                                .id(("shortcut-row", first_row + index))
                                                 .py(px(2.))
                                                 .gap(px(8.))
                                                 .child(
