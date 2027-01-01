@@ -69,6 +69,8 @@ actions!(
         MoveFocusLeft,
         MoveFocusRight,
         CloseAllTabs,
+        ShowShortcuts,
+        CloseShortcuts,
         ReloadSessions,
         ReloadAllSessions,
         SearchSessions,
@@ -90,6 +92,7 @@ mod notify;
 mod remote_setups;
 mod search;
 mod setups_page;
+mod shortcut_guide;
 mod splits;
 mod status_bar;
 
@@ -258,6 +261,11 @@ pub fn bind_keys(cx: &mut App) {
             CloseAllTabs,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-/"),
+            ShowShortcuts,
+            Some(KEY_CONTEXT),
+        ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("alt-cmd-c"),
@@ -289,6 +297,12 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         )
     }));
+    // Escape closes the shortcuts guide; the hub's own Escape cancels a run.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        CloseShortcuts,
+        Some(shortcut_guide::CONTEXT),
+    )]);
 }
 
 enum InstallationState {
@@ -633,6 +647,9 @@ pub struct HubView {
     dock_focus: [FocusHandle; 2],
     /// The keyboard is about to move to this pane, once it is on screen.
     focus_pending: Option<FocusPane>,
+    /// The keyboard shortcuts guide (⌘/) is open.
+    shortcuts_open: bool,
+    shortcuts_focus: FocusHandle,
     /// Width the second split was dragged to, in pixels; `None` shares the
     /// room beside the docks equally.
     split_width: Option<f32>,
@@ -975,6 +992,8 @@ impl HubView {
             focus_handle: cx.focus_handle(),
             dock_focus,
             focus_pending: None,
+            shortcuts_open: false,
+            shortcuts_focus: cx.focus_handle(),
             plugins,
             _plugin_subscriptions: plugin_subscriptions,
             _popup_keys: popup_keys,
@@ -4133,6 +4152,25 @@ impl HubView {
         // A dock that was just opened has no place in the focus tree yet;
         // the keyboard goes there in the next render.
         self.focus_pending = Some(target);
+        cx.notify();
+    }
+
+    /// ⌘/: every shortcut the app has, by area.
+    fn show_shortcuts(&mut self, _: &ShowShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_open {
+            return;
+        }
+        self.shortcuts_open = true;
+        window.focus(&self.shortcuts_focus);
+        cx.notify();
+    }
+
+    fn close_shortcuts(&mut self, _: &CloseShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shortcuts_open {
+            return;
+        }
+        self.shortcuts_open = false;
+        window.focus(&self.focus_handle);
         cx.notify();
     }
 
@@ -7771,6 +7809,8 @@ impl Render for HubView {
                     this.move_focus(false, window, cx)
                 }))
                 .on_action(cx.listener(Self::close_all_tabs))
+                .on_action(cx.listener(Self::show_shortcuts))
+                .on_action(cx.listener(Self::close_shortcuts))
                 .on_action(cx.listener(Self::reload_sessions))
                 .on_action(cx.listener(Self::reload_all_sessions))
                 .on_action(cx.listener(|this, _: &IncreaseTextSize, _, cx| {
@@ -7885,6 +7925,10 @@ impl Render for HubView {
                 .children(
                     self.app_menu
                         .map(|position| self.render_app_menu(position, cx)),
+                )
+                .children(
+                    self.shortcuts_open
+                        .then(|| self.render_shortcut_guide(window, cx)),
                 )
                 .children(self.render_folder_picker(cx));
         crate::window_frame::decorate(content, window, cx)

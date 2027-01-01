@@ -51,6 +51,7 @@ menu-enter-full-screen = Vollbild aktivieren
 menu-window = Fenster
 menu-minimize = Minimieren
 menu-zoom = Zoomen
+menu-help = Hilfe
 
 ## The title bar
 
@@ -1155,3 +1156,21 @@ config-reload = { $count ->
     [one] { $count } Sitzung neu laden
    *[other] { $count } Sitzungen neu laden
 }
+
+shortcuts-title = Tastaturkürzel
+shortcuts-section-general = Allgemein
+shortcuts-section-tabs = Tabs
+shortcuts-section-panes = Bereiche
+shortcuts-section-chat = Chat
+shortcuts-section-find = Suchen
+shortcuts-section-terminal = Terminal
+shortcuts-text-size = Textgröße
+shortcuts-next-tab = Nächster Tab
+shortcuts-previous-tab = Vorheriger Tab
+shortcuts-select-tab = Zu Tab 1–9
+shortcuts-move-focus-left = Fokus nach links
+shortcuts-move-focus-right = Fokus nach rechts
+shortcuts-send-message = Nachricht senden
+shortcuts-cancel-run = Lauf abbrechen
+shortcuts-jump-to-top = Nach oben springen
+shortcuts-add-to-message = Auswahl zur Nachricht hinzufügen

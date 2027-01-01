@@ -51,6 +51,7 @@ menu-enter-full-screen = Plein écran
 menu-window = Fenêtre
 menu-minimize = Réduire
 menu-zoom = Zoom
+menu-help = Aide
 
 ## The title bar
 
@@ -1157,3 +1158,21 @@ config-reload = { $count ->
     [one] Recharger { $count } session
    *[other] Recharger { $count } sessions
 }
+
+shortcuts-title = Raccourcis clavier
+shortcuts-section-general = Général
+shortcuts-section-tabs = Onglets
+shortcuts-section-panes = Panneaux
+shortcuts-section-chat = Chat
+shortcuts-section-find = Rechercher
+shortcuts-section-terminal = Terminal
+shortcuts-text-size = Taille du texte
+shortcuts-next-tab = Onglet suivant
+shortcuts-previous-tab = Onglet précédent
+shortcuts-select-tab = Aller à l’onglet 1–9
+shortcuts-move-focus-left = Déplacer le focus à gauche
+shortcuts-move-focus-right = Déplacer le focus à droite
+shortcuts-send-message = Envoyer le message
+shortcuts-cancel-run = Annuler l’exécution
+shortcuts-jump-to-top = Aller au début
+shortcuts-add-to-message = Ajouter la sélection au message

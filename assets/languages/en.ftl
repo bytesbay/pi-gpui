@@ -62,6 +62,7 @@ menu-enter-full-screen = Enter Full Screen
 menu-window = Window
 menu-minimize = Minimize
 menu-zoom = Zoom
+menu-help = Help
 
 ## The title bar
 
@@ -1166,3 +1167,22 @@ config-reload = { $count ->
     [one] Reload { $count } session
    *[other] Reload { $count } sessions
 }
+
+# The keyboard shortcuts guide (⌘/).
+shortcuts-title = Keyboard Shortcuts
+shortcuts-section-general = General
+shortcuts-section-tabs = Tabs
+shortcuts-section-panes = Panes
+shortcuts-section-chat = Chat
+shortcuts-section-find = Find
+shortcuts-section-terminal = Terminal
+shortcuts-text-size = Text size
+shortcuts-next-tab = Next tab
+shortcuts-previous-tab = Previous tab
+shortcuts-select-tab = Go to tab 1–9
+shortcuts-move-focus-left = Move focus left
+shortcuts-move-focus-right = Move focus right
+shortcuts-send-message = Send message
+shortcuts-cancel-run = Cancel the run
+shortcuts-jump-to-top = Jump to top
+shortcuts-add-to-message = Add the selection to the message

@@ -359,5 +359,9 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-zoom"), hub::Zoom),
             ],
         },
+        Menu {
+            name: t!("menu-help").into(),
+            items: vec![MenuItem::action(t!("shortcuts-title"), hub::ShowShortcuts)],
+        },
     ]
 }

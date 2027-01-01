@@ -51,6 +51,7 @@ menu-enter-full-screen = Перейти в полноэкранный режим
 menu-window = Окно
 menu-minimize = Свернуть
 menu-zoom = Изменить масштаб
+menu-help = Справка
 
 ## The title bar
 
@@ -1170,3 +1171,21 @@ config-reload = { $count ->
     [few] Перезагрузить { $count } сессии
    *[many] Перезагрузить { $count } сессий
 }
+
+shortcuts-title = Сочетания клавиш
+shortcuts-section-general = Общие
+shortcuts-section-tabs = Вкладки
+shortcuts-section-panes = Панели
+shortcuts-section-chat = Чат
+shortcuts-section-find = Поиск
+shortcuts-section-terminal = Терминал
+shortcuts-text-size = Размер текста
+shortcuts-next-tab = Следующая вкладка
+shortcuts-previous-tab = Предыдущая вкладка
+shortcuts-select-tab = К вкладке 1–9
+shortcuts-move-focus-left = Перевести фокус влево
+shortcuts-move-focus-right = Перевести фокус вправо
+shortcuts-send-message = Отправить сообщение
+shortcuts-cancel-run = Отменить выполнение
+shortcuts-jump-to-top = К началу
+shortcuts-add-to-message = Добавить выделение к сообщению
