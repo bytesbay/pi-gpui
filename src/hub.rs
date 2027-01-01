@@ -4158,6 +4158,8 @@ impl HubView {
     /// ⌘/: every shortcut the app has, by area.
     fn show_shortcuts(&mut self, _: &ShowShortcuts, window: &mut Window, cx: &mut Context<Self>) {
         if self.shortcuts_open {
+            // ⌘/ again closes the guide, as Escape does.
+            self.close_shortcuts(&CloseShortcuts, window, cx);
             return;
         }
         self.shortcuts_open = true;
