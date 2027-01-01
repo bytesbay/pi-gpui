@@ -8,9 +8,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight, Global,
-    HighlightStyle, Hsla, KeyBinding, ScrollHandle, SharedString, StyledText, Subscription, Task,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, Focusable, FontWeight,
+    Global, HighlightStyle, Hsla, KeyBinding, ScrollHandle, SharedString, StyledText, Subscription,
+    Task, Window, div, px,
 };
 
 use crate::chat::Submit;
@@ -46,6 +46,8 @@ pub enum DiffEvent {
     SendReview(String),
     /// Two columns were chosen in a panel too narrow for them.
     Widen { window_width: f32 },
+    /// Open a changed file in a file tab, optionally jumping to a 1-based line.
+    OpenFile { path: PathBuf, line: Option<u32> },
 }
 
 /// Whether the changes show in two columns when there is room, for the whole
@@ -247,6 +249,22 @@ impl FileDiff {
             patch.push('\n');
         }
         Some(patch)
+    }
+
+    /// The 1-based line in the working-tree file to jump to when opening this
+    /// diff from its file header, or `None` to open at the top.
+    fn first_changed_line(&self) -> Option<u32> {
+        if matches!(
+            self.status,
+            FileStatus::Added | FileStatus::Deleted | FileStatus::Untracked
+        ) {
+            return None;
+        }
+        self.lines
+            .iter()
+            .find(|line| matches!(line.kind, LineKind::Added | LineKind::Removed))
+            .and_then(|line| line.new_line)
+            .or_else(|| self.lines.iter().find_map(|line| line.new_line))
     }
 }
 
@@ -681,6 +699,7 @@ impl DiffPanel {
             t!("changes-stage")
         };
         let always_show_stage = file.hunk_patch(0).is_none();
+        let can_open = file.status != FileStatus::Deleted;
 
         let header = h_flex()
             .group(FILE_GROUP)
@@ -779,6 +798,35 @@ impl DiffPanel {
                         )
                     }),
             )
+            .when(can_open, |this| {
+                let open_path = full_path.clone();
+                let open_line = file.first_changed_line();
+                this.child(
+                    div()
+                        .flex_none()
+                        .opacity(0.)
+                        .group_hover(FILE_GROUP, |style| style.opacity(1.))
+                        .child(
+                            IconButton::new(
+                                ElementId::Name(
+                                    format!("diff-open-file:{section_tag}:{}", file.path).into(),
+                                ),
+                                IconName::File,
+                            )
+                            .size(ButtonSize::Compact)
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text(t!("changes-open-file")))
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    cx.emit(DiffEvent::OpenFile {
+                                        path: open_path.clone(),
+                                        line: open_line,
+                                    });
+                                },
+                            )),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex_none()
@@ -807,7 +855,7 @@ impl DiffPanel {
                     ),
             );
 
-        let body = expanded.then(|| self.render_file_lines(file, cx));
+        let body = expanded.then(|| self.render_file_lines(file, &full_path, cx));
         v_flex().child(header).children(body).into_any_element()
     }
 
@@ -992,7 +1040,12 @@ impl DiffPanel {
         )
     }
 
-    fn render_file_lines(&self, file: &FileDiff, cx: &mut Context<Self>) -> AnyElement {
+    fn render_file_lines(
+        &self,
+        file: &FileDiff,
+        full_path: &Path,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let font = Settings::get(cx).buffer_font_family.clone();
         if file.binary {
@@ -1026,6 +1079,8 @@ impl DiffPanel {
         let highlights = line_highlights(&file.path, shown, &texts, &colors.syntax);
         let mut lines: Vec<AnyElement> = Vec::with_capacity(shown.len());
         let path = SharedString::from(file.path.clone());
+        let can_open = file.status != FileStatus::Deleted;
+        let section_tag = if file.staged { "s" } else { "u" };
         let commented = self
             .review_comments
             .iter()
@@ -1037,16 +1092,6 @@ impl DiffPanel {
         } else {
             "diff-line-number"
         };
-        let split_left_prefix = if file.staged {
-            "diff-staged-split-left"
-        } else {
-            "diff-split-left"
-        };
-        let split_right_prefix = if file.staged {
-            "diff-staged-split-right"
-        } else {
-            "diff-split-right"
-        };
         match self.layout(cx) {
             DiffLayout::Unified => {
                 let mut hunk_ix = 0usize;
@@ -1054,11 +1099,19 @@ impl DiffPanel {
                     shown.iter().zip(texts).zip(highlights).enumerate()
                 {
                     if line.kind == LineKind::Hunk {
-                        lines.push(self.render_hunk_row(file, hunk_ix, text, cx));
+                        lines.push(self.render_hunk_row(
+                            file,
+                            full_path,
+                            hunk_ix,
+                            line.new_line,
+                            text,
+                            cx,
+                        ));
                         hunk_ix += 1;
                         continue;
                     }
                     let comment_target = line.comment_target();
+                    let open_line = can_open.then_some(line.new_line).flatten();
                     let (sign, background, text_color) = match line.kind {
                         LineKind::Hunk => unreachable!(),
                         LineKind::Context => (" ", None, colors.text_muted),
@@ -1096,10 +1149,27 @@ impl DiffPanel {
                         )
                         .child(
                             div()
+                                .id(ElementId::Name(
+                                    format!("diff-code:{section_tag}:{}:{line_ix}", file.path)
+                                        .into(),
+                                ))
                                 .flex_1()
                                 .min_w(px(0.))
                                 .pr(px(6.))
                                 .text_color(text_color)
+                                .when_some(open_line, |this, line_no| {
+                                    let open_path = full_path.to_path_buf();
+                                    this.on_click(cx.listener(
+                                        move |_, event: &ClickEvent, _, cx| {
+                                            if event.click_count() >= 2 {
+                                                cx.emit(DiffEvent::OpenFile {
+                                                    path: open_path.clone(),
+                                                    line: Some(line_no),
+                                                });
+                                            }
+                                        },
+                                    ))
+                                })
                                 // Keeps empty lines one line tall.
                                 .child(render_code_text(text, spans)),
                         )
@@ -1117,7 +1187,9 @@ impl DiffPanel {
                         SplitRow::Hunk(line_ix) => {
                             lines.push(self.render_hunk_row(
                                 file,
+                                full_path,
                                 hunk_ix,
+                                shown[line_ix].new_line,
                                 texts[line_ix].clone(),
                                 cx,
                             ));
@@ -1125,23 +1197,23 @@ impl DiffPanel {
                         }
                         SplitRow::Pair { left, right } => {
                             let left_cell = self.render_split_cell(
-                                (split_left_prefix, row_ix).into(),
-                                SPLIT_LEFT_GROUP,
+                                row_ix,
                                 true,
                                 left.map(|ix| {
                                     (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
                                 }),
                                 file,
+                                full_path,
                                 cx,
                             );
                             let right_cell = self.render_split_cell(
-                                (split_right_prefix, row_ix).into(),
-                                SPLIT_RIGHT_GROUP,
+                                row_ix,
                                 false,
                                 right.map(|ix| {
                                     (&shown[ix], texts[ix].as_str(), highlights[ix].as_slice())
                                 }),
                                 file,
+                                full_path,
                                 cx,
                             );
                             lines.push(
@@ -1209,26 +1281,25 @@ impl DiffPanel {
     fn render_hunk_row(
         &self,
         file: &FileDiff,
+        full_path: &Path,
         hunk_ix: usize,
+        hunk_line: Option<u32>,
         text: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let patch = file.hunk_patch(hunk_ix);
         let staged = file.staged;
+        let section_tag = if staged { "s" } else { "u" };
         let label = if staged {
             t!("changes-unstage")
         } else {
             t!("changes-stage")
         };
-        let id = ElementId::Name(
-            format!(
-                "hunk:{}:{}:{hunk_ix}",
-                if staged { "s" } else { "u" },
-                file.path
-            )
-            .into(),
-        );
+        let id = ElementId::Name(format!("hunk:{section_tag}:{}:{hunk_ix}", file.path).into());
+        let open_line = (file.status != FileStatus::Deleted)
+            .then_some(hunk_line)
+            .flatten();
         h_flex()
             .items_center()
             .bg(colors.info_background.opacity(0.5))
@@ -1238,10 +1309,25 @@ impl DiffPanel {
             .gap(px(6.))
             .child(
                 div()
+                    .id(ElementId::Name(
+                        format!("hunk-open:{section_tag}:{}:{hunk_ix}", file.path).into(),
+                    ))
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_hidden()
                     .text_color(colors.text_muted)
+                    .when_some(open_line, |this, line| {
+                        let open_path = full_path.to_path_buf();
+                        this.cursor_pointer()
+                            .hover(|style| style.text_color(colors.text))
+                            .tooltip(Tooltip::text(t!("changes-open-file-at", line = line)))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(DiffEvent::OpenFile {
+                                    path: open_path.clone(),
+                                    line: Some(line),
+                                });
+                            }))
+                    })
                     .child(StyledText::new(text)),
             )
             .when_some(patch, |this, patch| {
@@ -1326,11 +1412,11 @@ impl DiffPanel {
 
     fn render_split_cell(
         &self,
-        id: ElementId,
-        group: &'static str,
+        row_ix: usize,
         is_left: bool,
         cell: Option<(&DiffLine, &str, &[HighlightSpan])>,
         file: &FileDiff,
+        full_path: &Path,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors.clone();
@@ -1343,6 +1429,20 @@ impl DiffPanel {
                 .child(div().flex_1().min_w(px(0.)).child(StyledText::new(" ")))
                 .into_any_element();
         };
+        let group = if is_left {
+            SPLIT_LEFT_GROUP
+        } else {
+            SPLIT_RIGHT_GROUP
+        };
+        let gutter_id: ElementId = match (file.staged, is_left) {
+            (true, true) => ("diff-staged-split-left", row_ix).into(),
+            (true, false) => ("diff-staged-split-right", row_ix).into(),
+            (false, true) => ("diff-split-left", row_ix).into(),
+            (false, false) => ("diff-split-right", row_ix).into(),
+        };
+        let open_line = (file.status != FileStatus::Deleted)
+            .then_some(line.new_line)
+            .flatten();
         let (display_number, comment_target, background, text_color) = match (is_left, line.kind) {
             (true, LineKind::Removed) => (
                 line.old_line,
@@ -1378,7 +1478,7 @@ impl DiffPanel {
             .items_start()
             .when_some(background, |this, background| this.bg(background))
             .child(self.render_line_gutter(
-                id,
+                gutter_id,
                 group,
                 ui_px(30., cx),
                 display_number,
@@ -1387,11 +1487,31 @@ impl DiffPanel {
             ))
             .child(
                 div()
+                    .id(ElementId::Name(
+                        format!(
+                            "diff-split-code:{}:{}:{}:{row_ix}",
+                            if file.staged { "s" } else { "u" },
+                            if is_left { "l" } else { "r" },
+                            file.path
+                        )
+                        .into(),
+                    ))
                     .flex_1()
                     .min_w(px(0.))
                     .pl(px(4.))
                     .pr(px(6.))
                     .text_color(text_color)
+                    .when_some(open_line, |this, line_no| {
+                        let open_path = full_path.to_path_buf();
+                        this.on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                            if event.click_count() >= 2 {
+                                cx.emit(DiffEvent::OpenFile {
+                                    path: open_path.clone(),
+                                    line: Some(line_no),
+                                });
+                            }
+                        }))
+                    })
                     .child(render_code_text(text.to_string(), spans.to_vec())),
             )
             .into_any_element()
@@ -2946,5 +3066,39 @@ Binary files a/logo.png and b/logo.png differ
         // Line 2 of the other section is another line.
         assert!(place.is_at(&staged, (2, CommentSide::New)));
         assert!(!place.is_at(&unstaged, (2, CommentSide::New)));
+    }
+
+    #[test]
+    fn first_changed_line_jumps_to_first_edit_and_skips_new_or_deleted_files() {
+        let modified = parse_diff(
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+             @@ -10,3 +10,4 @@\n ctx1\n ctx2\n+added\n ctx3\n",
+        );
+        assert_eq!(modified[0].lines[0].new_line, Some(10));
+        assert_eq!(modified[0].first_changed_line(), Some(12));
+
+        let deletion_only = parse_diff(
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+             @@ -20,3 +20,2 @@\n ctx\n-gone\n ctx2\n",
+        );
+        assert_eq!(deletion_only[0].first_changed_line(), Some(21));
+
+        let added = parse_diff(
+            "diff --git a/new.rs b/new.rs\nnew file mode 100644\n\
+             --- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,2 @@\n+one\n+two\n",
+        );
+        assert_eq!(added[0].first_changed_line(), None);
+
+        let deleted = parse_diff(
+            "diff --git a/old.rs b/old.rs\ndeleted file mode 100644\n\
+             --- a/old.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-one\n-two\n",
+        );
+        assert_eq!(deleted[0].first_changed_line(), None);
+
+        let renamed = parse_diff(
+            "diff --git a/a.rs b/b.rs\nsimilarity index 100%\n\
+             rename from a.rs\nrename to b.rs\n",
+        );
+        assert_eq!(renamed[0].first_changed_line(), None);
     }
 }
