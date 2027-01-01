@@ -110,6 +110,10 @@ const SPLIT_MIN_WIDTH: f32 = 260.;
 const SPLIT_MAX_WIDTH: f32 = 1200.;
 const MAIN_MIN_WIDTH: f32 = 260.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
+/// Bottom margin of a sidebar workspace block. The off-screen spacer in
+/// `render_workspace_slot` must reserve the same margin, or windowed rows
+/// drift and the scrollbar lies.
+const WORKSPACE_BLOCK_MARGIN: Pixels = px(2.);
 /// How long the first sessions wait for plugin manifests to be read.
 const PLUGIN_LOAD_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Our own title bar replaces the native one (see `main.rs`). This is its
@@ -4120,8 +4124,9 @@ impl HubView {
             // Not measured yet (the first frame), or in view: the rows.
             Some(bounds) if !in_view(child) => div()
                 .h(bounds.size.height)
-                // The block's bottom margin, so the spacer takes its room.
-                .mb(px(2.))
+                // Same bottom margin as the workspace block, so the spacer
+                // takes exactly the room the block would.
+                .mb(WORKSPACE_BLOCK_MARGIN)
                 .into_any_element(),
             _ => self.render_workspace(index, entry, cx),
         }
@@ -4360,7 +4365,7 @@ impl HubView {
         let drop_target = cx.theme().colors.text_accent.opacity(0.12);
         v_flex()
             .id(workspace_id("workspace-block"))
-            .mb(px(2.))
+            .mb(WORKSPACE_BLOCK_MARGIN)
             .rounded(px(5.))
             .drag_over::<DraggedWorkspace>(move |style, dragged, _, _| {
                 if dragged.index == index {
