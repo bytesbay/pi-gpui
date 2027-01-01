@@ -3,7 +3,7 @@
 //! `SyntaxColors`, mapped from TextMate scopes the way editor themes do.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -88,7 +88,7 @@ pub fn highlight_diff(text: &str, colors: &ThemeColors) -> DiffHighlights {
     )
         .hash(&mut hasher);
     let key = hasher.finish();
-    if let Some(cached) = DIFF_CACHE.with(|cache| cache.borrow().get(key)) {
+    if let Some(cached) = DIFF_CACHE.with(|cache| cache.borrow_mut().get(key)) {
         return cached;
     }
     let mut spans = Vec::new();
@@ -153,40 +153,49 @@ pub fn preload() {
     });
 }
 
+/// Keeps the entries read last. While a block streams, each change of it adds
+/// one, so the age of an entry alone says nothing: the finished blocks on
+/// screen are the oldest and are read with every frame.
 struct Cache<T> {
-    entries: HashMap<u64, T>,
-    order: VecDeque<u64>,
+    /// The value and when it was last read or written, in `clock` steps.
+    entries: HashMap<u64, (T, u64)>,
+    clock: u64,
 }
 
 impl<T: Clone> Cache<T> {
-    fn get(&self, key: u64) -> Option<T> {
-        self.entries.get(&key).cloned()
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            clock: 0,
+        }
+    }
+
+    fn get(&mut self, key: u64) -> Option<T> {
+        self.clock += 1;
+        let (value, used) = self.entries.get_mut(&key)?;
+        *used = self.clock;
+        Some(value.clone())
     }
 
     fn insert(&mut self, key: u64, value: T) {
-        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.entries.entry(key) {
-            entry.insert(value);
-            return;
-        }
         if self.entries.len() >= CACHE_LIMIT
-            && let Some(oldest) = self.order.pop_front()
+            && !self.entries.contains_key(&key)
+            && let Some(unused) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| *key)
         {
-            self.entries.remove(&oldest);
+            self.entries.remove(&unused);
         }
-        self.order.push_back(key);
-        self.entries.insert(key, value);
+        self.clock += 1;
+        self.entries.insert(key, (value, self.clock));
     }
 }
 
 thread_local! {
-    static CACHE: RefCell<Cache<Highlights>> = RefCell::new(Cache {
-        entries: HashMap::new(),
-        order: VecDeque::new(),
-    });
-    static DIFF_CACHE: RefCell<Cache<DiffHighlights>> = RefCell::new(Cache {
-        entries: HashMap::new(),
-        order: VecDeque::new(),
-    });
+    static CACHE: RefCell<Cache<Highlights>> = RefCell::new(Cache::new());
+    static DIFF_CACHE: RefCell<Cache<DiffHighlights>> = RefCell::new(Cache::new());
 }
 
 /// Colored ranges for `code`, or `None` for unknown languages. Results are
@@ -200,7 +209,7 @@ pub fn highlight(code: &str, language: Option<&str>, colors: &SyntaxColors) -> O
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (code, language, colors.keyword.to_string()).hash(&mut hasher);
     let key = hasher.finish();
-    if let Some(cached) = CACHE.with(|cache| cache.borrow().get(key)) {
+    if let Some(cached) = CACHE.with(|cache| cache.borrow_mut().get(key)) {
         return Some(cached);
     }
     let highlights = Rc::new(compute(code, language, colors)?);
@@ -423,18 +432,33 @@ mod tests {
     }
 
     #[test]
-    fn cache_evicts_the_oldest_entry() {
-        let mut cache = Cache {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-        };
-        for key in 0..CACHE_LIMIT as u64 {
+    fn cache_evicts_the_entry_read_longest_ago() {
+        let mut cache = Cache::new();
+        let limit = CACHE_LIMIT as u64;
+        for key in 0..limit {
             cache.insert(key, key);
         }
-        cache.insert(CACHE_LIMIT as u64, 999);
-        assert_eq!(cache.get(0), None);
-        assert_eq!(cache.get(1), Some(1));
-        assert_eq!(cache.get(CACHE_LIMIT as u64), Some(999));
+        // Read again, so the next one goes first.
+        assert_eq!(cache.get(0), Some(0));
+        cache.insert(limit, 999);
+        assert_eq!(cache.get(0), Some(0));
+        assert_eq!(cache.get(1), None);
+        assert_eq!(cache.get(limit), Some(999));
+        assert_eq!(cache.entries.len(), CACHE_LIMIT);
+        // A known key is replaced and pushes nothing out.
+        cache.insert(2, 7);
+        assert_eq!(cache.get(2), Some(7));
+        assert_eq!(cache.entries.len(), CACHE_LIMIT);
+    }
+
+    #[test]
+    fn a_block_on_screen_stays_cached_while_another_streams() {
+        let mut cache = Cache::new();
+        cache.insert(0, 0);
+        for key in 1..=CACHE_LIMIT as u64 * 4 {
+            assert_eq!(cache.get(0), Some(0));
+            cache.insert(key, key);
+        }
         assert_eq!(cache.entries.len(), CACHE_LIMIT);
     }
 }
