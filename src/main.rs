@@ -338,6 +338,7 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-right-panel"), hub::ToggleRightDock),
                 MenuItem::action(t!("menu-files"), hub::ToggleFiles),
                 MenuItem::action(t!("menu-changes"), hub::ToggleChanges),
+                MenuItem::action(t!("menu-tasks"), hub::ToggleTasks),
                 MenuItem::separator(),
                 MenuItem::action(t!("menu-session-tree"), chat::ToggleTree),
                 MenuItem::action(t!("menu-change-model"), chat::ToggleModelPicker),

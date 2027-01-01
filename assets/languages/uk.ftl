@@ -40,6 +40,7 @@ menu-left-panel = Ліва панель
 menu-right-panel = Права панель
 menu-files = Файли
 menu-changes = Зміни
+menu-tasks = Завдання
 menu-session-tree = Дерево сесії
 menu-change-model = Змінити модель
 menu-toggle-details = Розгорнути або згорнути деталі кроків

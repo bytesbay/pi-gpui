@@ -42,6 +42,7 @@ menu-left-panel = 左パネル
 menu-right-panel = 右パネル
 menu-files = ファイル
 menu-changes = 変更
+menu-tasks = タスク
 menu-session-tree = セッションツリー
 menu-change-model = モデルを変更
 menu-toggle-details = ステップ詳細の展開／折りたたみ

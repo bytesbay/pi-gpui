@@ -40,6 +40,7 @@ menu-left-panel = Linkes Panel
 menu-right-panel = Rechtes Panel
 menu-files = Dateien
 menu-changes = Änderungen
+menu-tasks = Aufgaben
 menu-session-tree = Sitzungsbaum
 menu-change-model = Modell wechseln
 menu-toggle-details = Schrittdetails aus- oder einklappen

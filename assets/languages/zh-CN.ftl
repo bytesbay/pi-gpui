@@ -40,6 +40,7 @@ menu-left-panel = 左侧面板
 menu-right-panel = 右侧面板
 menu-files = 文件
 menu-changes = 更改
+menu-tasks = 任务
 menu-session-tree = 会话树
 menu-change-model = 切换模型
 menu-toggle-details = 展开或折叠步骤详情

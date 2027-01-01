@@ -63,6 +63,7 @@ actions!(
         ToggleRightDock,
         ToggleFiles,
         ToggleChanges,
+        ToggleTasks,
         NextTab,
         PreviousTab,
         MoveFocusLeft,
@@ -234,6 +235,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(
             &crate::keys::binding("cmd-alt-right"),
             MoveFocusRight,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-e"),
+            ToggleFiles,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-d"),
+            ToggleChanges,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-t"),
+            ToggleTasks,
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
@@ -4132,6 +4148,13 @@ impl HubView {
         self.toggle_panel(PanelKind::Diff, cx);
     }
 
+    fn toggle_tasks(&mut self, _: &ToggleTasks, _: &mut Window, cx: &mut Context<Self>) {
+        // The panel is there only while an extension reports background tasks.
+        if self.docks.has_tasks {
+            self.toggle_panel(PanelKind::Tasks, cx);
+        }
+    }
+
     fn show_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         self.docks.show(kind);
         self.save(cx);
@@ -7720,6 +7743,7 @@ impl Render for HubView {
                 .on_action(cx.listener(Self::toggle_right_dock))
                 .on_action(cx.listener(Self::toggle_files))
                 .on_action(cx.listener(Self::toggle_changes))
+                .on_action(cx.listener(Self::toggle_tasks))
                 .on_action(
                     cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(true, window, cx)),
                 )

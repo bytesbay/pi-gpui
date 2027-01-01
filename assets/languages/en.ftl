@@ -51,6 +51,7 @@ menu-left-panel = Left Panel
 menu-right-panel = Right Panel
 menu-files = Files
 menu-changes = Changes
+menu-tasks = Tasks
 menu-session-tree = Session Tree
 menu-change-model = Change Model
 menu-toggle-details = Expand or Collapse Step Details
