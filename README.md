@@ -109,10 +109,14 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `⌘O` | Add project |
 | ``⌃` `` | New terminal in the project of the tab in front |
 | `⌘1` … `⌘9` | Switch to the n-th tab: a session, a file, a terminal, the search or Settings (hold `⌘` to see numbers). In a split, the side you used last. Drag tabs to reorder them |
+| `⌘⇧]` / `⌘⇧[` | The next or previous tab of the split in focus, around its ends |
+| `⌘⇧W` | Close every tab of both splits, after asking about what would be lost |
 | hold `⌘` | Every project shows its `+` (new session), and a session row deletes in one click; on Windows and Linux hold `Ctrl` |
 | `⌘⇧R` | Reload the open sessions of the project in view (fresh pi: picks up updated pi, extensions, skills and settings). `⌥⌘R` does it for every project, also those on other machines |
 | `⌘+` / `⌘−` / `⌘0` | Bigger, smaller, or default text in the chat (messages and code together); saved in `settings.json`. The size of the rest of the interface is "Interface size" in Settings |
 | `⌘B` / `⌘R` | Show or hide the left / right panel |
+| `⌘E` / `⌘D` / `⌘T` | The Files, Changes or Tasks panel; the key again hides it. Tasks is there while an extension reports background tasks |
+| `⌘⌥←` / `⌘⌥→` | Move the keyboard between the left panel, the splits and the right panel, in the order they stand; a closed panel opens on the way |
 | `⌘⇧T` | Session tree |
 | `⌘F` | Find in this session or file tab (`↩` / `⇧↩` next and previous match, `esc` closes) |
 | `⌘⇧F` | Search sessions (`⌥⌘C` match case, `⌥⌘W` whole words, `⌥⌘X` regex) |
@@ -122,8 +126,10 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 | `↩` / `⇧↩` | Send / new line (sending while pi works steers it) |
 | `⌥↩` | While pi works: queue the message, it is sent when pi is done. Queued messages can be edited, removed or sent at once above the message field |
 | `↑` / `↓` | In an empty message field, step through your earlier messages in this session, as in pi's terminal |
+| `⌘↑` / `⌘↓` | The start or the end of the conversation; in the message field on a Mac they move the cursor |
 | `Esc` | Stop the run |
 | `/` | Command menu |
+| `⌘/` | The keyboard shortcuts guide, by area |
 
 In the tree: `↑↓` move, `←→` jump between branches, `↩` go there, `⌥↩` go there and summarize the branch you leave, `⌘↩` fork from your message. The preview of the selected message under the list grows to a third of the tree; drag its top edge to make it taller or shorter.
 

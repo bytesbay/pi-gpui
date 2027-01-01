@@ -308,6 +308,7 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-new-session"), hub::NewChat),
                 MenuItem::action(t!("menu-new-terminal"), hub::NewTerminal),
                 MenuItem::action(t!("menu-close-session"), hub::CloseChat),
+                MenuItem::action(t!("hub-close-all-tabs"), hub::CloseAllTabs),
                 MenuItem::action(t!("menu-reload-sessions"), hub::ReloadSessions),
                 MenuItem::action(t!("menu-reload-all-sessions"), hub::ReloadAllSessions),
                 MenuItem::action(t!("menu-add-project"), hub::AddWorkspace),
@@ -338,6 +339,7 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-right-panel"), hub::ToggleRightDock),
                 MenuItem::action(t!("menu-files"), hub::ToggleFiles),
                 MenuItem::action(t!("menu-changes"), hub::ToggleChanges),
+                MenuItem::action(t!("menu-tasks"), hub::ToggleTasks),
                 MenuItem::separator(),
                 MenuItem::action(t!("menu-session-tree"), chat::ToggleTree),
                 MenuItem::action(t!("menu-change-model"), chat::ToggleModelPicker),
@@ -356,6 +358,10 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-minimize"), hub::Minimize),
                 MenuItem::action(t!("menu-zoom"), hub::Zoom),
             ],
+        },
+        Menu {
+            name: t!("menu-help").into(),
+            items: vec![MenuItem::action(t!("shortcuts-title"), hub::ShowShortcuts)],
         },
     ]
 }

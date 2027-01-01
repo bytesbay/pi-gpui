@@ -40,6 +40,7 @@ menu-left-panel = 左侧面板
 menu-right-panel = 右侧面板
 menu-files = 文件
 menu-changes = 更改
+menu-tasks = 任务
 menu-session-tree = 会话树
 menu-change-model = 切换模型
 menu-toggle-details = 展开或折叠步骤详情
@@ -50,6 +51,7 @@ menu-enter-full-screen = 进入全屏幕
 menu-window = 窗口
 menu-minimize = 最小化
 menu-zoom = 缩放
+menu-help = 帮助
 
 ## The title bar
 
@@ -1079,3 +1081,22 @@ config-trust = 信任此项目
 config-failed = pi 没有响应：{ $error }
 config-not-saved = 未保存：{ $error }
 config-reload = 重新加载 { $count } 个会话
+
+shortcuts-title = 键盘快捷键
+shortcuts-section-general = 通用
+shortcuts-section-tabs = 标签页
+shortcuts-section-panes = 窗格
+shortcuts-section-chat = 聊天
+shortcuts-section-find = 查找
+shortcuts-section-terminal = 终端
+shortcuts-text-size = 文本大小
+shortcuts-next-tab = 下一个标签页
+shortcuts-previous-tab = 上一个标签页
+shortcuts-select-tab = 转到标签页 1–9
+shortcuts-move-focus-left = 将焦点移到左侧
+shortcuts-move-focus-right = 将焦点移到右侧
+shortcuts-send-message = 发送消息
+shortcuts-queue-message = 加入队列
+shortcuts-cancel-run = 取消运行
+shortcuts-jump-to-top = 跳到顶部
+shortcuts-add-to-message = 将所选内容添加到消息

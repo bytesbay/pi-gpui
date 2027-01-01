@@ -40,6 +40,7 @@ menu-left-panel = Panel izquierdo
 menu-right-panel = Panel derecho
 menu-files = Archivos
 menu-changes = Cambios
+menu-tasks = Tareas
 menu-session-tree = Árbol de la sesión
 menu-change-model = Cambiar de modelo
 menu-toggle-details = Expandir o contraer los detalles de los pasos
@@ -50,6 +51,7 @@ menu-enter-full-screen = Pantalla completa
 menu-window = Ventana
 menu-minimize = Minimizar
 menu-zoom = Zoom
+menu-help = Ayuda
 
 ## The title bar
 
@@ -1156,3 +1158,22 @@ config-reload = { $count ->
     [one] Recargar { $count } sesión
    *[other] Recargar { $count } sesiones
 }
+
+shortcuts-title = Atajos de teclado
+shortcuts-section-general = General
+shortcuts-section-tabs = Pestañas
+shortcuts-section-panes = Paneles
+shortcuts-section-chat = Chat
+shortcuts-section-find = Buscar
+shortcuts-section-terminal = Terminal
+shortcuts-text-size = Tamaño del texto
+shortcuts-next-tab = Pestaña siguiente
+shortcuts-previous-tab = Pestaña anterior
+shortcuts-select-tab = Ir a la pestaña 1–9
+shortcuts-move-focus-left = Mover el foco a la izquierda
+shortcuts-move-focus-right = Mover el foco a la derecha
+shortcuts-send-message = Enviar mensaje
+shortcuts-queue-message = Encolar mensaje
+shortcuts-cancel-run = Cancelar la ejecución
+shortcuts-jump-to-top = Ir al inicio
+shortcuts-add-to-message = Añadir la selección al mensaje

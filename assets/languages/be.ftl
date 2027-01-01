@@ -40,6 +40,7 @@ menu-left-panel = Левая панэль
 menu-right-panel = Правая панэль
 menu-files = Файлы
 menu-changes = Змены
+menu-tasks = Задачы
 menu-session-tree = Дрэва сесіі
 menu-change-model = Змяніць мадэль
 menu-toggle-details = Разгарнуць або згарнуць падрабязнасці крокаў
@@ -50,6 +51,7 @@ menu-enter-full-screen = Перайсці ў поўнаэкранны рэжым
 menu-window = Акно
 menu-minimize = Згарнуць
 menu-zoom = Змяніць памер
+menu-help = Даведка
 
 ## The title bar
 
@@ -1169,3 +1171,22 @@ config-reload = { $count ->
     [few] Перазагрузіць { $count } сесіі
    *[many] Перазагрузіць { $count } сесій
 }
+
+shortcuts-title = Спалучэнні клавіш
+shortcuts-section-general = Агульныя
+shortcuts-section-tabs = Укладкі
+shortcuts-section-panes = Панэлі
+shortcuts-section-chat = Чат
+shortcuts-section-find = Пошук
+shortcuts-section-terminal = Тэрмінал
+shortcuts-text-size = Памер тэксту
+shortcuts-next-tab = Наступная ўкладка
+shortcuts-previous-tab = Папярэдняя ўкладка
+shortcuts-select-tab = Да ўкладкі 1–9
+shortcuts-move-focus-left = Перанесці фокус улева
+shortcuts-move-focus-right = Перанесці фокус управа
+shortcuts-send-message = Адправіць паведамленне
+shortcuts-queue-message = У чаргу
+shortcuts-cancel-run = Скасаваць выкананне
+shortcuts-jump-to-top = Да пачатку
+shortcuts-add-to-message = Дадаць вылучэнне да паведамлення

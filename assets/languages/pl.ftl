@@ -40,6 +40,7 @@ menu-left-panel = Lewy panel
 menu-right-panel = Prawy panel
 menu-files = Pliki
 menu-changes = Zmiany
+menu-tasks = Zadania
 menu-session-tree = Drzewo sesji
 menu-change-model = Zmień model
 menu-toggle-details = Rozwiń lub zwiń szczegóły kroków
@@ -50,6 +51,7 @@ menu-enter-full-screen = Włącz pełny ekran
 menu-window = Okno
 menu-minimize = Zminimalizuj
 menu-zoom = Powiększ
+menu-help = Pomoc
 
 ## The title bar
 
@@ -1173,3 +1175,22 @@ config-reload = { $count ->
     [few] Przeładuj { $count } sesje
    *[many] Przeładuj { $count } sesji
 }
+
+shortcuts-title = Skróty klawiszowe
+shortcuts-section-general = Ogólne
+shortcuts-section-tabs = Karty
+shortcuts-section-panes = Panele
+shortcuts-section-chat = Czat
+shortcuts-section-find = Znajdź
+shortcuts-section-terminal = Terminal
+shortcuts-text-size = Rozmiar tekstu
+shortcuts-next-tab = Następna karta
+shortcuts-previous-tab = Poprzednia karta
+shortcuts-select-tab = Przejdź do karty 1–9
+shortcuts-move-focus-left = Przenieś fokus w lewo
+shortcuts-move-focus-right = Przenieś fokus w prawo
+shortcuts-send-message = Wyślij wiadomość
+shortcuts-queue-message = Do kolejki
+shortcuts-cancel-run = Anuluj wykonanie
+shortcuts-jump-to-top = Przejdź na górę
+shortcuts-add-to-message = Dodaj zaznaczenie do wiadomości

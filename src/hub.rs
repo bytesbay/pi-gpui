@@ -63,6 +63,14 @@ actions!(
         ToggleRightDock,
         ToggleFiles,
         ToggleChanges,
+        ToggleTasks,
+        NextTab,
+        PreviousTab,
+        MoveFocusLeft,
+        MoveFocusRight,
+        CloseAllTabs,
+        ShowShortcuts,
+        CloseShortcuts,
         ReloadSessions,
         ReloadAllSessions,
         SearchSessions,
@@ -84,6 +92,7 @@ mod notify;
 mod remote_setups;
 mod search;
 mod setups_page;
+mod shortcut_guide;
 mod splits;
 mod status_bar;
 
@@ -210,6 +219,53 @@ pub fn bind_keys(cx: &mut App) {
             SearchSessions,
             Some(KEY_CONTEXT),
         ),
+        // Rotating through the tabs, as browsers and Safari do.
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-]"),
+            NextTab,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-["),
+            PreviousTab,
+            Some(KEY_CONTEXT),
+        ),
+        // The keyboard walks the panes in the order they stand.
+        KeyBinding::new(
+            &crate::keys::binding("cmd-alt-left"),
+            MoveFocusLeft,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-alt-right"),
+            MoveFocusRight,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-e"),
+            ToggleFiles,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-d"),
+            ToggleChanges,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-t"),
+            ToggleTasks,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-shift-w"),
+            CloseAllTabs,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-/"),
+            ShowShortcuts,
+            Some(KEY_CONTEXT),
+        ),
         KeyBinding::new("escape", CloseSessionSearch, Some(search::SEARCH_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("alt-cmd-c"),
@@ -241,6 +297,12 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         )
     }));
+    // Escape closes the shortcuts guide; the hub's own Escape cancels a run.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        CloseShortcuts,
+        Some(shortcut_guide::CONTEXT),
+    )]);
 }
 
 enum InstallationState {
@@ -336,6 +398,15 @@ struct OpenFile {
 enum Resize {
     Dock(DockSide),
     Split,
+}
+
+/// The areas ⌘⌥← and ⌘⌥→ move the keyboard between: the two docks and the
+/// splits of the main area, in the order they stand.
+#[derive(Clone, Copy, PartialEq)]
+enum FocusPane {
+    LeftDock,
+    Split(Split),
+    RightDock,
 }
 
 /// One session line in the sidebar.
@@ -571,6 +642,14 @@ pub struct HubView {
     splits: Splits<Tab>,
     /// Around each split, to see which one the keyboard is in.
     split_focus: [FocusHandle; 2],
+    /// Around each dock, to see which one the keyboard is in and to move it
+    /// there (⌘⌥← and ⌘⌥→).
+    dock_focus: [FocusHandle; 2],
+    /// The keyboard is about to move to this pane, once it is on screen.
+    focus_pending: Option<FocusPane>,
+    /// The keyboard shortcuts guide (⌘/) is open.
+    shortcuts_open: bool,
+    shortcuts_focus: FocusHandle,
     /// Width the second split was dragged to, in pixels; `None` shares the
     /// room beside the docks equally.
     split_width: Option<f32>,
@@ -778,6 +857,7 @@ impl HubView {
         let docks = state_path.as_deref().map(load_docks).unwrap_or_default();
         let split_width = state_path.as_deref().and_then(load_split_width);
         let split_focus = Split::ALL.map(|_| cx.focus_handle());
+        let dock_focus = [DockSide::Left, DockSide::Right].map(|_| cx.focus_handle());
         let diff_panel = cx.new(DiffPanel::new);
         cx.subscribe(
             &diff_panel,
@@ -910,6 +990,10 @@ impl HubView {
             expanded_elsewhere: HashSet::new(),
             folder_picker: None,
             focus_handle: cx.focus_handle(),
+            dock_focus,
+            focus_pending: None,
+            shortcuts_open: false,
+            shortcuts_focus: cx.focus_handle(),
             plugins,
             _plugin_subscriptions: plugin_subscriptions,
             _popup_keys: popup_keys,
@@ -2611,9 +2695,8 @@ impl HubView {
         cx.notify();
     }
 
-    /// Gives the keyboard to the tab on screen in the active split.
-    fn focus_shown_tab(&self, window: &mut Window, cx: &App) {
-        let split = self.splits.focused();
+    /// Gives the keyboard to the tab on screen in `split`.
+    fn focus_split_tab(&self, split: Split, window: &mut Window, cx: &App) {
         let tab = match self.splits.front(split) {
             Some(Tab::Chat(id)) => self
                 .chat_of_tab(*id)
@@ -2631,6 +2714,11 @@ impl HubView {
         };
         // Shortcuts like ⌘N work from the split itself, too.
         window.focus(&tab.unwrap_or_else(|| self.split_focus[split as usize].clone()));
+    }
+
+    /// Gives the keyboard to the tab on screen in the active split.
+    fn focus_shown_tab(&self, window: &mut Window, cx: &App) {
+        self.focus_split_tab(self.splits.focused(), window, cx);
     }
 
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
@@ -3194,6 +3282,7 @@ impl HubView {
         Some(
             div()
                 .relative()
+                .track_focus(&self.dock_focus[side as usize])
                 .flex_none()
                 .w(px(dock.width))
                 .h_full()
@@ -4007,6 +4096,86 @@ impl HubView {
         self.set_dock_open(DockSide::Right, open, cx);
     }
 
+    /// ⌘⌥← and ⌘⌥→: the keyboard walks the panes in the order they stand,
+    /// opening a hidden dock. At the edge of the window it stays.
+    fn move_focus(&mut self, left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = if self.dock_focus[DockSide::Left as usize].contains_focused(window, cx) {
+            FocusPane::LeftDock
+        } else if self.dock_focus[DockSide::Right as usize].contains_focused(window, cx) {
+            FocusPane::RightDock
+        } else if self.split_focus[Split::First as usize].contains_focused(window, cx) {
+            FocusPane::Split(Split::First)
+        } else if self.split_focus[Split::Second as usize].contains_focused(window, cx) {
+            FocusPane::Split(Split::Second)
+        } else {
+            // Nothing tracked holds the keyboard; go on from the split in use.
+            FocusPane::Split(self.splits.focused())
+        };
+        let second_shown = self.splits.front(Split::Second).is_some();
+        let target = match (current, left) {
+            (FocusPane::LeftDock, true) | (FocusPane::RightDock, false) => return,
+            (FocusPane::LeftDock, false) => FocusPane::Split(Split::First),
+            (FocusPane::RightDock, true) => {
+                if second_shown {
+                    FocusPane::Split(Split::Second)
+                } else {
+                    FocusPane::Split(Split::First)
+                }
+            }
+            (FocusPane::Split(Split::First), true) => {
+                if !self.docks.dock(DockSide::Left).open {
+                    self.set_dock_open(DockSide::Left, true, cx);
+                }
+                FocusPane::LeftDock
+            }
+            (FocusPane::Split(Split::First), false) => {
+                if second_shown {
+                    FocusPane::Split(Split::Second)
+                } else {
+                    if !self.docks.dock(DockSide::Right).open {
+                        self.set_dock_open(DockSide::Right, true, cx);
+                    }
+                    FocusPane::RightDock
+                }
+            }
+            (FocusPane::Split(Split::Second), true) => FocusPane::Split(Split::First),
+            (FocusPane::Split(Split::Second), false) => {
+                if !self.docks.dock(DockSide::Right).open {
+                    self.set_dock_open(DockSide::Right, true, cx);
+                }
+                FocusPane::RightDock
+            }
+        };
+        if let FocusPane::Split(split) = target {
+            self.splits.focus(split);
+        }
+        // A dock that was just opened has no place in the focus tree yet;
+        // the keyboard goes there in the next render.
+        self.focus_pending = Some(target);
+        cx.notify();
+    }
+
+    /// ⌘/: every shortcut the app has, by area.
+    fn show_shortcuts(&mut self, _: &ShowShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_open {
+            // ⌘/ again closes the guide, as Escape does.
+            self.close_shortcuts(&CloseShortcuts, window, cx);
+            return;
+        }
+        self.shortcuts_open = true;
+        window.focus(&self.shortcuts_focus);
+        cx.notify();
+    }
+
+    fn close_shortcuts(&mut self, _: &CloseShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shortcuts_open {
+            return;
+        }
+        self.shortcuts_open = false;
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
     /// Shows the panel, or hides its dock when the panel is already showing.
     fn toggle_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         if self.docks.is_visible(kind) {
@@ -4023,6 +4192,13 @@ impl HubView {
 
     fn toggle_changes(&mut self, _: &ToggleChanges, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_panel(PanelKind::Diff, cx);
+    }
+
+    fn toggle_tasks(&mut self, _: &ToggleTasks, _: &mut Window, cx: &mut Context<Self>) {
+        // The panel is there only while an extension reports background tasks.
+        if self.docks.has_tasks {
+            self.toggle_panel(PanelKind::Tasks, cx);
+        }
     }
 
     fn show_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
@@ -4405,6 +4581,24 @@ impl HubView {
         if let Some(tab) = tabs.get(action.index.saturating_sub(1)).cloned() {
             self.activate_tab(&tab, window, cx);
         }
+    }
+
+    /// ⌘⇧] and ⌘⇧[: the next or previous tab of the split with the keyboard,
+    /// around its ends.
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let split = self.splits.focused();
+        let tabs = self.tabs(split);
+        if tabs.len() < 2 {
+            return;
+        }
+        let at = self
+            .splits
+            .front(split)
+            .and_then(|front| tabs.iter().position(|tab| tab == front))
+            .unwrap_or(0);
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        let next = tabs[(at + step) % tabs.len()].clone();
+        self.activate_tab(&next, window, cx);
     }
 
     fn render_session_row(&self, row: SessionRow, cx: &mut Context<Self>) -> AnyElement {
@@ -4842,6 +5036,14 @@ impl HubView {
                 cx,
             )
         })
+    }
+
+    /// ⌘⇧W: every tab of both splits, after asking about what would be lost.
+    fn close_all_tabs(&mut self, _: &CloseAllTabs, window: &mut Window, cx: &mut Context<Self>) {
+        if self.all_tabs().is_empty() {
+            return;
+        }
+        self.confirm_close_all(window, cx);
     }
 
     /// Closes every tab of both splits. Everything that would be lost is asked
@@ -7489,6 +7691,17 @@ impl Render for HubView {
         if let Some(chat) = self.pending_reload.take() {
             self.confirm_reload_session(chat, window, cx);
         }
+        if let Some(pane) = self.focus_pending.take() {
+            match pane {
+                FocusPane::LeftDock => {
+                    window.focus(&self.dock_focus[DockSide::Left as usize]);
+                }
+                FocusPane::RightDock => {
+                    window.focus(&self.dock_focus[DockSide::Right as usize]);
+                }
+                FocusPane::Split(split) => self.focus_split_tab(split, window, cx),
+            }
+        }
         if std::mem::take(&mut self.focus_tab) {
             self.focus_shown_tab(window, cx);
             // The one that had the keyboard draws its cursor as an outline
@@ -7584,6 +7797,22 @@ impl Render for HubView {
                 .on_action(cx.listener(Self::toggle_right_dock))
                 .on_action(cx.listener(Self::toggle_files))
                 .on_action(cx.listener(Self::toggle_changes))
+                .on_action(cx.listener(Self::toggle_tasks))
+                .on_action(
+                    cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(true, window, cx)),
+                )
+                .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                    this.cycle_tab(false, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &MoveFocusLeft, window, cx| {
+                    this.move_focus(true, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &MoveFocusRight, window, cx| {
+                    this.move_focus(false, window, cx)
+                }))
+                .on_action(cx.listener(Self::close_all_tabs))
+                .on_action(cx.listener(Self::show_shortcuts))
+                .on_action(cx.listener(Self::close_shortcuts))
                 .on_action(cx.listener(Self::reload_sessions))
                 .on_action(cx.listener(Self::reload_all_sessions))
                 .on_action(cx.listener(|this, _: &IncreaseTextSize, _, cx| {
@@ -7698,6 +7927,10 @@ impl Render for HubView {
                 .children(
                     self.app_menu
                         .map(|position| self.render_app_menu(position, cx)),
+                )
+                .children(
+                    self.shortcuts_open
+                        .then(|| self.render_shortcut_guide(window, cx)),
                 )
                 .children(self.render_folder_picker(cx));
         crate::window_frame::decorate(content, window, cx)

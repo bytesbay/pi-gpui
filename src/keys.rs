@@ -128,6 +128,12 @@ mod tests {
         assert_eq!(linux_label("⌘1"), "Ctrl+1");
         assert_eq!(linux_label("⌘,"), "Ctrl+,");
         assert_eq!(linux_label("⌘⇧C"), "Ctrl+Alt+C");
+        // The guide names its keys with the same symbols.
+        assert_eq!(linux_label("⌘⇧]"), "Ctrl+Shift+]");
+        assert_eq!(linux_label("⌃`"), "Ctrl+`");
+        assert_eq!(linux_label("⌘⌥←"), "Ctrl+Alt+←");
+        assert_eq!(linux_label("↩"), "Enter");
+        assert_eq!(linux_label("Esc"), "Esc");
     }
 
     #[test]

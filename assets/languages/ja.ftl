@@ -42,6 +42,7 @@ menu-left-panel = 左パネル
 menu-right-panel = 右パネル
 menu-files = ファイル
 menu-changes = 変更
+menu-tasks = タスク
 menu-session-tree = セッションツリー
 menu-change-model = モデルを変更
 menu-toggle-details = ステップ詳細の展開／折りたたみ
@@ -52,6 +53,7 @@ menu-enter-full-screen = フルスクリーンにする
 menu-window = ウインドウ
 menu-minimize = 最小化
 menu-zoom = 拡大/縮小
+menu-help = ヘルプ
 
 ## タイトルバー
 
@@ -1125,3 +1127,22 @@ config-trust = このプロジェクトを信頼
 config-failed = pi から応答がありません: { $error }
 config-not-saved = 保存されていません: { $error }
 config-reload = { $count } 件のセッションを再読み込み
+
+shortcuts-title = キーボードショートカット
+shortcuts-section-general = 一般
+shortcuts-section-tabs = タブ
+shortcuts-section-panes = ペイン
+shortcuts-section-chat = チャット
+shortcuts-section-find = 検索
+shortcuts-section-terminal = ターミナル
+shortcuts-text-size = テキストサイズ
+shortcuts-next-tab = 次のタブ
+shortcuts-previous-tab = 前のタブ
+shortcuts-select-tab = タブ 1–9 に移動
+shortcuts-move-focus-left = 左のペインへフォーカス
+shortcuts-move-focus-right = 右のペインへフォーカス
+shortcuts-send-message = メッセージを送信
+shortcuts-queue-message = メッセージをキューに追加
+shortcuts-cancel-run = 実行をキャンセル
+shortcuts-jump-to-top = 先頭へ
+shortcuts-add-to-message = 選択をメッセージに追加
