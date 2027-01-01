@@ -324,6 +324,9 @@ chat-ready = Гатова
 chat-jump-to-latest = У канец
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Апішыце задачу ніжэй. { $key } адправіць яе pi.
+chat-empty-mention = Выберыце файл або папку для згадкі
+chat-empty-slash = Выберыце каманду або навык
+chat-empty-shell = Запусціце каманду абалонкі
 chat-provider-error = Памылка правайдара
 chat-response-interrupted = Адказ перарваны.
 chat-hide-output = Схаваць вывад

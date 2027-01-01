@@ -324,6 +324,9 @@ chat-ready = Gotowe
 chat-jump-to-latest = Przejdź na dół
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Opisz zadanie poniżej. { $key } wyśle je do pi.
+chat-empty-mention = Wybierz plik lub folder, aby wspomnieć
+chat-empty-slash = Wybierz komendę lub umiejętność
+chat-empty-shell = Uruchom polecenie powłoki
 chat-provider-error = Błąd dostawcy
 chat-response-interrupted = Odpowiedź przerwana.
 chat-hide-output = Ukryj wynik

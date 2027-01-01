@@ -5939,20 +5939,53 @@ impl Render for ChatView {
                     .gap(px(10.))
                     .child(Spinner::new().size(IconSize::Large).color(Color::Muted))
                     .child(LoadingLabel::new(t!("chat-loading-session-history"))),
-                Connection::Ready(_) => v_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        Icon::new(IconName::Sparkle)
-                            .size(IconSize::Large)
-                            .color(Color::Placeholder),
-                    )
-                    .child(Label::new(t!("chat-ready")).color(Color::Muted))
-                    .child(
-                        Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
-                            .size(LabelSize::Small)
-                            .color(Color::Placeholder),
-                    ),
+                Connection::Ready(_) => {
+                    let tip = |key: &'static str, text: String| {
+                        h_flex()
+                            .gap(px(8.))
+                            .child(KeyHint::new(key))
+                            .child(Label::new(text).size(LabelSize::XSmall).color(Color::Muted))
+                    };
+                    v_flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .max_w(px(420.))
+                        .p(px(28.))
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(colors.border_variant)
+                        .bg(colors.elevated_surface_background)
+                        .shadow_md()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(ui_px(48., cx))
+                                .rounded(px(12.))
+                                .bg(colors.info_background)
+                                .child(
+                                    Icon::new(IconName::Sparkle)
+                                        .size(IconSize::Large)
+                                        .color(Color::Accent),
+                                ),
+                        )
+                        .child(Label::new(t!("chat-ready")).weight(FontWeight::MEDIUM))
+                        .child(
+                            Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
+                                .size(LabelSize::Small)
+                                .color(Color::Placeholder),
+                        )
+                        .child(div().w_full().h(px(1.)).bg(colors.border_variant))
+                        .child(
+                            v_flex()
+                                .items_start()
+                                .gap(px(6.))
+                                .child(tip("@", t!("chat-empty-mention")))
+                                .child(tip("/", t!("chat-empty-slash")))
+                                .child(tip("!", t!("chat-empty-shell"))),
+                        )
+                }
                 Connection::Failed(_) | Connection::Exited(_) => v_flex(),
             };
             div()

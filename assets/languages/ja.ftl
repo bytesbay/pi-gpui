@@ -316,6 +316,9 @@ chat-loading-session-history = セッション履歴を読み込み中…
 chat-ready = 準備完了
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = 下にタスクを書いてください。{ $key } で pi に送信します。
+chat-empty-mention = ファイルまたはフォルダーを選択してメンション
+chat-empty-slash = コマンドまたはスキルを選択
+chat-empty-shell = シェルコマンドを実行
 chat-jump-to-latest = 一番下へ
 chat-provider-error = プロバイダーエラー
 chat-response-interrupted = 応答が中断されました。

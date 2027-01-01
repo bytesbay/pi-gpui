@@ -320,6 +320,9 @@ chat-loading-session-history = Carregando o histórico da sessão…
 chat-ready = Pronto
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Descreva uma tarefa abaixo. { $key } envia para o pi.
+chat-empty-mention = Escolha um arquivo ou pasta para mencionar
+chat-empty-slash = Escolha um comando ou habilidade
+chat-empty-shell = Execute um comando de shell
 chat-jump-to-latest = Ir para o fim
 chat-provider-error = Erro do provedor
 chat-response-interrupted = Resposta interrompida.
