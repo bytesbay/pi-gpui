@@ -4765,55 +4765,32 @@ impl ChatView {
                             this.open_log(index, log_viewer::LogPart::Output, window, cx)
                         }))
                 });
-                let (status_icon, status_color, header_bg) = match status {
-                    ToolStatus::Running => (
-                        Spinner::new()
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent)
-                            .into_any_element(),
-                        colors.text_accent,
-                        colors.info_background.opacity(0.5),
-                    ),
-                    ToolStatus::Done => (
-                        Icon::new(IconName::Check)
-                            .size(IconSize::XSmall)
-                            .color(Color::Success)
-                            .into_any_element(),
-                        colors.success,
-                        colors.panel_background,
-                    ),
-                    ToolStatus::Failed => (
-                        Icon::new(IconName::Close)
-                            .size(IconSize::XSmall)
-                            .color(Color::Error)
-                            .into_any_element(),
-                        colors.error,
-                        colors.error_background.opacity(0.5),
-                    ),
+                let status_icon = match status {
+                    ToolStatus::Running => Spinner::new()
+                        .size(IconSize::XSmall)
+                        .color(Color::Accent)
+                        .into_any_element(),
+                    ToolStatus::Done => Icon::new(IconName::Check)
+                        .size(IconSize::XSmall)
+                        .color(Color::Success)
+                        .into_any_element(),
+                    ToolStatus::Failed => Icon::new(IconName::Close)
+                        .size(IconSize::XSmall)
+                        .color(Color::Error)
+                        .into_any_element(),
                 };
-                let card = v_flex().relative().rounded(px(6.)).border_1();
-                let card = if *status == ToolStatus::Failed {
-                    card.border_color(colors.error.opacity(0.45))
-                } else {
-                    card.border_color(colors.border_variant)
-                };
-                card.overflow_hidden()
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(ui_px(2., cx))
-                            .bg(status_color),
-                    )
+                v_flex()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .overflow_hidden()
                     .child(
                         h_flex()
                             .gap(px(6.))
                             .h(ui_px(28., cx))
-                            .pl(px(10.))
+                            .pl(px(8.))
                             .pr(px(4.))
-                            .bg(header_bg)
+                            .bg(colors.panel_background)
                             .child(status_icon)
                             .child(
                                 Icon::new(tool_icon(name))
@@ -4876,7 +4853,7 @@ impl ChatView {
                                 })
                                 .when(removed > 0, |this| {
                                     this.child(
-                                        Label::new(format!("-{removed}"))
+                                        Label::new(format!("−{removed}"))
                                             .size(LabelSize::XSmall)
                                             .color(Color::Error),
                                     )
@@ -4917,11 +4894,10 @@ impl ChatView {
                         };
                         this.child(
                             div()
-                                .px(px(10.))
+                                .px(px(8.))
                                 .py(px(8.))
                                 .border_t_1()
                                 .border_color(colors.border_variant)
-                                .bg(colors.editor_background)
                                 .child(
                                     SelectableText::new(
                                         key("output"),
@@ -6622,26 +6598,31 @@ fn content_text(result: &Value) -> String {
         .join("\n")
 }
 
-/// Text shown for a tool call result: includes `details.diff` (or `details.patch`)
-/// for `edit` results when not already present in `content`.
+/// Lines added and removed in the diff of an `edit` result: pi's own, with line
+/// numbers, or a unified one.
 fn diff_stats(result: &Value) -> Option<(usize, usize)> {
     let diff = result["details"]["diff"]
         .as_str()
         .or_else(|| result["details"]["patch"].as_str())?;
     let (mut added, mut removed) = (0, 0);
-    for line in diff.lines() {
-        if line.starts_with("+++") || line.starts_with("---") {
+    let mut lines = diff.lines().peekable();
+    while let Some(line) = lines.next() {
+        // The names of a file. A removed `-- comment` looks like the first of
+        // the two, so they count as names only together.
+        if line.starts_with("--- ") && lines.next_if(|next| next.starts_with("+++ ")).is_some() {
             continue;
         }
-        if line.starts_with('+') {
-            added += 1;
-        } else if line.starts_with('-') {
-            removed += 1;
+        match line.as_bytes().first() {
+            Some(b'+') => added += 1,
+            Some(b'-') => removed += 1,
+            _ => {}
         }
     }
     (added > 0 || removed > 0).then_some((added, removed))
 }
 
+/// Text shown for a tool call result: includes `details.diff` (or `details.patch`)
+/// for `edit` results when not already present in `content`.
 fn tool_result_text(name: &str, result: &Value) -> String {
     let text = content_text(result);
     if name == "edit"
@@ -6910,6 +6891,32 @@ mod tests {
     /// At scale 1 the padding is 28 px and the buttons stand at (-26, 0),
     /// or (-26, -8) when there are two, as they always did. At 2 the button
     /// is 36 px: with the fixed padding it covered 10 px of the message.
+    #[test]
+    fn diff_stats_count_added_and_removed_lines() {
+        let result = json!({
+            "details": {
+                "diff": "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,3 @@\n-old\n+new\n+extra\n context\n"
+            }
+        });
+        assert_eq!(diff_stats(&result), Some((2, 1)));
+        assert_eq!(
+            diff_stats(&json!({ "details": { "patch": "+a\n-b\n" } })),
+            Some((1, 1))
+        );
+        assert_eq!(diff_stats(&json!({ "details": {} })), None);
+        // pi's own diff, and a removed SQL comment.
+        assert_eq!(
+            diff_stats(&json!({ "details": { "diff": " 1 a\n-2 b\n+2 c\n+3 d\n   ..." } })),
+            Some((2, 1))
+        );
+        assert_eq!(
+            diff_stats(&json!({ "details": {
+                "patch": "--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1 @@\n--- old\n select 1;\n"
+            } })),
+            Some((0, 1))
+        );
+    }
+
     #[test]
     fn a_tool_without_a_result_does_not_run_for_ever() {
         let call =
@@ -7316,20 +7323,5 @@ mod tests {
         assert!(bash.output.len() <= 2 * RunningBash::KEPT_BYTES);
         assert!(bash.output.len() >= RunningBash::KEPT_BYTES - 4);
         assert!(bash.output.ends_with("größe\n"));
-    }
-
-    #[test]
-    fn diff_stats_count_added_and_removed_lines() {
-        let result = json!({
-            "details": {
-                "diff": "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,3 @@\n-old\n+new\n+extra\n context\n"
-            }
-        });
-        assert_eq!(diff_stats(&result), Some((2, 1)));
-        assert_eq!(
-            diff_stats(&json!({ "details": { "patch": "+a\n-b\n" } })),
-            Some((1, 1))
-        );
-        assert_eq!(diff_stats(&json!({ "details": {} })), None);
     }
 }
