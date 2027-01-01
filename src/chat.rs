@@ -108,7 +108,8 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// Upper bound of pi records applied per UI update, so a burst cannot hold
 /// the foreground thread long enough to delay input.
 const MAX_RECORDS_PER_UPDATE: usize = 256;
-/// Streaming deltas are batched for this long before the next UI update.
+/// How long the deltas of an answer are collected for one UI update. A change
+/// of a code block highlights all of it again, so fewer updates are less work.
 const STREAM_BATCH_WINDOW: Duration = Duration::from_millis(30);
 const LIST_OVERDRAW: f32 = 600.;
 /// Horizontal row padding at scale 1; the fork button sits in the left one.
@@ -6093,24 +6094,41 @@ impl Render for ChatView {
     }
 }
 
+/// The next records, in the order they came; `None` once pi is gone and
+/// everything was read. Waits for more only after the newest delta of an
+/// answer: a backlog, for example after a lost connection, is read at once.
+async fn next_batch<F: Future<Output = ()>>(
+    receiver: &mut mpsc::Receiver<JsonlMessage>,
+    pause: impl FnOnce() -> F,
+) -> Option<Vec<JsonlMessage>> {
+    fn take_waiting(receiver: &mut mpsc::Receiver<JsonlMessage>, batch: &mut Vec<JsonlMessage>) {
+        while batch.len() < MAX_RECORDS_PER_UPDATE
+            && let Ok(Some(message)) = receiver.try_next()
+        {
+            batch.push(message);
+        }
+    }
+    let mut batch = vec![receiver.next().await?];
+    take_waiting(receiver, &mut batch);
+    let streaming = matches!(
+        batch.last(),
+        Some(JsonlMessage::Record(record)) if record["type"] == "message_update"
+    );
+    if streaming && batch.len() < MAX_RECORDS_PER_UPDATE {
+        pause().await;
+        take_waiting(receiver, &mut batch);
+    }
+    Some(batch)
+}
+
 async fn pump_events(
     this: WeakEntity<ChatView>,
     mut receiver: mpsc::Receiver<JsonlMessage>,
     cx: &mut AsyncApp,
 ) {
-    while let Some(first) = receiver.next().await {
-        let streaming =
-            matches!(&first, JsonlMessage::Record(record) if record["type"] == "message_update");
-        let mut batch = vec![first];
-        if streaming {
-            cx.background_executor().timer(STREAM_BATCH_WINDOW).await;
-        }
-        while batch.len() < MAX_RECORDS_PER_UPDATE {
-            match receiver.try_next() {
-                Ok(Some(message)) => batch.push(message),
-                _ => break,
-            }
-        }
+    let executor = cx.background_executor().clone();
+    while let Some(batch) = next_batch(&mut receiver, || executor.timer(STREAM_BATCH_WINDOW)).await
+    {
         if this
             .update(cx, |this, cx| this.apply_batch(batch, cx))
             .is_err()
@@ -7256,5 +7274,68 @@ mod tests {
         assert!(bash.output.len() <= 2 * RunningBash::KEPT_BYTES);
         assert!(bash.output.len() >= RunningBash::KEPT_BYTES - 4);
         assert!(bash.output.ends_with("größe\n"));
+    }
+
+    fn record(kind: &str, n: usize) -> JsonlMessage {
+        JsonlMessage::Record(json!({ "type": kind, "n": n }))
+    }
+
+    fn numbers(batch: Option<Vec<JsonlMessage>>) -> Vec<u64> {
+        batch
+            .unwrap_or_default()
+            .iter()
+            .map(|message| match message {
+                JsonlMessage::Record(record) => record["n"].as_u64().unwrap(),
+                JsonlMessage::Exited { .. } => 999,
+                _ => panic!("another message"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deltas_are_applied_together_in_order_with_the_end_of_the_answer() {
+        futures::executor::block_on(async {
+            let (mut sender, mut receiver) = mpsc::channel(16);
+            sender.try_send(record("message_update", 1)).unwrap();
+            sender.try_send(record("message_update", 2)).unwrap();
+            let batch = next_batch(&mut receiver, || {
+                // Comes during the pause, and pi ends right after it.
+                sender.try_send(record("message_update", 3)).unwrap();
+                sender.try_send(record("message_end", 4)).unwrap();
+                sender
+                    .try_send(JsonlMessage::Exited {
+                        status: None,
+                        stderr_tail: String::new(),
+                    })
+                    .unwrap();
+                drop(sender);
+                std::future::ready(())
+            })
+            .await;
+            assert_eq!(numbers(batch), [1, 2, 3, 4, 999]);
+            assert!(
+                next_batch(&mut receiver, || std::future::ready(()))
+                    .await
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn nothing_waits_behind_a_backlog_or_the_end_of_an_answer() {
+        fn no_pause() -> std::future::Ready<()> {
+            panic!("waited")
+        }
+        futures::executor::block_on(async {
+            let (mut sender, mut receiver) = mpsc::channel(1024);
+            for n in 0..MAX_RECORDS_PER_UPDATE + 1 {
+                sender.try_send(record("message_update", n)).unwrap();
+            }
+            sender.try_send(record("message_end", 1000)).unwrap();
+            let batch = next_batch(&mut receiver, no_pause).await;
+            assert_eq!(batch.unwrap().len(), MAX_RECORDS_PER_UPDATE);
+            let batch = next_batch(&mut receiver, no_pause).await;
+            assert_eq!(numbers(batch), [MAX_RECORDS_PER_UPDATE as u64, 1000]);
+        });
     }
 }
