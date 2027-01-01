@@ -95,6 +95,20 @@ fn unregister(id: u64) {
     });
 }
 
+/// Calls `keep` on each item in order, removing the ones it returns false
+/// for. Used to drop animation notifiers whose view is gone, without
+/// disturbing the order of the rest.
+fn prune<T>(items: &mut Vec<T>, mut keep: impl FnMut(&mut T) -> bool) {
+    let mut ix = 0;
+    while ix < items.len() {
+        if keep(&mut items[ix]) {
+            ix += 1;
+        } else {
+            let _ = items.remove(ix);
+        }
+    }
+}
+
 /// Starts the conductor unless one is already running. The conductor notifies
 /// every registered view on one tick, dropping the ones whose view is gone,
 /// and stops itself once nothing is left to animate.
@@ -109,15 +123,7 @@ fn start_conductor<V: 'static>(cx: &mut Context<V>) {
             cx.background_executor().timer(ANIMATION_TICK).await;
             let animating = NOTIFIERS.with(|notifiers| {
                 let mut notifiers = notifiers.borrow_mut();
-                let mut ix = 0;
-                while ix < notifiers.len() {
-                    let (_, notify) = &mut notifiers[ix];
-                    if notify(&mut *cx) {
-                        ix += 1;
-                    } else {
-                        let _ = notifiers.remove(ix);
-                    }
-                }
+                prune(&mut notifiers, |(_, notify)| notify(&mut *cx));
                 !notifiers.is_empty()
             });
             if !animating {
@@ -127,4 +133,26 @@ fn start_conductor<V: 'static>(cx: &mut Context<V>) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prune;
+
+    /// `prune` keeps the items `keep` accepts, in order, and removes the
+    /// rest — scattered, consecutive, or at either end alike.
+    #[test]
+    fn prune_removes_rejected_items_and_keeps_the_rest_in_order() {
+        let mut items = vec![1, 2, 3, 4, 5, 6];
+        prune(&mut items, |n| *n % 2 == 0);
+        assert_eq!(items, vec![2, 4, 6]);
+
+        let mut rejected = vec![1, 3, 5];
+        prune(&mut rejected, |_| false);
+        assert!(rejected.is_empty());
+
+        let mut kept = vec![2, 4];
+        prune(&mut kept, |_| true);
+        assert_eq!(kept, vec![2, 4]);
+    }
 }
