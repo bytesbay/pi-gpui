@@ -89,6 +89,7 @@ actions!(
         FindPrevious,
         CloseFind,
         JumpToLatest,
+        JumpToTop,
         TaskMessageClose,
         TaskViewerClose,
     ]
@@ -208,6 +209,18 @@ pub fn bind_keys(cx: &mut App) {
         // when there is nothing to do here.
         KeyBinding::new("ctrl-end", JumpToLatest, Some(text_input::KEY_CONTEXT)),
         KeyBinding::new("ctrl-end", JumpToLatest, Some(KEY_CONTEXT)),
+        // The way to the ends of a conversation without an End key: ⌘↑ and
+        // ⌘↓. In the message field they move the cursor, as text fields do.
+        KeyBinding::new(
+            &crate::keys::binding("cmd-up"),
+            JumpToTop,
+            Some(KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            &crate::keys::binding("cmd-down"),
+            JumpToLatest,
+            Some(KEY_CONTEXT),
+        ),
     ]);
     // The usual find keys on Linux and Windows.
     #[cfg(not(target_os = "macos"))]
@@ -2053,6 +2066,24 @@ impl ChatView {
             offset_in_item: px(0.),
         });
         cx.notify();
+    }
+
+    /// ⌘↑, with the focus in the message field or on the messages: the start
+    /// of the conversation. Ctrl+End has no End key on a laptop; this and
+    /// ⌘↓ are the way to both ends without one.
+    fn jump_to_top(&mut self, _: &JumpToTop, window: &mut Window, cx: &mut Context<Self>) {
+        let writing = self.composer_focus_handle(cx).is_focused(window);
+        let covered =
+            self.tree.is_some() || self.log_viewer.is_some() || self.task_viewer.is_some();
+        if (writing || self.focus_handle.is_focused(window)) && !covered {
+            self.list_state.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
     }
 
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
@@ -6157,6 +6188,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::jump_to_latest))
+            .on_action(cx.listener(Self::jump_to_top))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))
