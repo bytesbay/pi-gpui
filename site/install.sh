@@ -8,7 +8,8 @@
 # The app then keeps itself up to date. To remove it:
 #
 #   rm -rf ~/.local/pi-gpui.app ~/.local/bin/pi-gpui \
-#          ~/.local/share/applications/pi-gpui.desktop
+#          ~/.local/share/applications/pi-gpui.desktop \
+#          ~/.local/share/icons/hicolor/512x512/apps/pi-gpui.png
 #
 # Options (environment variables):
 #   PI_GPUI_VERSION=0.2.0   install this version instead of the newest
@@ -83,10 +84,15 @@ main() {
     ln -sf "$app/bin/pi-gpui" "$prefix/bin/pi-gpui"
 
     # The launcher entry points at this install, so it works without
-    # ~/.local/bin on PATH and without an icon theme cache.
+    # ~/.local/bin on PATH, and names the icon so an icon theme can replace it.
+    icons="$data/icons/hicolor/512x512/apps"
+    mkdir -p "$icons"
+    cp "$app/share/icons/hicolor/512x512/apps/pi-gpui.png" "$icons/pi-gpui.png"
     sed -e "s|^Exec=.*|Exec=\"$app/bin/pi-gpui\" %u|" \
-        -e "s|^Icon=.*|Icon=$app/share/icons/hicolor/512x512/apps/pi-gpui.png|" \
         "$app/share/applications/pi-gpui.desktop" >"$data/applications/pi-gpui.desktop"
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f "$data/icons/hicolor" >/dev/null 2>&1 || true
+    fi
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$data/applications" >/dev/null 2>&1 || true
     fi
