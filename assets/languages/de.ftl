@@ -1171,6 +1171,7 @@ shortcuts-select-tab = Zu Tab 1–9
 shortcuts-move-focus-left = Fokus nach links
 shortcuts-move-focus-right = Fokus nach rechts
 shortcuts-send-message = Nachricht senden
+shortcuts-queue-message = Nachricht einreihen
 shortcuts-cancel-run = Lauf abbrechen
 shortcuts-jump-to-top = Nach oben springen
 shortcuts-add-to-message = Auswahl zur Nachricht hinzufügen

@@ -1190,6 +1190,7 @@ shortcuts-select-tab = Przejdź do karty 1–9
 shortcuts-move-focus-left = Przenieś fokus w lewo
 shortcuts-move-focus-right = Przenieś fokus w prawo
 shortcuts-send-message = Wyślij wiadomość
+shortcuts-queue-message = Do kolejki
 shortcuts-cancel-run = Anuluj wykonanie
 shortcuts-jump-to-top = Przejdź na górę
 shortcuts-add-to-message = Dodaj zaznaczenie do wiadomości

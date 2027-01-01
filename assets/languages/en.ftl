@@ -1183,6 +1183,7 @@ shortcuts-select-tab = Go to tab 1–9
 shortcuts-move-focus-left = Move focus left
 shortcuts-move-focus-right = Move focus right
 shortcuts-send-message = Send message
+shortcuts-queue-message = Queue message
 shortcuts-cancel-run = Cancel the run
 shortcuts-jump-to-top = Jump to top
 shortcuts-add-to-message = Add the selection to the message

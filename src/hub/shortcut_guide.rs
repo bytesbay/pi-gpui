@@ -1,4 +1,4 @@
-//! The keyboard shortcuts guide (⌘/): every shortcut the app has, by area.
+//! The keyboard shortcuts guide (⌘/): the shortcuts worth knowing, by area.
 //!
 //! A row names an English message id and a GPUI binding; both platforms see
 //! their own key names (`⌘⇧]` on macOS, `Ctrl+Shift+]` elsewhere), translated
@@ -19,6 +19,12 @@ use super::{CloseShortcuts, HubView};
 /// Escape closes the guide; the binding lives in the hub's `bind_keys`, and
 /// the hub's own Escape cancels a run.
 pub(super) const CONTEXT: &str = "Shortcuts";
+
+/// Full screen is Ctrl+Cmd+F on macOS and F11 elsewhere.
+#[cfg(target_os = "macos")]
+const FULLSCREEN_KEYS: &str = "ctrl-cmd-f";
+#[cfg(not(target_os = "macos"))]
+const FULLSCREEN_KEYS: &str = "f11";
 
 struct Section {
     title: &'static str,
@@ -57,12 +63,24 @@ const GUIDE: &[Section] = &[
                 keys: "cmd-shift-f",
             },
             Row {
+                label: "menu-reload-sessions",
+                keys: "cmd-shift-r",
+            },
+            Row {
+                label: "menu-reload-all-sessions",
+                keys: "alt-cmd-r",
+            },
+            Row {
                 label: "menu-settings",
                 keys: "cmd-,",
             },
             Row {
+                label: "menu-enter-full-screen",
+                keys: FULLSCREEN_KEYS,
+            },
+            Row {
                 label: "shortcuts-text-size",
-                keys: "cmd-= cmd-- cmd-0",
+                keys: "cmd-= cmd-+ cmd-- cmd-0",
             },
         ],
     },
@@ -122,6 +140,10 @@ const GUIDE: &[Section] = &[
             Row {
                 label: "shortcuts-send-message",
                 keys: "enter",
+            },
+            Row {
+                label: "shortcuts-queue-message",
+                keys: "alt-enter",
             },
             Row {
                 label: "shortcuts-cancel-run",

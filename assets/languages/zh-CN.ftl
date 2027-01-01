@@ -1096,6 +1096,7 @@ shortcuts-select-tab = 转到标签页 1–9
 shortcuts-move-focus-left = 将焦点移到左侧
 shortcuts-move-focus-right = 将焦点移到右侧
 shortcuts-send-message = 发送消息
+shortcuts-queue-message = 加入队列
 shortcuts-cancel-run = 取消运行
 shortcuts-jump-to-top = 跳到顶部
 shortcuts-add-to-message = 将所选内容添加到消息

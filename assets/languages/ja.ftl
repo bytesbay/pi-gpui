@@ -1142,6 +1142,7 @@ shortcuts-select-tab = タブ 1–9 に移動
 shortcuts-move-focus-left = 左のペインへフォーカス
 shortcuts-move-focus-right = 右のペインへフォーカス
 shortcuts-send-message = メッセージを送信
+shortcuts-queue-message = メッセージをキューに追加
 shortcuts-cancel-run = 実行をキャンセル
 shortcuts-jump-to-top = 先頭へ
 shortcuts-add-to-message = 選択をメッセージに追加

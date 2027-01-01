@@ -1186,6 +1186,7 @@ shortcuts-select-tab = К вкладке 1–9
 shortcuts-move-focus-left = Перевести фокус влево
 shortcuts-move-focus-right = Перевести фокус вправо
 shortcuts-send-message = Отправить сообщение
+shortcuts-queue-message = В очередь
 shortcuts-cancel-run = Отменить выполнение
 shortcuts-jump-to-top = К началу
 shortcuts-add-to-message = Добавить выделение к сообщению

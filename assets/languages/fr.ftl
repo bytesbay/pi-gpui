@@ -1173,6 +1173,7 @@ shortcuts-select-tab = Aller à l’onglet 1–9
 shortcuts-move-focus-left = Déplacer le focus à gauche
 shortcuts-move-focus-right = Déplacer le focus à droite
 shortcuts-send-message = Envoyer le message
+shortcuts-queue-message = Mettre en file
 shortcuts-cancel-run = Annuler l’exécution
 shortcuts-jump-to-top = Aller au début
 shortcuts-add-to-message = Ajouter la sélection au message
